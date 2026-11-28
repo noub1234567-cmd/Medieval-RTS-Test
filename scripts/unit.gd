@@ -48,6 +48,7 @@ var sheltered:=false
 var shelter_pending:=false
 var shelter_tc:Node2D=null
 var shelter_saved_state:Dictionary={}
+var healing_accumulator:=0.0
 
 const UNIT_SEPARATION:=18.0
 const BUILDING_COLLISION_RADIUS:=34.0
@@ -340,7 +341,17 @@ func update_health_bar()->void:
 	health_bar.color=Color(0.2,0.9,0.25) if ratio>0.5 else Color(1,0.65,0.1) if ratio>0.25 else Color(0.95,0.2,0.15)
 
 func _process(delta:float)->void:
-	if sheltered:return
+	if sheltered:
+		if is_instance_valid(shelter_tc) and shelter_tc.get("building_type")=="Healing Center" and health<max_health:
+			healing_accumulator+=delta*5.0
+			var healing_points:=int(floor(healing_accumulator))
+			if healing_points>0:
+				healing_accumulator-=float(healing_points)
+				health=min(max_health,health+healing_points)
+				update_health_bar()
+		else:
+			healing_accumulator=0.0
+		return
 	if shelter_pending:
 		if not is_instance_valid(shelter_tc) or shelter_tc.health<=0:
 			shelter_pending=false
