@@ -56,6 +56,7 @@ var resources := {"wood": 500, "food": 500, "gold": 500, "stone": 500}
 var buildings: Array[Node2D] = []
 var building_upgrade_levels:Dictionary={}
 var blacksmith_upgrades:Dictionary={"barracks_attack":0,"barracks_defense":0,"archery_attack":0,"archery_defense":0,"stable_attack":0,"stable_defense":0}
+var blacksmith_path:String=""
 var placing_building := false
 var pending_building := ""
 var building_ghost: Node2D
@@ -1051,6 +1052,42 @@ func open_blacksmith_window()->void:
 	note.text="Level 1: +50% / Level 2: +100% upgrade strength"
 	note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(note)
+	if blacksmith_path=="":
+		var choice_note:=Label.new()
+		choice_note.text="Choose ONE permanent upgrade path:"
+		choice_note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(choice_note)
+		for path in ["attack","defense"]:
+			var choice:=Button.new()
+			choice.text="Attack Upgrade" if path=="attack" else "Defense Upgrade"
+			choice.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			choice.pressed.connect(func():
+				if blacksmith_path!="":return
+				blacksmith_path=path
+				close_building_action_window()
+				open_blacksmith_window()
+			)
+			v.add_child(choice)
+	else:
+		var path_label:=Label.new()
+		path_label.text="Permanent Path: %s" % blacksmith_path.capitalize()
+		path_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(path_label)
+		var keys=["barracks_%s" % blacksmith_path,"archery_%s" % blacksmith_path,"stable_%s" % blacksmith_path]
+		for key in keys:
+			var button:=Button.new()
+			var tier=int(blacksmith_upgrades.get(key,0))
+			var can_upgrade_tier2=tier==1 and smith_level>=2
+			var upgrade_label="Upgrade Level 1 (100 Gold, 80 Stone)" if tier==0 else "Upgrade Level 2 (100 Gold, 80 Stone)" if can_upgrade_tier2 else "Level 2 requires Blacksmith Level 2" if tier==1 else "Fully Upgraded"
+			button.text=key.replace("_"," ").capitalize()+" — "+upgrade_label
+			button.disabled=tier>=2 or (tier==1 and smith_level<2) or resources.gold<100 or resources.stone<80
+			button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			button.pressed.connect(func():
+				activate_blacksmith_upgrade(key)
+				close_building_action_window()
+				open_blacksmith_window()
+			)
+			v.add_child(button)
 	var building_upgrade:=Button.new()
 	building_upgrade.text="Upgrade Blacksmith to Level 2 — 120 Wood, 80 Gold, 60 Stone"
 	building_upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -1060,20 +1097,6 @@ func open_blacksmith_window()->void:
 		upgrade_selected_building()
 	)
 	v.add_child(building_upgrade)
-	for key in ["barracks_attack","barracks_defense","archery_attack","archery_defense","stable_attack","stable_defense"]:
-		var button:=Button.new()
-		var tier=int(blacksmith_upgrades.get(key,0))
-		var can_upgrade_tier2=tier==1 and smith_level>=2
-		var upgrade_label="Upgrade Level 1 (100 Gold, 80 Stone)" if tier==0 else "Upgrade Level 2 (100 Gold, 80 Stone)" if can_upgrade_tier2 else "Level 2 requires Blacksmith Level 2" if tier==1 else "Fully Upgraded"
-		button.text=key.replace("_"," ").capitalize()+" — "+upgrade_label
-		button.disabled=tier>=2 or (tier==1 and smith_level<2) or resources.gold<100 or resources.stone<80
-		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		button.pressed.connect(func():
-			activate_blacksmith_upgrade(key)
-			close_building_action_window()
-			open_blacksmith_window()
-		)
-		v.add_child(button)
 	var demolish:=Button.new()
 	demolish.text="Demolish (15%)"
 	demolish.pressed.connect(func():close_building_action_window();demolish_selected_building())
