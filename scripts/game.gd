@@ -665,9 +665,14 @@ func attack_or_move(target_pos:Vector2) -> void:
 				site_distance=sd
 				site=b
 	if site!=null:
-		for worker in selected: worker.build_target(site)
-		help_label.text="Builders assigned!"
-		return
+		var builders_assigned:=false
+		for worker in selected:
+			if is_instance_valid(worker) and (worker.soldier_data==null or worker.soldier_data.unit_id!="medic"):
+				worker.build_target(site)
+				builders_assigned=true
+		if builders_assigned:
+			help_label.text="Builders assigned!"
+			return
 	var enemy:Node2D=null
 	var best_distance:=55.0
 	for u in units:
