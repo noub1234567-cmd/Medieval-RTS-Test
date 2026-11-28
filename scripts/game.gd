@@ -1005,6 +1005,13 @@ func activate_blacksmith_upgrade(key:String)->void:
 	if blacksmith_upgrades.get(key,false):return
 	var smith_level=find_blacksmith_level()
 	if smith_level<1:return
+	var cost_gold:=100
+	var cost_stone:=80
+	if resources.gold<cost_gold or resources.stone<cost_stone:
+		help_label.text="Upgrade requires 100 gold and 80 stone"
+		return
+	resources.gold-=cost_gold
+	resources.stone-=cost_stone
 	blacksmith_upgrades[key]=true
 	var group=key.trim_suffix("_attack").trim_suffix("_defense")
 	for unit in units:
@@ -1051,8 +1058,8 @@ func open_blacksmith_window()->void:
 	v.add_child(building_upgrade)
 	for key in ["barracks_attack","barracks_defense","archery_attack","archery_defense","stable_attack","stable_defense"]:
 		var button:=Button.new()
-		button.text=key.replace("_"," ").capitalize()+" — "+("Upgraded" if blacksmith_upgrades[key] else "Upgrade")
-		button.disabled=blacksmith_upgrades[key]
+		button.text=key.replace("_"," ").capitalize()+" — "+("Upgraded" if blacksmith_upgrades[key] else "Upgrade (100 Gold, 80 Stone)")
+		button.disabled=blacksmith_upgrades[key] or resources.gold<100 or resources.stone<80
 		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		button.pressed.connect(func():
 			activate_blacksmith_upgrade(key)
