@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="SoldierData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/soldier_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+unit_id = "medic"
+display_name = "Medic"
+description = "A non-combat support unit that heals nearby friendly soldiers."
+max_health = 70
+attack_damage = 0
+building_damage = 0
+attack_range = 0.0
+detection_range = 0.0
+attack_cooldown = 1.0
+movement_speed = 120.0
+armor = 0
+food_cost = 50
+gold_cost = 40
+population_cost = 1
+attack_type = "melee"
+unit_class = "support"
