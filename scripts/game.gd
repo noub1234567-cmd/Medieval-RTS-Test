@@ -1030,6 +1030,10 @@ func activate_blacksmith_upgrade(key:String)->void:
 		if unit.has_method("update_health_bar"):unit.update_health_bar()
 	update_status()
 
+func refresh_blacksmith_window()->void:
+	close_building_action_window()
+	open_blacksmith_window()
+
 func open_blacksmith_window()->void:
 	if is_instance_valid(building_action_panel) or not is_instance_valid(selected_building):return
 	var smith_level=find_blacksmith_level()
@@ -1084,8 +1088,7 @@ func open_blacksmith_window()->void:
 			button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			button.pressed.connect(func():
 				activate_blacksmith_upgrade(key)
-				close_building_action_window()
-				open_blacksmith_window()
+				call_deferred("refresh_blacksmith_window")
 			)
 			v.add_child(button)
 	var building_upgrade:=Button.new()
