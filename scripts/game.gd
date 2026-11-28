@@ -1023,9 +1023,9 @@ func open_blacksmith_window()->void:
 	var smith_level=find_blacksmith_level()
 	building_action_panel=PanelContainer.new()
 	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	building_action_panel.position=Vector2(-190,-185)
-	building_action_panel.size=Vector2(380,370)
-	building_action_panel.custom_minimum_size=Vector2(380,370)
+	building_action_panel.position=Vector2(-190,-215)
+	building_action_panel.size=Vector2(380,430)
+	building_action_panel.custom_minimum_size=Vector2(380,430)
 	building_action_panel.z_index=200
 	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
 	hud.add_child(building_action_panel)
@@ -1040,6 +1040,15 @@ func open_blacksmith_window()->void:
 	note.text="Level 1: +50% / Level 2: +100% upgrade strength"
 	note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(note)
+	var building_upgrade:=Button.new()
+	building_upgrade.text="Upgrade Blacksmith to Level 2 — 120 Wood, 80 Gold, 60 Stone"
+	building_upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	building_upgrade.visible=selected_building.is_complete and not selected_building.is_upgrading and selected_building.building_upgrade_level<2 and find_town_center_level()>=2
+	building_upgrade.pressed.connect(func():
+		close_building_action_window()
+		upgrade_selected_building()
+	)
+	v.add_child(building_upgrade)
 	for key in ["barracks_attack","barracks_defense","archery_attack","archery_defense","stable_attack","stable_defense"]:
 		var button:=Button.new()
 		button.text=key.replace("_"," ").capitalize()+" — "+("Upgraded" if blacksmith_upgrades[key] else "Upgrade")
