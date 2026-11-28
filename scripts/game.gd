@@ -2075,14 +2075,14 @@ func open_healing_center_window()->void:
 	hud.add_child(building_action_panel)
 	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",8);building_action_panel.add_child(v)
 	var title:=Label.new();title.text="HEALING CENTER — LEVEL %d" % center.building_upgrade_level;title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;v.add_child(title)
-var upgrade:=Button.new();upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone";upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-upgrade.visible=center.is_complete and not center.is_upgrading and center.building_upgrade_level<2 and find_town_center_level()>=2
-upgrade.pressed.connect(func():close_building_action_window();upgrade_selected_building())
-v.add_child(upgrade)
-if center.building_upgrade_level>=2:
-	var medic_button:=Button.new();medic_button.text="Recruit Medic — 50 Food, 40 Gold";medic_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	medic_button.pressed.connect(func():recruit_medic(center))
-	v.add_child(medic_button)
+	var upgrade:=Button.new();upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone";upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	upgrade.visible=center.is_complete and not center.is_upgrading and center.building_upgrade_level<2 and find_town_center_level()>=2
+	upgrade.pressed.connect(func():close_building_action_window();upgrade_selected_building())
+	v.add_child(upgrade)
+	if center.building_upgrade_level>=2:
+		var medic_button:=Button.new();medic_button.text="Recruit Medic — 50 Food, 40 Gold";medic_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		medic_button.pressed.connect(func():recruit_medic(center))
+		v.add_child(medic_button)
 	var recall:=Button.new();recall.text="Recall Injured Soldiers";recall.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	recall.pressed.connect(func():recall_injured_to_center(center));v.add_child(recall)
 	var release:=Button.new();release.text="Release Soldiers";release.size_flags_horizontal=Control.SIZE_EXPAND_FILL
