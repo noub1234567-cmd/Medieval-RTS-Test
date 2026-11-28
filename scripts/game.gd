@@ -88,6 +88,7 @@ var recruit_worker_button: Button
 var worker_training_remaining:=0.0
 const WORKER_TRAINING_TIME:=10.0
 var workers_recalled:=false
+var healing_center_recalled:Dictionary={}
 var pause_toggle_button: Button
 var game_paused := false
 var enemy_attack_losses := 0
@@ -96,7 +97,7 @@ var resource_nodes: Array[Node2D] = []
 var storage_points: Array[Node2D] = []
 var storage_capacity := 4000
 const ResourceNodeScript := preload("res://scripts/resource_node.gd")
-var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}}
+var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}}
 
 func _ready() -> void:
 	var overlay := OverlayScene.instantiate()
@@ -415,6 +416,8 @@ func touch_tap(pos:Vector2)->void:
 	var structure=find_player_building_at(pos)
 	if structure!=null:
 		clear_selection();selected_building=structure;create_selection_frame(structure,Vector2(52,60))
+		if structure.building_type=="Healing Center":
+			open_healing_center_window();return
 		if structure.building_type=="Market":
 			open_market_window();return
 		if structure.building_type=="Motivation Center":
@@ -793,6 +796,11 @@ func create_hud() -> void:
 	military_button.custom_minimum_size=Vector2(150,40)
 	military_button.pressed.connect(show_building_category.bind("military"))
 	building_category_row.add_child(military_button)
+	var science_button:=Button.new()
+	science_button.text="Science & Technology"
+	science_button.custom_minimum_size=Vector2(180,40)
+	science_button.pressed.connect(show_building_category.bind("science"))
+	building_category_row.add_child(science_button)
 	building_category_panel=VBoxContainer.new()
 	building_category_panel.visible=false
 	building_category_panel.add_theme_constant_override("separation",3)
@@ -872,13 +880,15 @@ func show_building_category(category:String)->void:
 	for child in building_category_panel.get_children():child.queue_free()
 	building_category_panel.visible=true
 	var title:=Label.new()
-	title.text="Economy & Population" if category=="economy" else "Military & War"
+	title.text="Economy & Population" if category=="economy" else "Military & War" if category=="military" else "Science & Technology"
 	building_category_panel.add_child(title)
 	var names:Array[String]=[]
 	if category=="economy":
 		names=["Farm","House","Wall","Store","Lumber","Quarry","Gold","Mill","Market","Motivation"]
-	else:
+	elif category=="military":
 		names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith"]
+	else:
+		names=["Healing Center"]
 	for i in range(0,names.size(),2):
 		var row:=HBoxContainer.new()
 		row.add_theme_constant_override("separation",3)
@@ -2014,6 +2024,50 @@ func update_motivation_center_display()->void:
 		motivation_status_label.text="Inactive — activation costs %d Gold and %d Food." % [900 if center.building_upgrade_level>=2 else 500,1000 if center.building_upgrade_level>=2 else 800]
 		motivation_activate_button.text="Activate"
 		motivation_activate_button.disabled=false
+
+func open_healing_center_window()->void:
+	if is_instance_valid(building_action_panel) or not is_instance_valid(selected_building):return
+	var center:=selected_building
+	building_action_panel=PanelContainer.new()
+	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	building_action_panel.position=Vector2(-190,-155)
+	building_action_panel.size=Vector2(380,310)
+	building_action_panel.custom_minimum_size=Vector2(380,310)
+	building_action_panel.z_index=200
+	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
+	hud.add_child(building_action_panel)
+	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",8);building_action_panel.add_child(v)
+	var title:=Label.new();title.text="HEALING CENTER";title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;v.add_child(title)
+	var recall:=Button.new();recall.text="Recall Injured Soldiers";recall.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	recall.pressed.connect(func():recall_injured_to_center(center));v.add_child(recall)
+	var release:=Button.new();release.text="Release Soldiers";release.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	release.pressed.connect(func():release_healing_center_units(center));v.add_child(release)
+	var demolish:=Button.new();demolish.text="Demolish (15%)";demolish.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	demolish.pressed.connect(func():close_building_action_window();demolish_selected_building());v.add_child(demolish)
+	var close_button:=Button.new();close_button.text="Close";close_button.pressed.connect(close_building_action_window);v.add_child(close_button)
+
+func recall_injured_to_center(center:Node2D)->void:
+	if not is_instance_valid(center) or not center.is_complete:return
+	var recalled:=0
+	for unit in units:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null or unit.soldier_data.unit_id=="catapult" or unit.sheltered or unit.shelter_pending or unit.health>=unit.max_health:continue
+		if unit.position.distance_to(center.position)>180.0:continue
+		unit.target=null;unit.harvest_target_node=null;unit.resume_harvest_node=null;unit.storage_target=null;unit.build_target_site=null;unit.upgrade_target_building=null
+		unit.moving=false;unit.path_pending=false;unit.route=PackedVector2Array();unit.route_index=0
+		unit.shelter_pending=true;unit.shelter_tc=center;unit.destination=center.position;unit.set_route(center.position);unit.moving=true
+		recalled+=1
+	help_label.text="Recall started for %d injured soldiers within range." % recalled if recalled>0 else "No injured soldiers within Healing Center range."
+
+func release_healing_center_units(center:Node2D)->void:
+	if not is_instance_valid(center):return
+	var released:=0
+	for unit in units:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.shelter_tc!=center or (not unit.sheltered and not unit.shelter_pending):continue
+		unit.sheltered=false;unit.shelter_pending=false;unit.shelter_tc=null;unit.visible=true
+		unit.position=center.position+Vector2((unit.get_instance_id()%7)*9-27,30)
+		unit.moving=false;unit.path_pending=false;unit.route=PackedVector2Array();unit.route_index=0;unit.destination=unit.position
+		released+=1
+	help_label.text="Released %d soldiers from Healing Center." % released if released>0 else "No soldiers inside Healing Center."
 
 func open_building_action_window()->void:
 	if is_instance_valid(building_action_panel) or not is_instance_valid(selected_building):
