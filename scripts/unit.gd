@@ -15,6 +15,8 @@ var speed:=120.0
 var max_health:=100
 var health:=100
 var attack_damage:=15
+var blacksmith_group:String=""
+var blacksmith_damage_reduction:=0.0
 var building_damage:=15
 var attack_range:=42.0
 var detection_range:=220.0
@@ -322,7 +324,7 @@ func acquire_player_target()->void:
 
 func take_damage(amount:int)->void:
 	if sheltered or health<=0:return
-	health=max(0,health-amount)
+	health=max(0,health-int(round(float(amount)*(1.0-blacksmith_damage_reduction))) )
 	update_health_bar()
 	if health<=0 and not death_notified:
 		death_notified=true
