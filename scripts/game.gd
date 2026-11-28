@@ -2060,6 +2060,19 @@ func recall_injured_to_center(center:Node2D)->void:
 		recalled+=1
 	help_label.text="Recall started for %d injured soldiers within range." % recalled if recalled>0 else "No injured soldiers within Healing Center range."
 
+func pay_healing_cost(unit:Node2D,center:Node2D)->bool:
+	if not is_instance_valid(unit) or not is_instance_valid(center) or center.building_type!="Healing Center":return false
+	var missing_ratio:=clampf(float(unit.max_health-unit.health)/float(maxi(1,unit.max_health)),0.0,1.0)
+	var food_cost:=int(ceil(5.0*missing_ratio))
+	var gold_cost:=int(ceil(3.0*missing_ratio))
+	if int(resources.get("food",0))<food_cost or int(resources.get("gold",0))<gold_cost:
+		help_label.text="Not enough resources to treat soldier: %d Food and %d Gold required." % [food_cost,gold_cost]
+		return false
+	resources["food"]-=food_cost
+	resources["gold"]-=gold_cost
+	update_status()
+	return true
+
 func release_healing_center_units(center:Node2D)->void:
 	if not is_instance_valid(center):return
 	var released:=0
