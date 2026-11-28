@@ -68,7 +68,7 @@ func get_watchtower_range()->float:
 func update_range_indicator_geometry()->void:
 	if not is_instance_valid(range_indicator) or not is_instance_valid(range_fill):return
 	var points:=PackedVector2Array()
-	var indicator_range:=get_watchtower_range() if building_type=="Watchtower" else attack_range
+	var indicator_range:=get_watchtower_range() if building_type=="Watchtower" else 180.0 if building_type=="Healing Center" else attack_range
 	for i in range(97):
 		var angle=TAU*float(i)/96.0
 		points.append(Vector2(cos(angle),sin(angle))*indicator_range)
