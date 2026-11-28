@@ -417,6 +417,7 @@ func touch_tap(pos:Vector2)->void:
 	if structure!=null:
 		clear_selection();selected_building=structure;create_selection_frame(structure,Vector2(52,60))
 		if structure.building_type=="Healing Center":
+			structure.set_range_visible(true)
 			open_healing_center_window();return
 		if structure.building_type=="Market":
 			open_market_window();return
@@ -683,8 +684,17 @@ func attack_or_move(target_pos:Vector2) -> void:
 					best_distance=d
 					enemy=structure
 	if enemy!=null:
-		for soldier in selected: soldier.attack_target(enemy)
-		help_label.text="Attack order issued!"
+		var attackable:=false
+		for soldier in selected:
+			if is_instance_valid(soldier) and soldier.soldier_data!=null and soldier.soldier_data.unit_id!="medic":
+				soldier.attack_target(enemy)
+				attackable=true
+		if attackable:
+			help_label.text="Attack order issued!"
+		else:
+			for medic in selected:
+				if is_instance_valid(medic):medic.move_to(target_pos,false)
+			help_label.text="Move order issued."
 	else:
 		if selected.size()==1:
 			# A single unit should move to the exact point the player clicked.
@@ -996,6 +1006,7 @@ const ARCHER_DATA:Resource=preload("res://resources/soldiers/archer.tres")
 const CAVALRY_DATA:Resource=preload("res://resources/soldiers/cavalry.tres")
 const HEAVY_INFANTRY_DATA:Resource=preload("res://resources/soldiers/heavy_infantry.tres")
 const CATAPULT_DATA:Resource=preload("res://resources/soldiers/catapult.tres")
+const MEDIC_DATA:Resource=preload("res://resources/soldiers/medic.tres")
 
 func apply_blacksmith_bonuses(unit:Node2D, group:String)->void:
 	if not is_instance_valid(unit) or unit.soldier_data==null:return
@@ -1118,6 +1129,28 @@ func open_blacksmith_window()->void:
 	close_button.text="Close"
 	close_button.pressed.connect(close_building_action_window)
 	v.add_child(close_button)
+
+func recruit_medic(center:Node2D)->void:
+	if not is_instance_valid(center) or center.team!=0 or center.building_type!="Healing Center" or not center.is_complete or center.health<=0 or center.building_upgrade_level<2:
+		help_label.text="Healing Center Level 2 required"
+		return
+	if population+MEDIC_DATA.population_cost>population_cap:
+		help_label.text="Population limit reached"
+		return
+	if resources.food<MEDIC_DATA.food_cost or resources.gold<MEDIC_DATA.gold_cost:
+		help_label.text="Medic costs %d food and %d gold" % [MEDIC_DATA.food_cost,MEDIC_DATA.gold_cost]
+		return
+	resources.food-=MEDIC_DATA.food_cost
+	resources.gold-=MEDIC_DATA.gold_cost
+	population+=MEDIC_DATA.population_cost
+	var medic:Node2D=UnitScene.instantiate()
+	add_child(medic)
+	medic.set_team(0)
+	medic.apply_soldier_data(MEDIC_DATA)
+	medic.position=find_spawn_position(center.position)
+	units.append(medic)
+	update_status()
+	help_label.text="Medic recruited!"
 
 func recruit_soldier() -> void:
 	var data:Resource=LIGHT_INFANTRY_DATA
@@ -1609,6 +1642,8 @@ func building_upgrade_completed(b:Node2D)->void:
 	elif b.building_type=="Lumber Mill":pass
 	elif b.building_type=="Gold Mine":pass
 	elif b.building_type=="Mill":pass
+	elif b.building_type=="Healing Center":
+		b.update_range_indicator_geometry()
 	elif b.building_type=="Wall":
 		b.max_health+=100
 		b.health+=100
@@ -2033,13 +2068,21 @@ func open_healing_center_window()->void:
 	building_action_panel=PanelContainer.new()
 	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	building_action_panel.position=Vector2(-190,-155)
-	building_action_panel.size=Vector2(380,310)
-	building_action_panel.custom_minimum_size=Vector2(380,310)
+	building_action_panel.size=Vector2(380,390)
+	building_action_panel.custom_minimum_size=Vector2(380,390)
 	building_action_panel.z_index=200
 	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
 	hud.add_child(building_action_panel)
 	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",8);building_action_panel.add_child(v)
-	var title:=Label.new();title.text="HEALING CENTER";title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;v.add_child(title)
+	var title:=Label.new();title.text="HEALING CENTER — LEVEL %d" % center.building_upgrade_level;title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;v.add_child(title)
+var upgrade:=Button.new();upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone";upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+upgrade.visible=center.is_complete and not center.is_upgrading and center.building_upgrade_level<2 and find_town_center_level()>=2
+upgrade.pressed.connect(func():close_building_action_window();upgrade_selected_building())
+v.add_child(upgrade)
+if center.building_upgrade_level>=2:
+	var medic_button:=Button.new();medic_button.text="Recruit Medic — 50 Food, 40 Gold";medic_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	medic_button.pressed.connect(func():recruit_medic(center))
+	v.add_child(medic_button)
 	var recall:=Button.new();recall.text="Recall Injured Soldiers";recall.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	recall.pressed.connect(func():recall_injured_to_center(center));v.add_child(recall)
 	var release:=Button.new();release.text="Release Soldiers";release.size_flags_horizontal=Control.SIZE_EXPAND_FILL
