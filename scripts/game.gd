@@ -55,7 +55,7 @@ var help_label: Label
 var resources := {"wood": 500, "food": 500, "gold": 500, "stone": 500}
 var buildings: Array[Node2D] = []
 var building_upgrade_levels:Dictionary={}
-var blacksmith_upgrades:Dictionary={"barracks_attack":false,"barracks_defense":false,"archery_attack":false,"archery_defense":false,"stable_attack":false,"stable_defense":false}
+var blacksmith_upgrades:Dictionary={"barracks_attack":0,"barracks_defense":0,"archery_attack":0,"archery_defense":0,"stable_attack":0,"stable_defense":0}
 var placing_building := false
 var pending_building := ""
 var building_ghost: Node2D
@@ -991,10 +991,10 @@ func apply_blacksmith_bonuses(unit:Node2D, group:String)->void:
 	unit.blacksmith_group=group
 	var attack_key=group+"_attack"
 	var defense_key=group+"_defense"
-	if blacksmith_upgrades.get(attack_key,false):
-		unit.attack_damage=int(round(float(unit.attack_damage)*(1.5 if find_blacksmith_level()<2 else 2.0)))
-	if blacksmith_upgrades.get(defense_key,false):
-		unit.blacksmith_damage_reduction=0.25 if find_blacksmith_level()<2 else 0.5
+	if int(blacksmith_upgrades.get(attack_key,0))>=1:
+		unit.attack_damage=int(round(float(unit.attack_damage)*(2.0 if int(blacksmith_upgrades[attack_key])>=2 else 1.5)))
+	if int(blacksmith_upgrades.get(defense_key,0))>=1:
+		unit.blacksmith_damage_reduction=0.5 if int(blacksmith_upgrades[defense_key])>=2 else 0.25
 
 func find_blacksmith_level()->int:
 	for b in buildings:
@@ -1002,9 +1002,13 @@ func find_blacksmith_level()->int:
 	return 1
 
 func activate_blacksmith_upgrade(key:String)->void:
-	if blacksmith_upgrades.get(key,false):return
+	var current_tier=int(blacksmith_upgrades.get(key,0))
+	if current_tier>=2:return
 	var smith_level=find_blacksmith_level()
-	if smith_level<1:return
+	if current_tier==1 and smith_level<2:
+		help_label.text="Upgrade Blacksmith to Level 2 first"
+		return
+	if current_tier==0 and smith_level<1:return
 	var cost_gold:=100
 	var cost_stone:=80
 	if resources.gold<cost_gold or resources.stone<cost_stone:
@@ -1012,16 +1016,16 @@ func activate_blacksmith_upgrade(key:String)->void:
 		return
 	resources.gold-=cost_gold
 	resources.stone-=cost_stone
-	blacksmith_upgrades[key]=true
+	blacksmith_upgrades[key]=current_tier+1
 	var group=key.trim_suffix("_attack").trim_suffix("_defense")
 	for unit in units:
 		if not is_instance_valid(unit) or unit.team!=0 or unit.soldier_data==null:continue
 		var unit_group="archery" if unit.soldier_data.unit_id=="archer" else "stable" if unit.soldier_data.unit_id=="cavalry" else "barracks" if unit.soldier_data.unit_id in ["light_infantry","heavy_infantry"] else ""
 		if unit_group!=group:continue
 		if key.ends_with("_attack"):
-			unit.attack_damage=int(round(float(unit.attack_damage)*(1.5 if smith_level<2 else 2.0)))
+			unit.attack_damage=int(round(float(unit.attack_damage)*(2.0/1.5 if current_tier>=1 else 1.5)))
 		else:
-			unit.blacksmith_damage_reduction=0.25 if smith_level<2 else 0.5
+			unit.blacksmith_damage_reduction=0.5 if current_tier>=1 else 0.25
 		if unit.has_method("update_health_bar"):unit.update_health_bar()
 	update_status()
 
@@ -1058,8 +1062,11 @@ func open_blacksmith_window()->void:
 	v.add_child(building_upgrade)
 	for key in ["barracks_attack","barracks_defense","archery_attack","archery_defense","stable_attack","stable_defense"]:
 		var button:=Button.new()
-		button.text=key.replace("_"," ").capitalize()+" — "+("Upgraded" if blacksmith_upgrades[key] else "Upgrade (100 Gold, 80 Stone)")
-		button.disabled=blacksmith_upgrades[key] or resources.gold<100 or resources.stone<80
+		var tier=int(blacksmith_upgrades.get(key,0))
+		var can_upgrade_tier2=tier==1 and smith_level>=2
+		var upgrade_label="Upgrade Level 1 (100 Gold, 80 Stone)" if tier==0 else "Upgrade Level 2 (100 Gold, 80 Stone)" if can_upgrade_tier2 else "Level 2 requires Blacksmith Level 2" if tier==1 else "Fully Upgraded"
+		button.text=key.replace("_"," ").capitalize()+" — "+upgrade_label
+		button.disabled=tier>=2 or (tier==1 and smith_level<2) or resources.gold<100 or resources.stone<80
 		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		button.pressed.connect(func():
 			activate_blacksmith_upgrade(key)
