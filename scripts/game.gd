@@ -55,6 +55,7 @@ var help_label: Label
 var resources := {"wood": 500, "food": 500, "gold": 500, "stone": 500}
 var buildings: Array[Node2D] = []
 var building_upgrade_levels:Dictionary={}
+var blacksmith_upgrades:Dictionary={"barracks_attack":false,"barracks_defense":false,"archery_attack":false,"archery_defense":false,"stable_attack":false,"stable_defense":false}
 var placing_building := false
 var pending_building := ""
 var building_ghost: Node2D
@@ -985,6 +986,80 @@ const CAVALRY_DATA:Resource=preload("res://resources/soldiers/cavalry.tres")
 const HEAVY_INFANTRY_DATA:Resource=preload("res://resources/soldiers/heavy_infantry.tres")
 const CATAPULT_DATA:Resource=preload("res://resources/soldiers/catapult.tres")
 
+func apply_blacksmith_bonuses(unit:Node2D, group:String)->void:
+	if not is_instance_valid(unit) or unit.soldier_data==null:return
+	unit.blacksmith_group=group
+	var attack_key=group+"_attack"
+	var defense_key=group+"_defense"
+	if blacksmith_upgrades.get(attack_key,false):
+		unit.attack_damage=int(round(float(unit.attack_damage)*(1.5 if find_blacksmith_level()<2 else 2.0)))
+	if blacksmith_upgrades.get(defense_key,false):
+		unit.blacksmith_damage_reduction=0.25 if find_blacksmith_level()<2 else 0.5
+
+func find_blacksmith_level()->int:
+	for b in buildings:
+		if is_instance_valid(b) and b.team==0 and b.building_type=="Blacksmith" and b.is_complete and b.health>0:return b.building_upgrade_level
+	return 1
+
+func activate_blacksmith_upgrade(key:String)->void:
+	if blacksmith_upgrades.get(key,false):return
+	var smith_level=find_blacksmith_level()
+	if smith_level<1:return
+	blacksmith_upgrades[key]=true
+	var group=key.trim_suffix("_attack").trim_suffix("_defense")
+	for unit in units:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.soldier_data==null:continue
+		var unit_group="archery" if unit.soldier_data.unit_id=="archer" else "stable" if unit.soldier_data.unit_id=="cavalry" else "barracks" if unit.soldier_data.unit_id in ["light_infantry","heavy_infantry"] else ""
+		if unit_group!=group:continue
+		if key.ends_with("_attack"):
+			unit.attack_damage=int(round(float(unit.attack_damage)*(1.5 if smith_level<2 else 2.0)))
+		else:
+			unit.blacksmith_damage_reduction=0.25 if smith_level<2 else 0.5
+		if unit.has_method("update_health_bar"):unit.update_health_bar()
+	update_status()
+
+func open_blacksmith_window()->void:
+	if is_instance_valid(building_action_panel) or not is_instance_valid(selected_building):return
+	var smith_level=find_blacksmith_level()
+	building_action_panel=PanelContainer.new()
+	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	building_action_panel.position=Vector2(-190,-185)
+	building_action_panel.size=Vector2(380,370)
+	building_action_panel.custom_minimum_size=Vector2(380,370)
+	building_action_panel.z_index=200
+	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
+	hud.add_child(building_action_panel)
+	var v:=VBoxContainer.new()
+	v.add_theme_constant_override("separation",7)
+	building_action_panel.add_child(v)
+	var title:=Label.new()
+	title.text="BLACKSMITH — LEVEL %d" % smith_level
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
+	var note:=Label.new()
+	note.text="Level 1: +50% / Level 2: +100% upgrade strength"
+	note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(note)
+	for key in ["barracks_attack","barracks_defense","archery_attack","archery_defense","stable_attack","stable_defense"]:
+		var button:=Button.new()
+		button.text=key.replace("_"," ").capitalize()+" — "+("Upgraded" if blacksmith_upgrades[key] else "Upgrade")
+		button.disabled=blacksmith_upgrades[key]
+		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		button.pressed.connect(func():
+			activate_blacksmith_upgrade(key)
+			close_building_action_window()
+			open_blacksmith_window()
+		)
+		v.add_child(button)
+	var demolish:=Button.new()
+	demolish.text="Demolish (15%)"
+	demolish.pressed.connect(func():close_building_action_window();demolish_selected_building())
+	v.add_child(demolish)
+	var close_button:=Button.new()
+	close_button.text="Close"
+	close_button.pressed.connect(close_building_action_window)
+	v.add_child(close_button)
+
 func recruit_soldier() -> void:
 	var data:Resource=LIGHT_INFANTRY_DATA
 	var has_barracks:=false
@@ -1009,6 +1084,7 @@ func recruit_soldier() -> void:
 	var barracks:Node2D=buildings.filter(func(b): return b.name=="Barracks")[0]
 	soldier.position=find_spawn_position(barracks.position)
 	units.append(soldier)
+	apply_blacksmith_bonuses(soldier,"barracks")
 	update_status()
 	help_label.text="Soldier recruited!"
 
@@ -1038,6 +1114,7 @@ func recruit_archer() -> void:
 	archer.apply_soldier_data(ARCHER_DATA)
 	archer.position=find_spawn_position(archery_range.position)
 	units.append(archer)
+	apply_blacksmith_bonuses(archer,"archery")
 	update_status()
 	help_label.text="Archer recruited!"
 
@@ -1065,6 +1142,7 @@ func recruit_cavalry() -> void:
 	cavalry.apply_soldier_data(CAVALRY_DATA)
 	cavalry.position=find_spawn_position(stable.position)
 	units.append(cavalry)
+	apply_blacksmith_bonuses(cavalry,"stable")
 	update_status()
 	help_label.text="Cavalry recruited!"
 
@@ -1092,6 +1170,7 @@ func recruit_heavy_infantry() -> void:
 	heavy_infantry.apply_soldier_data(HEAVY_INFANTRY_DATA)
 	heavy_infantry.position=find_spawn_position(barracks.position)
 	units.append(heavy_infantry)
+	apply_blacksmith_bonuses(heavy_infantry,"barracks")
 	update_status()
 	help_label.text="Heavy Infantry recruited!"
 
@@ -1906,6 +1985,10 @@ func open_building_action_window()->void:
 	title.text=b.building_type.to_upper()
 	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(title)
+	if b.building_type=="Blacksmith":
+		close_building_action_window()
+		open_blacksmith_window()
+		return
 	if b.building_type=="Barracks":
 		var infantry:=Button.new()
 		infantry.text="Recruit Infantry"
