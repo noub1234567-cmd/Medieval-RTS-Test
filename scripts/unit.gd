@@ -49,6 +49,11 @@ var shelter_pending:=false
 var shelter_tc:Node2D=null
 var shelter_saved_state:Dictionary={}
 var healing_accumulator:=0.0
+var medic_range_indicator:Line2D
+var medic_range_fill:Polygon2D
+var field_heal_target:Node2D=null
+var field_healer:Node2D=null
+var field_heal_accumulator:=0.0
 
 const UNIT_SEPARATION:=18.0
 const BUILDING_COLLISION_RADIUS:=34.0
@@ -70,10 +75,30 @@ func _ready()->void:
 	ring.default_color=Color(1,0.9,0.3)
 	add_child(ring)
 	ring.visible=false
+	if soldier_data!=null and soldier_data.unit_id=="medic":create_medic_range_indicator()
 	health_bar=Polygon2D.new()
 	health_bar.position=Vector2(0,-22)
 	add_child(health_bar)
 	update_health_bar()
+
+func create_medic_range_indicator()->void:
+	var points:=PackedVector2Array()
+	for i in range(65):
+		var angle:=TAU*float(i)/64.0
+		points.append(Vector2(cos(angle),sin(angle))*100.0)
+	medic_range_fill=Polygon2D.new()
+	medic_range_fill.polygon=points
+	medic_range_fill.color=Color(0.2,0.9,0.45,0.12)
+	medic_range_fill.z_index=7
+	medic_range_fill.visible=false
+	add_child(medic_range_fill)
+	medic_range_indicator=Line2D.new()
+	medic_range_indicator.points=points
+	medic_range_indicator.width=3.0
+	medic_range_indicator.default_color=Color(0.25,1.0,0.55,0.95)
+	medic_range_indicator.z_index=8
+	medic_range_indicator.visible=false
+	add_child(medic_range_indicator)
 
 func team_color()->Color:
 	if team!=0:return Color(0.8,0.25,0.22)
@@ -106,6 +131,8 @@ func apply_soldier_data(data:Resource)->void:
 func set_selected(v:bool)->void:
 	selected=v
 	if is_instance_valid(ring):ring.visible=v
+	if is_instance_valid(medic_range_indicator):medic_range_indicator.visible=v
+	if is_instance_valid(medic_range_fill):medic_range_fill.visible=v
 
 func set_route(to_pos:Vector2)->void:
 	var parent=get_parent()
@@ -157,6 +184,7 @@ func move_to(p:Vector2,snap_to_cell:bool=true)->void:
 	set_route(p)
 
 func harvest_target(node:Node2D)->void:
+	if soldier_data!=null and soldier_data.unit_id=="medic":return
 	if node==null or not is_instance_valid(node) or team!=0 or soldier_data!=null:return
 	var parent=get_parent()
 	if parent!=null and parent.has_method("assign_worker_to_resource_production"):
@@ -269,6 +297,7 @@ func get_building_approach_point(site:Node2D)->Vector2:
 	return site.position+away*52.0
 
 func build_target(site:Node2D)->void:
+	if soldier_data!=null and soldier_data.unit_id=="medic":return
 	clear_production_assignment()
 	if team!=0 or site==null or not is_instance_valid(site) or site.is_complete:return
 	target=null
@@ -282,6 +311,7 @@ func build_target(site:Node2D)->void:
 	set_route(destination)
 
 func upgrade_target(site:Node2D)->bool:
+	if soldier_data!=null and soldier_data.unit_id=="medic":return false
 	clear_production_assignment()
 	if team!=0 or site==null or not is_instance_valid(site) or not site.is_upgrading:return false
 	if upgrade_target_building!=null and is_instance_valid(upgrade_target_building):
@@ -302,6 +332,7 @@ func upgrade_target(site:Node2D)->bool:
 	return true
 
 func attack_target(enemy:Node2D)->void:
+	if soldier_data!=null and soldier_data.unit_id=="medic":return
 	clear_production_assignment()
 	harvest_target_node=null
 	storage_target=null
@@ -312,7 +343,7 @@ func attack_target(enemy:Node2D)->void:
 	moving=false
 
 func acquire_player_target()->void:
-	if sheltered:return
+	if sheltered or (soldier_data!=null and soldier_data.unit_id=="medic"):return
 	var parent=get_parent()
 	if not parent.has_method("enemy_count"):return
 	var closest:Node2D=null
@@ -325,6 +356,8 @@ func acquire_player_target()->void:
 
 func take_damage(amount:int)->void:
 	if sheltered or health<=0:return
+	if is_instance_valid(field_heal_target) and field_heal_target.field_healer==self:field_heal_target.field_healer=null
+	if is_instance_valid(field_healer) and field_healer.field_heal_target==self:field_healer.field_heal_target=null
 	health=max(0,health-int(round(float(amount)*(1.0-blacksmith_damage_reduction))) )
 	update_health_bar()
 	if health<=0 and not death_notified:
@@ -374,6 +407,13 @@ func _process(delta:float)->void:
 				route=PackedVector2Array()
 				position=shelter_tc.position
 				return
+	if soldier_data!=null and soldier_data.unit_id=="medic":
+		process_field_healing(delta)
+		if moving:
+			var medic_parent=get_parent()
+			if medic_parent!=null:move_along_route(delta,medic_parent)
+		resolve_collisions(delta)
+		return
 	# Retry storage assignment for any full worker whose storage target was lost.
 	if team==0 and carried_amount>=cargo_capacity and storage_target==null and not storage_blocked_by_capacity:
 		storage_retry_timer-=delta
@@ -520,6 +560,39 @@ func _process(delta:float)->void:
 		var parent=get_parent()
 		if parent!=null:move_along_route(delta,parent,storage_target)
 	resolve_collisions(delta)
+
+func process_field_healing(delta:float)->void:
+	if team!=0 or health<=0:return
+	if is_instance_valid(field_heal_target):
+		if field_heal_target.health>=field_heal_target.max_health or field_heal_target.sheltered or field_heal_target.shelter_pending or position.distance_to(field_heal_target.position)>100.0:
+			if field_heal_target.field_healer==self:field_heal_target.field_healer=null
+			field_heal_target=null
+			field_heal_accumulator=0.0
+	if not is_instance_valid(field_heal_target):
+		var parent=get_parent()
+		var closest:Node2D=null
+		var nearest:=100.0
+		if parent!=null:
+			for candidate in parent.units:
+				if not is_instance_valid(candidate) or candidate==self or candidate.team!=0 or candidate.health<=0 or candidate.soldier_data==null:continue
+				if candidate.soldier_data.unit_id in ["medic","catapult"] or candidate.sheltered or candidate.shelter_pending or candidate.health>=candidate.max_health:continue
+				if is_instance_valid(candidate.field_healer) and candidate.field_healer!=self and candidate.field_healer.health>0:continue
+				var distance:=position.distance_to(candidate.position)
+				if distance<=nearest:
+					nearest=distance
+					closest=candidate
+		if closest!=null:
+			field_heal_target=closest
+			closest.field_healer=self
+	if is_instance_valid(field_heal_target) and position.distance_to(field_heal_target.position)<=100.0:
+		field_heal_accumulator+=delta*3.0
+		var points:=int(floor(field_heal_accumulator))
+		if points>0:
+			field_heal_accumulator-=float(points)
+			field_heal_target.health=min(field_heal_target.max_health,field_heal_target.health+points)
+			field_heal_target.update_health_bar()
+	else:
+		field_heal_accumulator=0.0
 
 func get_damage_for_target(enemy:Node2D)->int:
 	var parent=get_parent()
