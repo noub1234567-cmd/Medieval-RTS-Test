@@ -126,6 +126,8 @@ func apply_soldier_data(data:Resource)->void:
 	detection_range=data.detection_range
 	attack_cooldown=data.attack_cooldown
 	if is_instance_valid(body):body.color=team_color()
+	if data.unit_id=="medic" and not is_instance_valid(medic_range_indicator):
+		create_medic_range_indicator()
 	update_health_bar()
 
 func set_selected(v:bool)->void:
