@@ -30,7 +30,7 @@ var production_worker:Node2D=null
 var death_notified:bool=false
 
 func _ready()->void:
-	if building_type in ["Guard Tower","Watchtower"] and team==0:
+	if building_type in ["Guard Tower","Watchtower","Healing Center"] and team==0:
 		create_range_indicator()
 	health_bar=Polygon2D.new()
 	health_bar.position=Vector2(0,-36)
@@ -42,7 +42,7 @@ func _ready()->void:
 
 func create_range_indicator()->void:
 	var points:=PackedVector2Array()
-	var indicator_range:=get_watchtower_range() if building_type=="Watchtower" else attack_range
+	var indicator_range:=get_watchtower_range() if building_type=="Watchtower" else 180.0 if building_type=="Healing Center" else attack_range
 	for i in range(97):
 		var angle=TAU*float(i)/96.0
 		points.append(Vector2(cos(angle),sin(angle))*indicator_range)
@@ -76,7 +76,7 @@ func update_range_indicator_geometry()->void:
 	range_fill.polygon=points
 
 func set_range_visible(value:bool)->void:
-	var show_range:=value and is_complete and building_type in ["Guard Tower","Watchtower"] and team==0
+	var show_range:=value and is_complete and building_type in ["Guard Tower","Watchtower","Healing Center"] and team==0
 	if is_instance_valid(range_indicator):
 		range_indicator.visible=show_range
 	if is_instance_valid(range_fill):
