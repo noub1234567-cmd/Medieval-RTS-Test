@@ -358,6 +358,14 @@ func _process(delta:float)->void:
 			shelter_tc=null
 		else:
 			if position.distance_to(shelter_tc.position)<=64.0:
+				var parent_for_healing=get_parent()
+				if shelter_tc.get("building_type")=="Healing Center" and parent_for_healing!=null and parent_for_healing.has_method("pay_healing_cost") and not parent_for_healing.pay_healing_cost(self,shelter_tc):
+					shelter_pending=false
+					shelter_tc=null
+					moving=false
+					path_pending=false
+					route=PackedVector2Array()
+					return
 				shelter_pending=false
 				sheltered=true
 				visible=false
