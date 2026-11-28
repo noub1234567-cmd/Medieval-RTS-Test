@@ -1499,6 +1499,8 @@ func demolish_selected_building()->void:
 		storage_capacity=max(4000,storage_capacity-(2000 if structure.building_upgrade_level>=2 else 1000))
 		storage_points.erase(structure)
 		reduce_resources_to_capacity()
+	if structure.building_type=="Healing Center":
+		release_healing_center_units(structure)
 	buildings.erase(structure)
 	if structure.building_type=="Motivation Center":close_motivation_center_window()
 	construction_sites.erase(structure)
@@ -2064,7 +2066,8 @@ func release_healing_center_units(center:Node2D)->void:
 	for unit in units:
 		if not is_instance_valid(unit) or unit.team!=0 or unit.shelter_tc!=center or (not unit.sheltered and not unit.shelter_pending):continue
 		unit.sheltered=false;unit.shelter_pending=false;unit.shelter_tc=null;unit.visible=true
-		unit.position=center.position+Vector2((unit.get_instance_id()%7)*9-27,30)
+		var release_angle:=TAU*float(released)/maxf(1.0,float(units.size()))
+		unit.position=center.position+Vector2(cos(release_angle),sin(release_angle))*72.0
 		unit.moving=false;unit.path_pending=false;unit.route=PackedVector2Array();unit.route_index=0;unit.destination=unit.position
 		released+=1
 	help_label.text="Released %d soldiers from Healing Center." % released if released>0 else "No soldiers inside Healing Center."
