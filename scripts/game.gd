@@ -1672,6 +1672,38 @@ func upgrade_selected_building()->void:
 	help_label.text="Building upgrade started — Level 2"
 	update_status()
 
+
+func fortify_selected_keep(b:Node2D)->void:
+	if not is_instance_valid(b) or b.team!=0 or b.building_type!="Keep" or not b.is_complete:
+		return
+	if b.building_upgrade_level<2:
+		help_label.text="Keep Level 2 required for fortification"
+		return
+	if b.keep_fortified or b.keep_fortifying:
+		help_label.text="Keep is already fortified or fortifying"
+		return
+	var cost={"wood":150,"stone":200,"gold":100}
+	for key in cost:
+		if resources.get(key,0)<cost[key]:
+			help_label.text="Fortification requires 150 wood, 200 stone and 100 gold"
+			return
+	var worker:Node2D=null
+	var nearest=INF
+	for w in units:
+		if is_worker_idle(w):
+			var d=w.position.distance_to(b.position)
+			if d<nearest:nearest=d;worker=w
+	if worker==null:
+		help_label.text="No available worker to fortify the Keep"
+		return
+	for key in cost:resources[key]-=cost[key]
+	b.begin_keep_fortification()
+	worker.upgrade_target(b)
+	close_building_action_window()
+	clear_selection()
+	help_label.text="Keep fortification started"
+	update_status()
+
 func building_upgrade_completed(b:Node2D)->void:
 	building_upgrade_levels[b.building_type]=2
 	if b.building_type=="House":population_cap+=3
@@ -2271,6 +2303,12 @@ func open_building_action_window()->void:
 		release_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		release_button.pressed.connect(func(): release_keep_units(b))
 		v.add_child(release_button)
+		var fortify_button:=Button.new()
+		fortify_button.text="Fortify Keep — 150 Wood, 200 Stone, 100 Gold"
+		fortify_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		fortify_button.visible=b.building_upgrade_level>=2 and not b.keep_fortified and not b.keep_fortifying
+		fortify_button.pressed.connect(func(): fortify_selected_keep(b))
+		v.add_child(fortify_button)
 	if b.building_type=="Blacksmith":
 		close_building_action_window()
 		open_blacksmith_window()
