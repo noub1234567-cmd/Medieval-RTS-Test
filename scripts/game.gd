@@ -1540,6 +1540,8 @@ func demolish_selected_building()->void:
 		reduce_resources_to_capacity()
 	if structure.building_type=="Healing Center":
 		release_healing_center_units(structure)
+	if structure.building_type=="Keep":
+		release_keep_units(structure)
 	buildings.erase(structure)
 	if structure.building_type=="Motivation Center":close_motivation_center_window()
 	construction_sites.erase(structure)
@@ -2122,6 +2124,72 @@ func pay_healing_cost(unit:Node2D,center:Node2D)->bool:
 	update_status()
 	return true
 
+func garrison_selected_units(keep:Node2D)->void:
+	if not is_instance_valid(keep) or keep.building_type!="Keep" or keep.team!=0 or not keep.is_complete:return
+	var occupied:=0
+	for unit in units:
+		if is_instance_valid(unit) and unit.team==0 and unit.shelter_tc==keep and (unit.sheltered or unit.shelter_pending):
+			occupied+=1
+	var candidates:Array[Node2D]=[]
+	for unit in selected:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.sheltered or unit.shelter_pending or unit.soldier_data==null:
+			continue
+		if unit.soldier_data.unit_id=="catapult":continue
+		if unit.position.distance_to(keep.position)>180.0:continue
+		candidates.append(unit)
+	var added_count:=0
+	for unit in candidates:
+		if occupied>=8:break
+		unit.clear_production_assignment()
+		unit.harvest_target_node=null
+		unit.resume_harvest_node=null
+		unit.storage_target=null
+		unit.build_target_site=null
+		if is_instance_valid(unit.upgrade_target_building):
+			unit.upgrade_target_building.unregister_upgrade_worker(unit)
+		unit.upgrade_target_building=null
+		unit.target=null
+		unit.moving=false
+		unit.path_pending=false
+		unit.route=PackedVector2Array()
+		unit.route_index=0
+		unit.shelter_pending=true
+		unit.shelter_tc=keep
+		unit.visible=true
+		unit.destination=keep.position
+		unit.set_route(keep.position)
+		unit.moving=true
+		occupied+=1
+		added_count+=1
+	help_label.text="Garrisoned %d soldier(s). Capacity: %d/8." % [added_count,occupied] if added_count>0 else "Select eligible soldiers within 180 of Keep."
+	update_status()
+
+func release_keep_units(keep:Node2D)->void:
+	if not is_instance_valid(keep) or keep.building_type!="Keep":return
+	var released:=0
+	for unit in units:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.shelter_tc!=keep or (not unit.sheltered and not unit.shelter_pending):continue
+		unit.shelter_pending=false
+		unit.shelter_tc=null
+		unit.sheltered=false
+		unit.visible=true
+		var angle:=TAU*float(released)/8.0
+		unit.position=keep.position+Vector2(cos(angle),sin(angle))*78.0
+		unit.moving=false
+		unit.path_pending=false
+		unit.route=PackedVector2Array()
+		unit.route_index=0
+		unit.destination=unit.position
+		unit.target=null
+		unit.harvest_target_node=null
+		unit.resume_harvest_node=null
+		unit.storage_target=null
+		unit.build_target_site=null
+		unit.upgrade_target_building=null
+		released+=1
+	help_label.text="Released %d soldier(s) from Keep." % released if released>0 else "Keep is empty."
+	update_status()
+
 func release_healing_center_units(center:Node2D)->void:
 	if not is_instance_valid(center):return
 	var released:=0
@@ -2153,6 +2221,17 @@ func open_building_action_window()->void:
 	title.text=b.building_type.to_upper()
 	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(title)
+	if b.building_type=="Keep":
+		var garrison_button:=Button.new()
+		garrison_button.text="Garrison Selected Soldiers (8 max)"
+		garrison_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		garrison_button.pressed.connect(func(): garrison_selected_units(b))
+		v.add_child(garrison_button)
+		var release_button:=Button.new()
+		release_button.text="Release Garrison"
+		release_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		release_button.pressed.connect(func(): release_keep_units(b))
+		v.add_child(release_button)
 	if b.building_type=="Blacksmith":
 		close_building_action_window()
 		open_blacksmith_window()
