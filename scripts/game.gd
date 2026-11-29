@@ -960,6 +960,9 @@ func toggle_hud()->void:
 	for child in hud.get_child(0).get_child(0).get_children():
 		if child is HBoxContainer and child!=hud.get_child(0).get_child(0).get_child(0):
 			child.visible=not hud_collapsed
+	var idle_menu=hud.get_child(0).get_child(0).get_node_or_null("IdleUnitMenu")
+	if is_instance_valid(idle_menu) and hud_collapsed:
+		idle_menu.visible=false
 	help_label.visible=not hud_collapsed
 
 func change_zoom(factor:float)->void:
