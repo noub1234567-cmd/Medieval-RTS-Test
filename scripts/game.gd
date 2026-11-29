@@ -598,20 +598,31 @@ func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
 func is_point_on_preview(pos:Vector2)->bool:
 	return is_instance_valid(building_ghost) and Rect2(building_ghost.position-Vector2(26,30),Vector2(52,60)).has_point(pos)
 
-func select_idle_workers()->void:
+func toggle_idle_unit_menu()->void:
+	var menu=hud.get_child(0).get_child(0).get_node_or_null("IdleUnitMenu")
+	if is_instance_valid(menu):
+		menu.visible=not menu.visible
+
+func select_idle_units(unit_type:String)->void:
 	clear_selection()
 	for u in units:
 		if not is_instance_valid(u) or u.team!=0 or u.health<=0 or u.sheltered or u.shelter_pending:
-			continue
-		if u.soldier_data!=null:
 			continue
 		if u.moving or u.path_pending:
 			continue
 		if is_instance_valid(u.target) or is_instance_valid(u.harvest_target_node) or is_instance_valid(u.resume_harvest_node) or is_instance_valid(u.storage_target) or is_instance_valid(u.build_target_site) or is_instance_valid(u.upgrade_target_building) or is_instance_valid(u.production_target_building):
 			continue
+		if unit_type=="workers":
+			if u.soldier_data!=null:continue
+		else:
+			if u.soldier_data==null:continue
+			if unit_type!="all" and u.soldier_data.unit_id!=unit_type:continue
 		add_selection(u)
 	update_status()
-	help_label.text="Selected %d idle worker(s)" % selected.size()
+	var label_text="idle workers" if unit_type=="workers" else "idle soldiers" if unit_type=="all" else "idle "+unit_type
+	help_label.text="Selected %d %s" % [selected.size(),label_text]
+	var menu=hud.get_child(0).get_child(0).get_node_or_null("IdleUnitMenu")
+	if is_instance_valid(menu):menu.visible=false
 
 func add_selection(u:Node2D) -> void:
 	if not selected.has(u):
@@ -795,10 +806,21 @@ func create_hud() -> void:
 	recruit_worker_button.pressed.connect(start_worker_training)
 	worker_row.add_child(recruit_worker_button)
 	var select_idle_button:=Button.new()
-	select_idle_button.text="Select Idle"
-	select_idle_button.custom_minimum_size=Vector2(110,36)
-	select_idle_button.pressed.connect(select_idle_workers)
+	select_idle_button.text="Select Idle Units"
+	select_idle_button.custom_minimum_size=Vector2(140,36)
+	select_idle_button.pressed.connect(toggle_idle_unit_menu)
 	worker_row.add_child(select_idle_button)
+	var idle_unit_menu:=VBoxContainer.new()
+	idle_unit_menu.name="IdleUnitMenu"
+	idle_unit_menu.visible=false
+	idle_unit_menu.add_theme_constant_override("separation",2)
+	v.add_child(idle_unit_menu)
+	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Archers","archer"],["Cavalry","cavalry"],["Medics","medic"],["Catapults","catapult"],["Idle Workers","workers"]]:
+		var idle_type_button:=Button.new()
+		idle_type_button.text=entry[0]
+		idle_type_button.custom_minimum_size=Vector2(180,34)
+		idle_type_button.pressed.connect(select_idle_units.bind(entry[1]))
+		idle_unit_menu.add_child(idle_type_button)
 	var building_category_row:=HBoxContainer.new()
 	building_category_row.add_theme_constant_override("separation",3)
 	v.add_child(building_category_row)
