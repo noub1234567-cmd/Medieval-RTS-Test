@@ -427,6 +427,7 @@ func touch_tap(pos:Vector2)->void:
 			open_motivation_center_window();return
 		if structure.building_type=="Archery Range":
 			open_archery_range_window();return
+		if structure.building_type in ["Guard Tower","Watchtower","Keep"]:structure.set_range_visible(true)
 		open_building_action_window();return
 		if is_instance_valid(cancel_build_button):cancel_build_button.visible=false
 		if is_instance_valid(demolish_building_button):demolish_building_button.visible=true
