@@ -316,18 +316,18 @@ func process_keep_stone_attack(delta:float,parent:Node)->void:
 	var nearest_building:=450.0
 	for enemy_building in parent.get("enemy_buildings"):
 		if is_instance_valid(enemy_building) and enemy_building.team==1 and enemy_building.health>0:
-\t\t\tvar building_distance:=position.distance_to(enemy_building.position)
-\t\t\tif building_distance<=nearest_building:
-\t\t\t\tnearest_building=building_distance
-\t\t\t\ttarget=enemy_building
+			var building_distance:=position.distance_to(enemy_building.position)
+			if building_distance<=nearest_building:
+				nearest_building=building_distance
+				target=enemy_building
 	if target==null:
 		var nearest_unit:=450.0
 		for enemy_unit in parent.units:
 			if is_instance_valid(enemy_unit) and enemy_unit.team==1 and enemy_unit.health>0:
-\t\t\t\tvar unit_distance:=position.distance_to(enemy_unit.position)
-\t\t\t\tif unit_distance<=nearest_unit:
-\t\t\t\t\tnearest_unit=unit_distance
-\t\t\t\t\ttarget=enemy_unit
+				var unit_distance:=position.distance_to(enemy_unit.position)
+				if unit_distance<=nearest_unit:
+					nearest_unit=unit_distance
+					target=enemy_unit
 	if target==null:return
 	var projectile:=Node2D.new()
 	projectile.set_script(ProjectileScript)
