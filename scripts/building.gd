@@ -21,6 +21,8 @@ var construction_bar_fill:Polygon2D
 var construction_label:Label
 var town_center_level:int=1
 var building_upgrade_level:int=1
+var keep_fortified:=false
+var keep_fortifying:=false
 var is_upgrading:bool=false
 var upgrade_progress:float=0.0
 var upgrade_label:Label
@@ -210,6 +212,29 @@ func add_upgrade_work(amount:float)->void:
 		var parent=get_parent()
 		if parent!=null and parent.has_method("town_center_upgrade_completed"):parent.town_center_upgrade_completed(self)
 
+func begin_keep_fortification()->void:
+	if building_type!="Keep" or building_upgrade_level<2 or keep_fortified or keep_fortifying or not is_complete or is_upgrading:return
+	keep_fortifying=true
+	is_upgrading=true
+	upgrade_progress=0.0
+	upgrade_label=Label.new()
+	upgrade_label.text="Fortifying 0%"
+	upgrade_label.position=Vector2(-48,-70)
+	upgrade_label.add_theme_font_size_override("font_size",12)
+	upgrade_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	upgrade_label.size=Vector2(96,18)
+	add_child(upgrade_label)
+	upgrade_bar_bg=Polygon2D.new()
+	upgrade_bar_bg.position=Vector2(0,-58)
+	upgrade_bar_bg.polygon=PackedVector2Array([Vector2(-24,-2),Vector2(24,-2),Vector2(24,3),Vector2(-24,3)])
+	upgrade_bar_bg.color=Color(0.12,0.12,0.12,0.95)
+	add_child(upgrade_bar_bg)
+	upgrade_bar_fill=Polygon2D.new()
+	upgrade_bar_fill.position=Vector2(-24,-58)
+	upgrade_bar_fill.color=Color(0.85,0.65,0.25,1)
+	upgrade_bar_fill.polygon=PackedVector2Array([Vector2(0,-2),Vector2(0,-2),Vector2(0,3),Vector2(0,3)])
+	add_child(upgrade_bar_fill)
+
 func begin_building_upgrade()->void:
 	if not is_complete or building_type=="Town Center" or building_upgrade_level>=2 or is_upgrading:return
 	is_upgrading=true
@@ -240,6 +265,16 @@ func add_building_upgrade_work(amount:float)->void:
 	update_upgrade_display()
 	if upgrade_progress>=100.0:
 		is_upgrading=false
+		if keep_fortifying:
+			keep_fortifying=false
+			keep_fortified=true
+			max_health+=400
+			health=min(max_health,health+400)
+			if is_instance_valid(upgrade_label):upgrade_label.text="Fortified"
+			if is_instance_valid(upgrade_bar_bg):upgrade_bar_bg.visible=false
+			if is_instance_valid(upgrade_bar_fill):upgrade_bar_fill.visible=false
+			update_health_bar()
+			return
 		building_upgrade_level=2
 		if is_instance_valid(upgrade_label):upgrade_label.text="Level 2"
 		if is_instance_valid(upgrade_bar_bg):upgrade_bar_bg.visible=false
@@ -339,7 +374,8 @@ func process_keep_stone_attack(delta:float,parent:Node)->void:
 
 func take_damage(amount:int)->void:
 	if health<=0 or death_notified:return
-	health=max(0,health-amount)
+	var applied_damage:=int(round(float(amount)*0.75)) if building_type=="Keep" and keep_fortified else amount
+	health=max(0,health-applied_damage)
 	update_health_bar()
 	if health<=0:
 		death_notified=true
