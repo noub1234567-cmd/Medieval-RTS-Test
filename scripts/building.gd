@@ -10,6 +10,7 @@ var attack_range:float=230.0
 var attack_damage:int=20
 var attack_timer:float=0.0
 var attack_cooldown:float=1.5
+var stone_attack_timer:float=0.0
 var health_bar:Polygon2D
 var range_indicator:Line2D
 var range_fill:Polygon2D
@@ -284,6 +285,8 @@ func _process(delta:float)->void:
 		attack_range=350.0
 		attack_damage=30
 		attack_cooldown=1.5
+		if building_upgrade_level>=2:
+			process_keep_stone_attack(delta,parent)
 	attack_timer=max(0.0,attack_timer-delta)
 	if attack_timer>0.0:return
 	if not parent.has_method("enemy_count"):return
@@ -303,6 +306,36 @@ func _process(delta:float)->void:
 		projectile.position=position+Vector2(0,-24)
 		parent.add_child(projectile)
 		attack_timer=attack_cooldown
+
+func process_keep_stone_attack(delta:float,parent:Node)->void:
+	stone_attack_timer=maxf(0.0,stone_attack_timer-delta)
+	if stone_attack_timer>0.0 or parent==null:return
+	var stone_target:Node2D=null
+	var stone_target_distance:=450.0
+	for enemy_structure in parent.enemy_buildings:
+		if is_instance_valid(enemy_structure) and enemy_structure.health>0:
+			var building_distance:=position.distance_to(enemy_structure.position)
+			if building_distance<=stone_target_distance:
+				stone_target_distance=building_distance
+				stone_target=enemy_structure
+	if stone_target==null:
+		for enemy_soldier in parent.units:
+			if is_instance_valid(enemy_soldier) and enemy_soldier.team==1 and enemy_soldier.health>0:
+				var unit_distance:=position.distance_to(enemy_soldier.position)
+				if unit_distance<=stone_target_distance:
+					stone_target_distance=unit_distance
+					stone_target=enemy_soldier
+	if stone_target==null:return
+	var stone_projectile:=Node2D.new()
+	stone_projectile.set_script(ProjectileScript)
+	stone_projectile.target=stone_target
+	stone_projectile.damage=180 if stone_target in parent.enemy_buildings else 80
+	stone_projectile.speed=320.0
+	stone_projectile.arc_height=90.0
+	stone_projectile.position=position+Vector2(0,-28)
+	parent.add_child(stone_projectile)
+	stone_attack_timer=5.0
+
 
 func take_damage(amount:int)->void:
 	if health<=0 or death_notified:return
