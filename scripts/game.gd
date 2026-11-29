@@ -2304,7 +2304,7 @@ func open_building_action_window()->void:
 		siege.pressed.connect(recruit_catapult)
 		v.add_child(siege)
 	var upgrade:=Button.new()
-	upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
+	upgrade.text="Upgrade to Level 2 — 200 Wood, 150 Stone, 120 Gold" if b.building_type=="Keep" else "Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
 	upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	upgrade.visible=b.is_complete and not b.is_upgrading and b.building_upgrade_level<2 and find_town_center_level()>=2
 	upgrade.pressed.connect(func():
