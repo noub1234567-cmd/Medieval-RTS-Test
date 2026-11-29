@@ -310,6 +310,10 @@ func take_damage(amount:int)->void:
 	update_health_bar()
 	if health<=0:
 		death_notified=true
+		if team==0 and building_type=="Keep":
+			var keep_parent=get_parent()
+			if keep_parent!=null and keep_parent.has_method("release_keep_units"):
+				keep_parent.release_keep_units(self)
 		if team==0 and building_type=="Town Center":
 			var parent=get_parent()
 			if parent!=null and parent.has_method("town_center_destroyed"):
