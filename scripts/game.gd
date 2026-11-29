@@ -1650,10 +1650,10 @@ func upgrade_selected_building()->void:
 	if find_town_center_level()<2:
 		help_label.text="Upgrade Town Center to Level 2 first"
 		return
-	var cost={"wood":200,"gold":120,"stone":150} if b.building_type=="Keep" else {"wood":120,"gold":80,"stone":60}
+	var cost={"wood":120,"gold":80,"stone":60}
 	for key in cost:
 		if resources.get(key,0)<cost[key]:
-			help_label.text="Keep upgrade requires 200 wood, 150 stone and 120 gold" if b.building_type=="Keep" else "Building upgrade requires 120 wood, 80 gold and 60 stone"
+			help_label.text="Building upgrade requires 120 wood, 80 gold and 60 stone"
 			return
 	var worker:Node2D=null
 	var nearest=INF
@@ -1691,11 +1691,6 @@ func building_upgrade_completed(b:Node2D)->void:
 	elif b.building_type=="Mill":pass
 	elif b.building_type=="Healing Center":
 		b.update_range_indicator_geometry()
-	elif b.building_type=="Keep":
-		b.max_health+=600
-		b.health+=600
-		b.damage_resistance=0.25
-		b.update_health_bar()
 	elif b.building_type=="Wall":
 		b.max_health+=100
 		b.health+=100
@@ -2127,7 +2122,7 @@ func open_healing_center_window()->void:
 	hud.add_child(building_action_panel)
 	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",8);building_action_panel.add_child(v)
 	var title:=Label.new();title.text="HEALING CENTER — LEVEL %d" % center.building_upgrade_level;title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;v.add_child(title)
-	var upgrade:=Button.new();upgrade.text="Upgrade to Level 2 — 200 Wood, 150 Stone, 120 Gold" if b.building_type=="Keep" else "Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone";upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var upgrade:=Button.new();upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone";upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	upgrade.visible=center.is_complete and not center.is_upgrading and center.building_upgrade_level<2 and find_town_center_level()>=2
 	upgrade.pressed.connect(func():close_building_action_window();upgrade_selected_building())
 	v.add_child(upgrade)
@@ -2304,7 +2299,7 @@ func open_building_action_window()->void:
 		siege.pressed.connect(recruit_catapult)
 		v.add_child(siege)
 	var upgrade:=Button.new()
-	upgrade.text="Upgrade to Level 2 — 200 Wood, 150 Stone, 120 Gold" if b.building_type=="Keep" else "Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
+	upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
 	upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	upgrade.visible=b.is_complete and not b.is_upgrading and b.building_upgrade_level<2 and find_town_center_level()>=2
 	upgrade.pressed.connect(func():
