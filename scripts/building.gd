@@ -314,7 +314,7 @@ func process_keep_stone_attack(delta:float,parent:Node)->void:
 	if stone_attack_timer>0.0 or parent==null:return
 	var target:Node2D=null
 	var nearest_building:=450.0
-	for enemy_building in parent.enemy_buildings:
+	for enemy_building in parent.get("enemy_buildings"):
 		if is_instance_valid(enemy_building) and enemy_building.team==1 and enemy_building.health>0:
 			var distance:=position.distance_to(enemy_building.position)
 			if distance<=nearest_building:
@@ -332,7 +332,7 @@ func process_keep_stone_attack(delta:float,parent:Node)->void:
 	var projectile:=Node2D.new()
 	projectile.set_script(ProjectileScript)
 	projectile.target=target
-	projectile.damage=180 if target in parent.enemy_buildings else 80
+	projectile.damage=180 if target in parent.get("enemy_buildings") else 80
 	projectile.speed=300.0
 	projectile.arc_height=110.0
 	projectile.position=position+Vector2(0,-24)
