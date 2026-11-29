@@ -415,7 +415,21 @@ func touch_tap(pos:Vector2)->void:
 		help_label.text="Town Center selected — upgrade to Level 2";return
 	var structure=find_player_building_at(pos)
 	if structure!=null:
-		clear_selection();selected_building=structure;create_selection_frame(structure,Vector2(52,60))
+		if structure.building_type=="Keep":
+			close_motivation_center_window()
+			close_archery_range_window()
+			close_building_action_window()
+			clear_selection_frame()
+			if is_instance_valid(selected_building):selected_building.set_range_visible(false)
+			selected_building=null
+			if is_instance_valid(cancel_build_button):cancel_build_button.visible=false
+			if is_instance_valid(demolish_building_button):demolish_building_button.visible=false
+			if is_instance_valid(upgrade_town_center_button):upgrade_town_center_button.visible=false
+			if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=false
+			if is_instance_valid(recall_workers_button):recall_workers_button.visible=false
+		else:
+			clear_selection()
+		selected_building=structure;create_selection_frame(structure,Vector2(52,60))
 		if structure.building_type=="Healing Center":
 			structure.set_range_visible(true)
 			open_healing_center_window();return
