@@ -10,6 +10,8 @@ var attack_range:float=230.0
 var attack_damage:int=20
 var attack_timer:float=0.0
 var attack_cooldown:float=1.5
+var stone_attack_timer:float=0.0
+var damage_resistance:float=0.0
 var health_bar:Polygon2D
 var range_indicator:Line2D
 var range_fill:Polygon2D
@@ -284,6 +286,8 @@ func _process(delta:float)->void:
 		attack_range=350.0
 		attack_damage=30
 		attack_cooldown=1.5
+		if building_upgrade_level>=2:
+			process_keep_stone_attack(delta,parent)
 	attack_timer=max(0.0,attack_timer-delta)
 	if attack_timer>0.0:return
 	if not parent.has_method("enemy_count"):return
@@ -304,9 +308,40 @@ func _process(delta:float)->void:
 		parent.add_child(projectile)
 		attack_timer=attack_cooldown
 
+
+func process_keep_stone_attack(delta:float,parent:Node)->void:
+	stone_attack_timer=maxf(0.0,stone_attack_timer-delta)
+	if stone_attack_timer>0.0 or parent==null:return
+	var target:Node2D=null
+	var nearest_building:=450.0
+	for enemy_building in parent.get("enemy_buildings"):
+		if is_instance_valid(enemy_building) and enemy_building.team==1 and enemy_building.health>0:
+			var distance:=position.distance_to(enemy_building.position)
+			if distance<=nearest_building:
+				nearest_building=distance
+				target=enemy_building
+	if target==null:
+		var nearest_unit:=450.0
+		for enemy_unit in parent.units:
+			if is_instance_valid(enemy_unit) and enemy_unit.team==1 and enemy_unit.health>0:
+				var distance:=position.distance_to(enemy_unit.position)
+				if distance<=nearest_unit:
+					nearest_unit=distance
+					target=enemy_unit
+	if target==null:return
+	var projectile:=Node2D.new()
+	projectile.set_script(ProjectileScript)
+	projectile.target=target
+	projectile.damage=180 if target in parent.get("enemy_buildings") else 80
+	projectile.speed=300.0
+	projectile.arc_height=110.0
+	projectile.position=position+Vector2(0,-24)
+	parent.add_child(projectile)
+	stone_attack_timer=5.0
+
 func take_damage(amount:int)->void:
 	if health<=0 or death_notified:return
-	health=max(0,health-amount)
+	health=max(0,health-int(round(float(amount)*(1.0-damage_resistance))) )
 	update_health_bar()
 	if health<=0:
 		death_notified=true
