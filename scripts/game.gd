@@ -486,7 +486,7 @@ func toggle_recall_workers()->void:
 
 func recall_workers_into_tc(tc:Node2D)->void:
 	for worker in units:
-		if not is_instance_valid(worker) or worker.team!=0 or worker.health<=0 or worker.sheltered or worker.shelter_pending:
+		if not is_instance_valid(worker) or worker.team!=0 or worker.soldier_data!=null or worker.health<=0 or worker.sheltered or worker.shelter_pending:
 			continue
 		var active_harvest=worker.harvest_target_node if is_instance_valid(worker.harvest_target_node) else worker.resume_harvest_node
 		var saved:Dictionary={
@@ -524,7 +524,7 @@ func recall_workers_into_tc(tc:Node2D)->void:
 
 func release_sheltered_workers(tc:Node2D)->void:
 	for worker in units:
-		if not is_instance_valid(worker) or worker.team!=0 or (not worker.sheltered and not worker.shelter_pending):
+		if not is_instance_valid(worker) or worker.team!=0 or worker.soldier_data!=null or worker.shelter_tc!=tc or (not worker.sheltered and not worker.shelter_pending):
 			continue
 		worker.shelter_pending=false
 		worker.shelter_tc=null
