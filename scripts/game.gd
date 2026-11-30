@@ -1992,6 +1992,29 @@ func process_pathfinding_queue()->void:
 		if is_instance_valid(unit):
 			unit.execute_pending_path()
 
+func calculate_wall_cells(start_cell:Vector2i,end_cell:Vector2i)->Array[Vector2i]:
+	# Pure grid-line calculation: includes both endpoints, with no placement/resource side effects.
+	var cells:Array[Vector2i]=[]
+	var x:=start_cell.x
+	var y:=start_cell.y
+	var dx:=absi(end_cell.x-start_cell.x)
+	var dy:=absi(end_cell.y-start_cell.y)
+	var step_x:=1 if start_cell.x<end_cell.x else -1
+	var step_y:=1 if start_cell.y<end_cell.y else -1
+	var error:=dx-dy
+	while true:
+		cells.append(Vector2i(x,y))
+		if x==end_cell.x and y==end_cell.y:
+			break
+		var doubled_error:=error*2
+		if doubled_error>-dy:
+			error-=dy
+			x+=step_x
+		if doubled_error<dx:
+			error+=dx
+			y+=step_y
+	return cells
+
 func world_to_grid(pos:Vector2)->Vector2i:
 	var sx=pos.x/32.0
 	var sy=pos.y/16.0
