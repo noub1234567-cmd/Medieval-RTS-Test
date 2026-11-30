@@ -1517,7 +1517,7 @@ func wall_segment_overlaps_building(wall_center:Vector2, wall_angle:float, build
 		return wall_center.distance_to(building.position)<fallback_radius+33.0
 	var building_polygon:=PackedVector2Array()
 	for vertex in building_shape.polygon:
-		building_polygon.append(building_shape.to_global(vertex))
+		building_polygon.append(to_local(building_shape.to_global(vertex)))
 	return wall_polygons_overlap(wall_polygon,building_polygon)
 
 func wall_polygons_overlap(a:PackedVector2Array,b:PackedVector2Array)->bool:
@@ -1556,7 +1556,7 @@ func wall_segment_overlaps_resource(wall_center:Vector2,wall_angle:float,node:No
 		wall_polygon.append(wall_center+vertex.rotated(wall_angle))
 	var resource_polygon:=PackedVector2Array()
 	for vertex in resource_shape.polygon:
-		resource_polygon.append(resource_shape.to_global(vertex))
+		resource_polygon.append(to_local(resource_shape.to_global(vertex)))
 	return wall_polygons_overlap(wall_polygon,resource_polygon)
 
 func wall_segment_overlaps_tree(wall_center:Vector2,wall_angle:float,tree_position:Vector2)->bool:
