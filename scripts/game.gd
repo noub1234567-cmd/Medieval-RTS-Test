@@ -1483,20 +1483,50 @@ func create_wall_preview_cancel_button()->void:
 	hud.add_child(preview_cancel_button)
 	preview_cancel_button.position=Vector2(20,100)
 
+func calculate_wall_preview_positions()->Array[Vector2]:
+	var positions:Array[Vector2]=[]
+	var start_pos:=grid_to_screen(wall_preview_start_cell)
+	var end_pos:=grid_to_screen(wall_preview_end_cell)
+	var line_vector:=end_pos-start_pos
+	var line_length:=line_vector.length()
+	if line_length<0.01:
+		positions.append(start_pos)
+		return positions
+	var direction:=line_vector/line_length
+	var angle:=line_vector.angle()
+	var wall_shape:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
+	var support_radius:=0.0
+	for vertex in wall_shape:
+		support_radius=maxf(support_radius,vertex.rotated(angle).dot(direction))
+	var center_spacing:=maxf(1.0,2.0*support_radius)
+	var segment_count:=maxi(1,ceili(line_length/center_spacing))
+	for i in range(segment_count+1):
+		positions.append(start_pos+line_vector*(float(i)/float(segment_count)))
+	return positions
+
 func update_wall_preview()->void:
 	clear_wall_preview_nodes()
 	if not wall_preview_mode or not wall_preview_has_start:return
-	var cells:=calculate_wall_cells(wall_preview_start_cell,wall_preview_end_cell)
-	for cell in cells:
+	var positions:=calculate_wall_preview_positions()
+	var angle:= (grid_to_screen(wall_preview_end_cell)-grid_to_screen(wall_preview_start_cell)).angle()
+	var wall_polygon:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
+	var outline_points:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
+	for pos in positions:
+		var cell:=world_to_grid(pos)
+		if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:
+			help_label.text="Wall preview exceeds map bounds"
+			clear_wall_preview_nodes()
+			return
 		var ghost:=Node2D.new()
-		ghost.position=grid_to_screen(cell)
+		ghost.position=pos
+		ghost.rotation=angle
 		ghost.z_index=20
 		var shape:=Polygon2D.new()
-		shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
+		shape.polygon=wall_polygon
 		shape.color=Color(0.2,0.85,1.0,0.55)
 		ghost.add_child(shape)
 		var outline:=Line2D.new()
-		outline.points=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
+		outline.points=outline_points
 		outline.width=2.0
 		outline.default_color=Color(0.1,0.9,1.0,0.9)
 		ghost.add_child(outline)
