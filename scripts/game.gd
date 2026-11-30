@@ -1854,6 +1854,7 @@ func monitor_wall_batch_stalled_workers(delta:float)->void:
 func advance_wall_batch(site:Node2D)->void:
 	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size() or site!=wall_build_batch[wall_batch_index]:return
 	wall_batch_index+=1
+	wall_batch_stall_tracking.clear()
 	if wall_batch_index>=wall_build_batch.size():
 		wall_build_batch.clear()
 		wall_batch_index=0
