@@ -65,6 +65,10 @@ var wall_preview_start_cell:Vector2i
 var wall_preview_end_cell:Vector2i
 var wall_preview_has_start:=false
 var wall_preview_nodes:Array[Node2D]=[]
+var wall_preview_confirm_button:Button=null
+var wall_build_batch:Array[Node2D]=[]
+var wall_batch_worker:Node2D=null
+var wall_batch_index:=0
 var placement_cursor_world := Vector2.ZERO
 var placement_cursor_valid := false
 var construction_sites: Array[Node2D] = []
@@ -1482,6 +1486,7 @@ func create_wall_preview_cancel_button()->void:
 	preview_cancel_button.pressed.connect(cancel_wall_preview)
 	hud.add_child(preview_cancel_button)
 	preview_cancel_button.position=Vector2(20,100)
+	create_wall_preview_confirm_button()
 
 func calculate_wall_preview_positions()->Array[Vector2]:
 	var positions:Array[Vector2]=[]
@@ -1669,7 +1674,140 @@ func cancel_wall_preview()->void:
 	wall_preview_has_start=false
 	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
 	preview_cancel_button=null
+	if is_instance_valid(wall_preview_confirm_button):wall_preview_confirm_button.queue_free()
+	wall_preview_confirm_button=null
 	help_label.text="Wall preview cancelled"
+
+func wall_preview_positions_valid(positions:Array[Vector2],angle:float)->bool:
+	if positions.is_empty():return false
+	for pos in positions:
+		var cell:=world_to_grid(pos)
+		if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return false
+		for building in buildings+enemy_buildings:
+			if wall_segment_overlaps_building(pos,angle,building):return false
+		for resource_node in resource_nodes:
+			if wall_segment_overlaps_resource(pos,angle,resource_node):return false
+		for tree_position in tree_positions:
+			if wall_segment_overlaps_tree(pos,angle,tree_position):return false
+		for unit in units:
+			if wall_segment_overlaps_unit(pos,angle,unit):return false
+	return true
+
+func create_wall_preview_confirm_button()->void:
+	if is_instance_valid(wall_preview_confirm_button):wall_preview_confirm_button.queue_free()
+	wall_preview_confirm_button=Button.new()
+	wall_preview_confirm_button.text="Build Wall"
+	wall_preview_confirm_button.custom_minimum_size=Vector2(120,48)
+	wall_preview_confirm_button.z_index=120
+	wall_preview_confirm_button.pressed.connect(confirm_wall_preview)
+	hud.add_child(wall_preview_confirm_button)
+	wall_preview_confirm_button.position=Vector2(76,100)
+
+func confirm_wall_preview()->void:
+	if not wall_preview_mode or not wall_preview_has_start:return
+	var positions:=calculate_wall_preview_positions()
+	var angle:=(grid_to_screen(wall_preview_end_cell)-grid_to_screen(wall_preview_start_cell)).angle()
+	var cost_per_segment:Dictionary=building_cost.get("Wall",{})
+	var total_cost:Dictionary={}
+	for key in cost_per_segment:
+		total_cost[key]=int(cost_per_segment[key])*positions.size()
+	if not wall_preview_positions_valid(positions,angle):
+		help_label.text="Wall placement invalid: preview must be clear; redraw it"
+		update_wall_preview()
+		return
+	for key in total_cost:
+		if int(resources.get(key,0))<int(total_cost[key]):
+			help_label.text="Not enough %s for the entire wall" % key
+			return
+	# Deduct only after all positions and the full cost pass validation.
+	for key in total_cost:
+		resources[key]-=int(total_cost[key])
+	wall_build_batch.clear()
+	wall_batch_index=0
+	wall_batch_worker=null
+	for pos in positions:
+		var site:=create_wall_construction_site(pos,angle)
+		if site==null:
+			# Defensive rollback if creation unexpectedly fails.
+			for key in total_cost:resources[key]+=int(total_cost[key])
+			for created in wall_build_batch:
+				if is_instance_valid(created):
+					construction_sites.erase(created);buildings.erase(created);created.queue_free()
+			wall_build_batch.clear()
+			help_label.text="Wall creation failed; resources refunded"
+			return
+		wall_build_batch.append(site)
+	wall_preview_mode=false
+	wall_preview_has_start=false
+	clear_wall_preview_nodes()
+	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
+	if is_instance_valid(wall_preview_confirm_button):wall_preview_confirm_button.queue_free()
+	preview_cancel_button=null
+	wall_preview_confirm_button=null
+	assign_wall_batch_worker()
+	update_status()
+	help_label.text="Wall construction started: %d segments. Select other workers and assign them manually to help." % wall_build_batch.size()
+
+func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
+	var structure:=Node2D.new()
+	structure.set_script(BuildingScript)
+	structure.team=0
+	structure.max_health=200
+	structure.health=200
+	structure.building_type="Wall"
+	structure.building_upgrade_level=int(building_upgrade_levels.get("Wall",1))
+	structure.is_complete=false
+	structure.name="Wall"
+	structure.position=pos
+	structure.rotation=angle
+	var shape:=Polygon2D.new()
+	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
+	shape.color=Color(0.45,0.42,0.38)
+	structure.add_child(shape)
+	var label:=Label.new()
+	label.name="BuildingNameLabel"
+	label.text="Wall"
+	label.position=Vector2(-32,-42)
+	label.scale=Vector2(0.8,0.8)
+	structure.add_child(label)
+	add_child(structure)
+	buildings.append(structure)
+	construction_sites.append(structure)
+	return structure
+
+func assign_wall_batch_worker()->void:
+	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():return
+	if is_instance_valid(wall_batch_worker) and wall_batch_worker.health>0:
+		wall_batch_worker.build_target(wall_build_batch[wall_batch_index])
+		return
+	wall_batch_worker=null
+	var nearest:Node2D=null
+	var best_distance:=INF
+	for unit in units:
+		if is_worker_idle(unit):
+			var distance:=unit.position.distance_to(wall_build_batch[wall_batch_index].position)
+			if distance<best_distance:
+				best_distance=distance;nearest=unit
+	if nearest!=null:
+		wall_batch_worker=nearest
+		wall_batch_worker.build_target(wall_build_batch[wall_batch_index])
+	else:
+		help_label.text="Wall batch awaiting an idle worker; construction remains unassigned"
+
+func advance_wall_batch(site:Node2D)->void:
+	if wall_build_batch.is_empty() or site!=wall_build_batch[wall_batch_index]:return
+	wall_batch_index+=1
+	if wall_batch_index>=wall_build_batch.size():
+		wall_build_batch.clear()
+		wall_batch_index=0
+		wall_batch_worker=null
+		help_label.text="Wall batch construction completed"
+		return
+	if is_instance_valid(wall_batch_worker) and wall_batch_worker.health>0:
+		wall_batch_worker.build_target(wall_build_batch[wall_batch_index])
+	else:
+		wall_batch_worker=null
+		assign_wall_batch_worker()
 
 func update_building_ghost()->void:
 	if not placing_building or not is_instance_valid(building_ghost):return
@@ -1970,6 +2108,7 @@ func watchtower_alert(tower:Node2D, enemy_count_detected:int)->void:
 
 func building_completed(b:Node2D)->void:
 	construction_sites.erase(b)
+	advance_wall_batch(b)
 	if b.team==0:
 		if b.building_type=="House" and b.building_upgrade_level<2:
 			population_cap+=5
@@ -2062,6 +2201,9 @@ func _process(delta:float) -> void:
 	if placing_building and is_instance_valid(building_ghost): update_building_ghost()
 	if enemy_attack_active:
 		monitor_enemy_attack()
+	if not wall_build_batch.is_empty() and (not is_instance_valid(wall_batch_worker) or wall_batch_worker.health<=0):
+		wall_batch_worker=null
+		assign_wall_batch_worker()
 	units=units.filter(func(u): return is_instance_valid(u) and u.health>0)
 	process_pathfinding_queue()
 	buildings=buildings.filter(func(b): return is_instance_valid(b) and b.health>0)
