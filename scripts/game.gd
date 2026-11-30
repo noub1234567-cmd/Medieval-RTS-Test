@@ -1400,10 +1400,10 @@ func begin_placement(building_name:String) -> void:
 	if not is_instance_valid(building_ghost):
 		building_ghost=Node2D.new();building_ghost.name="BuildingPlacementGhost";building_ghost.z_index=20
 		var shape:=Polygon2D.new()
-		shape.name="GhostShape";shape.polygon=PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
+		shape.name="GhostShape";shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
 		shape.color=Color(0.2,1.0,0.25,0.78);building_ghost.add_child(shape)
 		var outline:=Line2D.new()
-		outline.name="GhostOutline";outline.points=PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10),Vector2(0,-26)])
+		outline.name="GhostOutline";outline.points=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
 		outline.width=3.0;outline.default_color=Color(0.15,1.0,0.2,1.0);building_ghost.add_child(outline)
 		var label:=Label.new();label.name="GhostLabel";label.position=Vector2(-32,-42);label.scale=Vector2(0.8,0.8);building_ghost.add_child(label);add_child(building_ghost)
 	placement_cursor_world=screen_to_world(get_viewport_rect().size/2);update_building_ghost()
@@ -1492,7 +1492,7 @@ func update_wall_preview()->void:
 		ghost.position=grid_to_screen(cell)
 		ghost.z_index=20
 		var shape:=Polygon2D.new()
-		shape.polygon=PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
+		shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if pending_building=="Wall" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
 		shape.color=Color(0.2,0.85,1.0,0.55)
 		ghost.add_child(shape)
 		var outline:=Line2D.new()
