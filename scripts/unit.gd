@@ -169,6 +169,9 @@ func is_working_for_production(site:Node2D)->bool:
 	return carried_amount>0 and carried_type==expected_type
 
 func move_to(p:Vector2,snap_to_cell:bool=true)->void:
+	var movement_parent=get_parent()
+	if movement_parent!=null and movement_parent.has_method("notify_wall_batch_worker_manual_order"):
+		movement_parent.notify_wall_batch_worker_manual_order(self)
 	clear_production_assignment()
 	var parent=get_parent()
 	if snap_to_cell and parent!=null and parent.has_method("snap_to_map_cell"):
