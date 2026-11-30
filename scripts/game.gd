@@ -1504,6 +1504,62 @@ func calculate_wall_preview_positions()->Array[Vector2]:
 		positions.append(start_pos+line_vector*(float(i)/float(segment_count)))
 	return positions
 
+func wall_polygon_at(pos:Vector2,angle:float)->PackedVector2Array:
+	var polygon:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
+	var transformed:=PackedVector2Array()
+	for point in polygon:
+		transformed.append(pos+point.rotated(angle))
+	return transformed
+
+func wall_polygons_overlap(a:PackedVector2Array,b:PackedVector2Array)->bool:
+	for polygon in [a,b]:
+		for i in range(polygon.size()):
+			var edge:=polygon[(i+1)%polygon.size()]-polygon[i]
+			var axis:=Vector2(-edge.y,edge.x).normalized()
+			var amin:=INF;var amax:=-INF;var bmin:=INF;var bmax:=-INF
+			for point in a:
+				var projection:=point.dot(axis);amin=minf(amin,projection);amax=maxf(amax,projection)
+			for point in b:
+				var projection:=point.dot(axis);bmin=minf(bmin,projection);bmax=maxf(bmax,projection)
+			if amax<=bmin+0.5 or bmax<=amin+0.5:return false
+	return true
+
+func wall_segment_valid(pos:Vector2,angle:float,prior_preview:Array[PackedVector2Array])->bool:
+	var polygon:=wall_polygon_at(pos,angle)
+	for vertex in polygon:
+		var cell:=world_to_grid(vertex)
+		if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return false
+	# Buildings, trees, resource nodes, and units use conservative circular footprints.
+	for building in buildings:
+		if is_instance_valid(building) and building.health>0:
+			var obstacle:=PackedVector2Array()
+			for i in range(12):
+				obstacle.append(building.position+Vector2(cos(TAU*i/12.0),sin(TAU*i/12.0))*44.0)
+			if wall_polygons_overlap(polygon,obstacle):return false
+	for tree_pos in tree_positions:
+		var obstacle:=PackedVector2Array()
+		for i in range(12):
+			obstacle.append(tree_pos+Vector2(cos(TAU*i/12.0),sin(TAU*i/12.0))*23.0)
+		if wall_polygons_overlap(polygon,obstacle):return false
+	for node in resource_nodes:
+		if is_instance_valid(node) and node.amount>0:
+			var obstacle:=PackedVector2Array()
+			for i in range(12):
+				obstacle.append(node.position+Vector2(cos(TAU*i/12.0),sin(TAU*i/12.0))*25.0)
+			if wall_polygons_overlap(polygon,obstacle):return false
+	for unit in units:
+		if is_instance_valid(unit) and unit.health>0 and not unit.sheltered:
+			var obstacle:=PackedVector2Array()
+			for i in range(12):
+				obstacle.append(unit.position+Vector2(cos(TAU*i/12.0),sin(TAU*i/12.0))*14.0)
+			if wall_polygons_overlap(polygon,obstacle):return false
+	for existing in buildings:
+		if is_instance_valid(existing) and existing.health>0 and existing.building_type=="Wall":
+			if wall_polygons_overlap(polygon,wall_polygon_at(existing.position,existing.rotation)):return false
+	for prior in prior_preview:
+		if wall_polygons_overlap(polygon,prior):return false
+	return true
+
 func update_wall_preview()->void:
 	clear_wall_preview_nodes()
 	if not wall_preview_mode or not wall_preview_has_start:return
@@ -1511,27 +1567,29 @@ func update_wall_preview()->void:
 	var angle:= (grid_to_screen(wall_preview_end_cell)-grid_to_screen(wall_preview_start_cell)).angle()
 	var wall_polygon:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
 	var outline_points:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
+	var validated_polygons:Array[PackedVector2Array]=[]
+	var all_valid:=true
 	for pos in positions:
-		var cell:=world_to_grid(pos)
-		if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:
-			help_label.text="Wall preview exceeds map bounds"
-			clear_wall_preview_nodes()
-			return
+		var polygon:=wall_polygon_at(pos,angle)
+		if not wall_segment_valid(pos,angle,validated_polygons):all_valid=false
+		validated_polygons.append(polygon)
+	for pos in positions:
 		var ghost:=Node2D.new()
 		ghost.position=pos
 		ghost.rotation=angle
 		ghost.z_index=20
 		var shape:=Polygon2D.new()
 		shape.polygon=wall_polygon
-		shape.color=Color(0.2,0.85,1.0,0.55)
+		shape.color=Color(0.2,0.85,1.0,0.55) if all_valid else Color(1.0,0.12,0.12,0.55)
 		ghost.add_child(shape)
 		var outline:=Line2D.new()
 		outline.points=outline_points
 		outline.width=2.0
-		outline.default_color=Color(0.1,0.9,1.0,0.9)
+		outline.default_color=Color(0.1,0.9,1.0,0.9) if all_valid else Color(1.0,0.05,0.05,0.9)
 		ghost.add_child(outline)
 		add_child(ghost)
 		wall_preview_nodes.append(ghost)
+	help_label.text="Wall line preview — VALID" if all_valid else "Wall line preview — INVALID (blocked by obstacle, overlap, or map boundary)"
 
 func clear_wall_preview_nodes()->void:
 	for ghost in wall_preview_nodes:
