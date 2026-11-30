@@ -2070,26 +2070,28 @@ func process_pathfinding_queue()->void:
 			unit.execute_pending_path()
 
 func calculate_wall_cells(start_cell:Vector2i,end_cell:Vector2i)->Array[Vector2i]:
-	# Pure grid-line calculation: includes both endpoints, with no placement/resource side effects.
+	# Snap the tapped endpoint to the closest of four straight screen-space grid directions.
+	# Candidate directions are evaluated by their perpendicular screen-space error.
+	var directions:Array[Vector2i]=[Vector2i(1,0),Vector2i(0,1),Vector2i(1,1),Vector2i(1,-1)]
+	var target_screen:=grid_to_screen(end_cell)-grid_to_screen(start_cell)
+	var best_error:=INF
+	var best_direction:=Vector2i(1,0)
+	var best_steps:=0
+	for direction in directions:
+		var screen_step:=grid_to_screen(direction)
+		var steps:=roundi(target_screen.dot(screen_step)/screen_step.length_squared())
+		var projected_screen:=screen_step*steps
+		var error:=target_screen.distance_squared_to(projected_screen)
+		if error<best_error:
+			best_error=error
+			best_direction=direction
+			best_steps=steps
 	var cells:Array[Vector2i]=[]
-	var x:=start_cell.x
-	var y:=start_cell.y
-	var dx:=absi(end_cell.x-start_cell.x)
-	var dy:=absi(end_cell.y-start_cell.y)
-	var step_x:=1 if start_cell.x<end_cell.x else -1
-	var step_y:=1 if start_cell.y<end_cell.y else -1
-	var error:=dx-dy
-	while true:
-		cells.append(Vector2i(x,y))
-		if x==end_cell.x and y==end_cell.y:
-			break
-		var doubled_error:=error*2
-		if doubled_error>-dy:
-			error-=dy
-			x+=step_x
-		if doubled_error<dx:
-			error+=dx
-			y+=step_y
+	cells.append(start_cell)
+	if best_steps==0:return cells
+	var signed_step:=1 if best_steps>0 else -1
+	for i in range(absi(best_steps)):
+		cells.append(cells[-1]+best_direction*signed_step)
 	return cells
 
 func world_to_grid(pos:Vector2)->Vector2i:
