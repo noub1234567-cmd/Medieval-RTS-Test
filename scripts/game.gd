@@ -1496,7 +1496,7 @@ func update_wall_preview()->void:
 		shape.color=Color(0.2,0.85,1.0,0.55)
 		ghost.add_child(shape)
 		var outline:=Line2D.new()
-		outline.points=PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10),Vector2(0,-26)])
+		outline.points=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
 		outline.width=2.0
 		outline.default_color=Color(0.1,0.9,1.0,0.9)
 		ghost.add_child(outline)
