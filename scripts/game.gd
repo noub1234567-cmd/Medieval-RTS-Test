@@ -1930,7 +1930,14 @@ func cancel_selected_construction()->void:
 	var cost:Dictionary=building_cost.get(site.building_type,{})
 	for key in cost:
 		resources[key]+=int(floor(float(cost[key])*0.6))
-	# Release any builder assigned to this site and stop its movement/work state.
+	# If this is a wall-batch segment, remove it from the queue before
+	# releasing builders so the batch index never points at a cancelled site.
+	var cancelled_wall_batch_index:=-1
+	if site.building_type=="Wall":
+		cancelled_wall_batch_index=wall_build_batch.find(site)
+		if cancelled_wall_batch_index>=0:
+			wall_build_batch.remove_at(cancelled_wall_batch_index)
+	# Release builders assigned to the cancelled site.
 	for unit in units:
 		if is_instance_valid(unit) and unit.build_target_site==site:
 			unit.build_target_site=null
@@ -1939,6 +1946,26 @@ func cancel_selected_construction()->void:
 			unit.route=PackedVector2Array()
 			unit.route_index=0
 			unit.destination=unit.position
+	# If the active batch segment was cancelled, the next segment now occupies
+	# the same index. Redirect the main builder and committed helpers to it.
+	if cancelled_wall_batch_index>=0 and cancelled_wall_batch_index==wall_batch_index:
+		if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():
+			wall_build_batch.clear()
+			wall_batch_index=0
+			wall_batch_worker=null
+			wall_batch_helpers.clear()
+		else:
+			var next_wall_site:Node2D=wall_build_batch[wall_batch_index]
+			if is_instance_valid(wall_batch_worker) and wall_batch_worker.health>0:
+				wall_batch_worker.build_target(next_wall_site)
+			else:
+				wall_batch_worker=null
+				assign_wall_batch_worker()
+			for helper in wall_batch_helpers.duplicate():
+				if not is_instance_valid(helper) or helper.health<=0:
+					wall_batch_helpers.erase(helper)
+				elif helper!=wall_batch_worker and helper.build_target_site==null:
+					helper.build_target(next_wall_site)
 	if site.building_type=="House":
 		population_cap=max(8,population_cap-5)
 	construction_sites.erase(site)
