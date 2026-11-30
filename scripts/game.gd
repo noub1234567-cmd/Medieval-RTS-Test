@@ -69,6 +69,8 @@ var wall_preview_confirm_button:Button=null
 var wall_build_batch:Array[Node2D]=[]
 var wall_batch_workers:Array[Node2D]=[]
 var wall_batch_index:=0
+var wall_batch_stall_tracking:Dictionary={}
+const WALL_BATCH_STALL_TIMEOUT:=4.0
 var placement_cursor_world := Vector2.ZERO
 var placement_cursor_valid := false
 var construction_sites: Array[Node2D] = []
@@ -1807,6 +1809,48 @@ func assign_wall_batch_worker()->void:
 	else:
 		help_label.text="Wall batch awaiting an idle worker; searching for one to resume"
 
+func release_stalled_wall_batch_worker(worker:Node2D)->void:
+	if not is_instance_valid(worker):return
+	if is_instance_valid(worker.build_target_site) and wall_build_batch.size()>0 and wall_batch_index<wall_build_batch.size() and worker.build_target_site==wall_build_batch[wall_batch_index]:
+		worker.build_target_site=null
+		worker.moving=false
+		worker.path_pending=false
+		worker.route=PackedVector2Array()
+		worker.route_index=0
+		worker.destination=worker.position
+		worker.stuck_timer=0.0
+		worker.stuck_replans=0
+	wall_batch_workers.erase(worker)
+	wall_batch_stall_tracking.erase(worker)
+
+func monitor_wall_batch_stalled_workers(delta:float)->void:
+	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():
+		wall_batch_stall_tracking.clear()
+		return
+	var current_site:Node2D=wall_build_batch[wall_batch_index]
+	for worker in wall_batch_workers.duplicate():
+		if not is_instance_valid(worker) or worker.health<=0 or worker.team!=0 or worker.soldier_data!=null:
+			wall_batch_stall_tracking.erase(worker)
+			continue
+		if worker.build_target_site!=current_site or worker.path_pending or worker.position.distance_to(worker.destination)<=12.0:
+			wall_batch_stall_tracking.erase(worker)
+			continue
+		if not wall_batch_stall_tracking.has(worker):
+			wall_batch_stall_tracking[worker]={"position":worker.position,"elapsed":0.0}
+			continue
+		var tracking:Dictionary=wall_batch_stall_tracking[worker]
+		if worker.position.distance_to(tracking.position)>=4.0:
+			tracking["position"]=worker.position
+			tracking["elapsed"]=0.0
+		else:
+			tracking["elapsed"]=float(tracking["elapsed"])+delta
+		if float(tracking["elapsed"])>=WALL_BATCH_STALL_TIMEOUT:
+			release_stalled_wall_batch_worker(worker)
+			help_label.text="A stalled wall builder was released; assigning a replacement"
+	for worker in wall_batch_stall_tracking.keys():
+		if not wall_batch_workers.has(worker):
+			wall_batch_stall_tracking.erase(worker)
+
 func advance_wall_batch(site:Node2D)->void:
 	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size() or site!=wall_build_batch[wall_batch_index]:return
 	wall_batch_index+=1
@@ -2236,6 +2280,7 @@ func _process(delta:float) -> void:
 	if enemy_attack_active:
 		monitor_enemy_attack()
 	if not wall_build_batch.is_empty():
+		monitor_wall_batch_stalled_workers(delta)
 		wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
 		if wall_batch_workers.is_empty():
 			assign_wall_batch_worker()
