@@ -2080,6 +2080,9 @@ func calculate_wall_cells(start_cell:Vector2i,end_cell:Vector2i)->Array[Vector2i
 	for direction in directions:
 		var screen_step:=grid_to_screen(direction)
 		var steps:=roundi(target_screen.dot(screen_step)/screen_step.length_squared())
+		var projected_cell:=start_cell+direction*steps
+		if projected_cell.x<0 or projected_cell.y<0 or projected_cell.x>=GRID.x or projected_cell.y>=GRID.y:
+			continue
 		var projected_screen:=screen_step*steps
 		var error:=target_screen.distance_squared_to(projected_screen)
 		if error<best_error:
