@@ -1570,6 +1570,21 @@ func wall_segment_overlaps_tree(wall_center:Vector2,wall_angle:float,tree_positi
 		tree_polygon.append(actual_tree_center+vertex)
 	return wall_polygons_overlap(wall_polygon,tree_polygon)
 
+func wall_segment_overlaps_unit(wall_center:Vector2,wall_angle:float,unit:Node2D)->bool:
+	if not is_instance_valid(unit) or unit.health<=0 or unit.sheltered:
+		return false
+	var unit_body:=unit.get_node_or_null("Body") as Polygon2D
+	var wall_polygon:=PackedVector2Array()
+	var wall_local:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
+	for vertex in wall_local:
+		wall_polygon.append(wall_center+vertex.rotated(wall_angle))
+	if unit_body==null or unit_body.polygon.size()<3:
+		return wall_center.distance_to(unit.position)<16.0+33.0
+	var unit_polygon:=PackedVector2Array()
+	for vertex in unit_body.polygon:
+		unit_polygon.append(unit_body.to_global(vertex))
+	return wall_polygons_overlap(wall_polygon,unit_polygon)
+
 func update_wall_preview()->void:
 	clear_wall_preview_nodes()
 	if not wall_preview_mode or not wall_preview_has_start:return
@@ -1578,8 +1593,10 @@ func update_wall_preview()->void:
 	var wall_polygon:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
 	var outline_points:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
 	var has_building_overlap:=false
+	var has_existing_wall_overlap:=false
 	var has_resource_overlap:=false
 	var has_tree_overlap:=false
+	var has_unit_overlap:=false
 	for pos in positions:
 		var cell:=world_to_grid(pos)
 		if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:
@@ -1590,7 +1607,10 @@ func update_wall_preview()->void:
 		for building in buildings+enemy_buildings:
 			if wall_segment_overlaps_building(pos,angle,building):
 				segment_valid=false
-				has_building_overlap=true
+				if building.building_type=="Wall":
+					has_existing_wall_overlap=true
+				else:
+					has_building_overlap=true
 				break
 		if segment_valid:
 			for resource_node in resource_nodes:
@@ -1603,6 +1623,12 @@ func update_wall_preview()->void:
 				if wall_segment_overlaps_tree(pos,angle,tree_position):
 					segment_valid=false
 					has_tree_overlap=true
+					break
+		if segment_valid:
+			for unit in units:
+				if wall_segment_overlaps_unit(pos,angle,unit):
+					segment_valid=false
+					has_unit_overlap=true
 					break
 		var ghost:=Node2D.new()
 		ghost.position=pos
@@ -1621,12 +1647,16 @@ func update_wall_preview()->void:
 		wall_preview_nodes.append(ghost)
 	if has_building_overlap:
 		help_label.text="Invalid wall segments: overlapping a building"
+	elif has_existing_wall_overlap:
+		help_label.text="Invalid wall segments: overlapping an existing wall"
 	elif has_resource_overlap:
 		help_label.text="Invalid wall segments: overlapping a resource"
 	elif has_tree_overlap:
 		help_label.text="Invalid wall segments: overlapping a tree"
+	elif has_unit_overlap:
+		help_label.text="Invalid wall segments: overlapping a unit"
 	else:
-		help_label.text="Wall preview clear of buildings, resources and trees"
+		help_label.text="Wall preview clear of all obstacles"
 
 func clear_wall_preview_nodes()->void:
 	for ghost in wall_preview_nodes:
