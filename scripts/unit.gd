@@ -170,8 +170,8 @@ func is_working_for_production(site:Node2D)->bool:
 
 func move_to(p:Vector2,snap_to_cell:bool=true)->void:
 	var movement_parent=get_parent()
-	if movement_parent!=null and movement_parent.has_method("notify_wall_batch_worker_manual_order"):
-		movement_parent.notify_wall_batch_worker_manual_order(self)
+	if movement_parent!=null and movement_parent.has_method("notify_wall_batch_manual_order"):
+		movement_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()
 	var parent=get_parent()
 	if snap_to_cell and parent!=null and parent.has_method("snap_to_map_cell"):
@@ -192,6 +192,8 @@ func harvest_target(node:Node2D)->void:
 	if soldier_data!=null and soldier_data.unit_id=="medic":return
 	if node==null or not is_instance_valid(node) or team!=0 or soldier_data!=null:return
 	var parent=get_parent()
+	if parent!=null and parent.has_method("notify_wall_batch_manual_order"):
+		parent.notify_wall_batch_manual_order(self)
 	if parent!=null and parent.has_method("assign_worker_to_resource_production"):
 		parent.assign_worker_to_resource_production(self,node.resource_type)
 	target=null
@@ -301,8 +303,12 @@ func get_building_approach_point(site:Node2D)->Vector2:
 	if away.length()<0.1:away=Vector2(1,0)
 	return site.position+away*52.0
 
-func build_target(site:Node2D)->void:
+func build_target(site:Node2D,batch_internal:bool=false)->void:
 	if soldier_data!=null and soldier_data.unit_id=="medic":return
+	if not batch_internal:
+		var command_parent=get_parent()
+		if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
+			command_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()
 	if team!=0 or site==null or not is_instance_valid(site) or site.is_complete:return
 	target=null
@@ -317,6 +323,9 @@ func build_target(site:Node2D)->void:
 
 func upgrade_target(site:Node2D)->bool:
 	if soldier_data!=null and soldier_data.unit_id=="medic":return false
+	var command_parent=get_parent()
+	if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
+		command_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()
 	if team!=0 or site==null or not is_instance_valid(site) or not site.is_upgrading:return false
 	if upgrade_target_building!=null and is_instance_valid(upgrade_target_building):
@@ -338,6 +347,9 @@ func upgrade_target(site:Node2D)->bool:
 
 func attack_target(enemy:Node2D)->void:
 	if soldier_data!=null and soldier_data.unit_id=="medic":return
+	var command_parent=get_parent()
+	if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
+		command_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()
 	harvest_target_node=null
 	storage_target=null
