@@ -422,11 +422,13 @@ func touch_tap(pos:Vector2)->void:
 		var assigned:=false
 		for worker in selected:
 			if is_instance_valid(worker) and worker.team==0:
-				worker.build_target(site)
-				assigned=true
-				if site.building_type=="Wall" and wall_build_batch.has(site):
+				if site.building_type=="Wall" and wall_build_batch.has(site) and wall_batch_index<wall_build_batch.size():
+					worker.build_target(wall_build_batch[wall_batch_index])
 					if not wall_batch_helpers.has(worker):
 						wall_batch_helpers.append(worker)
+				else:
+					worker.build_target(site)
+				assigned=true
 		if assigned:
 			clear_selection()
 			help_label.text="Builders reassigned to construction!";return
