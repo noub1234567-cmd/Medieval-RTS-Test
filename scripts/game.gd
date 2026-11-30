@@ -68,6 +68,7 @@ var wall_preview_nodes:Array[Node2D]=[]
 var wall_preview_confirm_button:Button=null
 var wall_build_batch:Array[Node2D]=[]
 var wall_batch_worker:Node2D=null
+var wall_batch_helpers:Array[Node2D]=[]
 var wall_batch_index:=0
 var placement_cursor_world := Vector2.ZERO
 var placement_cursor_valid := false
@@ -420,7 +421,12 @@ func touch_tap(pos:Vector2)->void:
 	if site!=null and not selected.is_empty():
 		var assigned:=false
 		for worker in selected:
-			if is_instance_valid(worker) and worker.team==0:worker.build_target(site);assigned=true
+			if is_instance_valid(worker) and worker.team==0:
+				worker.build_target(site)
+				assigned=true
+				if site.building_type=="Wall" and wall_build_batch.has(site):
+					if not wall_batch_helpers.has(worker):
+						wall_batch_helpers.append(worker)
 		if assigned:
 			clear_selection()
 			help_label.text="Builders reassigned to construction!";return
@@ -1723,6 +1729,7 @@ func confirm_wall_preview()->void:
 	for key in total_cost:
 		resources[key]-=int(total_cost[key])
 	wall_build_batch.clear()
+	wall_batch_helpers.clear()
 	wall_batch_index=0
 	wall_batch_worker=null
 	for pos in positions:
@@ -1795,19 +1802,29 @@ func assign_wall_batch_worker()->void:
 		help_label.text="Wall batch awaiting an idle worker; construction remains unassigned"
 
 func advance_wall_batch(site:Node2D)->void:
-	if wall_build_batch.is_empty() or site!=wall_build_batch[wall_batch_index]:return
+	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size() or site!=wall_build_batch[wall_batch_index]:return
 	wall_batch_index+=1
 	if wall_batch_index>=wall_build_batch.size():
 		wall_build_batch.clear()
 		wall_batch_index=0
 		wall_batch_worker=null
+		wall_batch_helpers.clear()
 		help_label.text="Wall batch construction completed"
 		return
+	var next_site:Node2D=wall_build_batch[wall_batch_index]
 	if is_instance_valid(wall_batch_worker) and wall_batch_worker.health>0:
-		wall_batch_worker.build_target(wall_build_batch[wall_batch_index])
+		wall_batch_worker.build_target(next_site)
 	else:
 		wall_batch_worker=null
 		assign_wall_batch_worker()
+	# Helpers stay committed to this batch: when the segment they were working on
+	# completes, send them to the next segment instead of leaving them idle.
+	for helper in wall_batch_helpers.duplicate():
+		if not is_instance_valid(helper) or helper.health<=0:
+			wall_batch_helpers.erase(helper)
+			continue
+		if helper.build_target_site==site:
+			helper.build_target(next_site)
 
 func update_building_ghost()->void:
 	if not placing_building or not is_instance_valid(building_ghost):return
