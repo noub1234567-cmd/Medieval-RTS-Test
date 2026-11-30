@@ -70,6 +70,7 @@ var wall_build_batch:Array[Node2D]=[]
 var wall_batch_worker:Node2D=null
 var wall_batch_helpers:Array[Node2D]=[]
 var wall_batch_index:=0
+var wall_batch_worker_manual_relinquished:=false
 var placement_cursor_world := Vector2.ZERO
 var placement_cursor_valid := false
 var construction_sites: Array[Node2D] = []
@@ -1784,6 +1785,11 @@ func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
 	construction_sites.append(structure)
 	return structure
 
+func notify_wall_batch_worker_manual_order(unit:Node2D)->void:
+	if unit==wall_batch_worker and not wall_build_batch.is_empty():
+		wall_batch_worker=null
+		wall_batch_worker_manual_relinquished=true
+
 func assign_wall_batch_worker()->void:
 	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():return
 	if is_instance_valid(wall_batch_worker) and wall_batch_worker.health>0:
@@ -1814,7 +1820,11 @@ func advance_wall_batch(site:Node2D)->void:
 		help_label.text="Wall batch construction completed"
 		return
 	var next_site:Node2D=wall_build_batch[wall_batch_index]
-	if is_instance_valid(wall_batch_worker) and wall_batch_worker.health>0:
+	if wall_batch_worker_manual_relinquished:
+		wall_batch_worker_manual_relinquished=false
+		wall_batch_worker=null
+		assign_wall_batch_worker()
+	elif is_instance_valid(wall_batch_worker) and wall_batch_worker.health>0:
 		wall_batch_worker.build_target(next_site)
 	else:
 		wall_batch_worker=null
@@ -2247,7 +2257,7 @@ func _process(delta:float) -> void:
 	if placing_building and is_instance_valid(building_ghost): update_building_ghost()
 	if enemy_attack_active:
 		monitor_enemy_attack()
-	if not wall_build_batch.is_empty() and (not is_instance_valid(wall_batch_worker) or wall_batch_worker.health<=0):
+	if not wall_build_batch.is_empty() and (not is_instance_valid(wall_batch_worker) or wall_batch_worker.health<=0) and not wall_batch_worker_manual_relinquished:
 		wall_batch_worker=null
 		assign_wall_batch_worker()
 	units=units.filter(func(u): return is_instance_valid(u) and u.health>0)
