@@ -67,10 +67,8 @@ var wall_preview_has_start:=false
 var wall_preview_nodes:Array[Node2D]=[]
 var wall_preview_confirm_button:Button=null
 var wall_build_batch:Array[Node2D]=[]
-var wall_batch_worker:Node2D=null
-var wall_batch_helpers:Array[Node2D]=[]
+var wall_batch_workers:Array[Node2D]=[]
 var wall_batch_index:=0
-var wall_batch_worker_manual_relinquished:=false
 var placement_cursor_world := Vector2.ZERO
 var placement_cursor_valid := false
 var construction_sites: Array[Node2D] = []
@@ -425,8 +423,8 @@ func touch_tap(pos:Vector2)->void:
 			if is_instance_valid(worker) and worker.team==0:
 				if site.building_type=="Wall" and wall_build_batch.has(site) and wall_batch_index<wall_build_batch.size():
 					worker.build_target(wall_build_batch[wall_batch_index])
-					if not wall_batch_helpers.has(worker):
-						wall_batch_helpers.append(worker)
+					if not wall_batch_workers.has(worker):
+						wall_batch_workers.append(worker)
 				else:
 					worker.build_target(site)
 				assigned=true
@@ -1732,9 +1730,8 @@ func confirm_wall_preview()->void:
 	for key in total_cost:
 		resources[key]-=int(total_cost[key])
 	wall_build_batch.clear()
-	wall_batch_helpers.clear()
+	wall_batch_workers.clear()
 	wall_batch_index=0
-	wall_batch_worker=null
 	for pos in positions:
 		var site:=create_wall_construction_site(pos,angle)
 		if site==null:
@@ -1785,17 +1782,18 @@ func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
 	construction_sites.append(structure)
 	return structure
 
-func notify_wall_batch_worker_manual_order(unit:Node2D)->void:
-	if unit==wall_batch_worker and not wall_build_batch.is_empty():
-		wall_batch_worker=null
-		wall_batch_worker_manual_relinquished=true
+func notify_wall_batch_manual_order(unit:Node2D)->void:
+	if not wall_build_batch.is_empty() and wall_batch_workers.has(unit):
+		wall_batch_workers.erase(unit)
+
+func batch_assign_worker(worker:Node2D,site:Node2D)->void:
+	if not is_instance_valid(worker) or not is_instance_valid(site):return
+	worker.build_target(site,true)
 
 func assign_wall_batch_worker()->void:
 	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():return
-	if is_instance_valid(wall_batch_worker) and wall_batch_worker.health>0:
-		wall_batch_worker.build_target(wall_build_batch[wall_batch_index])
-		return
-	wall_batch_worker=null
+	wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+	if not wall_batch_workers.is_empty():return
 	var nearest:Node2D=null
 	var best_distance:=INF
 	for unit in units:
@@ -1804,10 +1802,10 @@ func assign_wall_batch_worker()->void:
 			if distance<best_distance:
 				best_distance=distance;nearest=unit
 	if nearest!=null:
-		wall_batch_worker=nearest
-		wall_batch_worker.build_target(wall_build_batch[wall_batch_index])
+		wall_batch_workers.append(nearest)
+		batch_assign_worker(nearest,wall_build_batch[wall_batch_index])
 	else:
-		help_label.text="Wall batch awaiting an idle worker; construction remains unassigned"
+		help_label.text="Wall batch awaiting an idle worker; searching for one to resume"
 
 func advance_wall_batch(site:Node2D)->void:
 	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size() or site!=wall_build_batch[wall_batch_index]:return
@@ -1815,28 +1813,15 @@ func advance_wall_batch(site:Node2D)->void:
 	if wall_batch_index>=wall_build_batch.size():
 		wall_build_batch.clear()
 		wall_batch_index=0
-		wall_batch_worker=null
-		wall_batch_helpers.clear()
+		wall_batch_workers.clear()
 		help_label.text="Wall batch construction completed"
 		return
 	var next_site:Node2D=wall_build_batch[wall_batch_index]
-	if wall_batch_worker_manual_relinquished:
-		wall_batch_worker_manual_relinquished=false
-		wall_batch_worker=null
+	wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+	for worker in wall_batch_workers.duplicate():
+		batch_assign_worker(worker,next_site)
+	if wall_batch_workers.is_empty():
 		assign_wall_batch_worker()
-	elif is_instance_valid(wall_batch_worker) and wall_batch_worker.health>0:
-		wall_batch_worker.build_target(next_site)
-	else:
-		wall_batch_worker=null
-		assign_wall_batch_worker()
-	# Helpers stay committed to this batch: when the segment they were working on
-	# completes, send them to the next segment instead of leaving them idle.
-	for helper in wall_batch_helpers.duplicate():
-		if not is_instance_valid(helper) or helper.health<=0:
-			wall_batch_helpers.erase(helper)
-			continue
-		if helper.build_target_site==site:
-			helper.build_target(next_site)
 
 func update_building_ghost()->void:
 	if not placing_building or not is_instance_valid(building_ghost):return
@@ -1956,26 +1941,19 @@ func cancel_selected_construction()->void:
 			unit.route=PackedVector2Array()
 			unit.route_index=0
 			unit.destination=unit.position
-	# If the active batch segment was cancelled, the next segment now occupies
-	# the same index. Redirect the main builder and committed helpers to it.
+	# Redirect committed participants when the active segment is cancelled.
 	if cancelled_wall_batch_index>=0 and cancelled_wall_batch_index==wall_batch_index:
-		if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():
+		if wall_build_batch.is_empty() or wall_batch_index>=wall_batch_workers.size():
 			wall_build_batch.clear()
 			wall_batch_index=0
-			wall_batch_worker=null
-			wall_batch_helpers.clear()
+			wall_batch_workers.clear()
 		else:
 			var next_wall_site:Node2D=wall_build_batch[wall_batch_index]
-			if is_instance_valid(wall_batch_worker) and wall_batch_worker.health>0:
-				wall_batch_worker.build_target(next_wall_site)
-			else:
-				wall_batch_worker=null
+			wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+			for worker in wall_batch_workers.duplicate():
+				batch_assign_worker(worker,next_wall_site)
+			if wall_batch_workers.is_empty():
 				assign_wall_batch_worker()
-			for helper in wall_batch_helpers.duplicate():
-				if not is_instance_valid(helper) or helper.health<=0:
-					wall_batch_helpers.erase(helper)
-				elif helper!=wall_batch_worker and helper.build_target_site==null:
-					helper.build_target(next_wall_site)
 	if site.building_type=="House":
 		population_cap=max(8,population_cap-5)
 	construction_sites.erase(site)
@@ -2257,9 +2235,10 @@ func _process(delta:float) -> void:
 	if placing_building and is_instance_valid(building_ghost): update_building_ghost()
 	if enemy_attack_active:
 		monitor_enemy_attack()
-	if not wall_build_batch.is_empty() and (not is_instance_valid(wall_batch_worker) or wall_batch_worker.health<=0) and not wall_batch_worker_manual_relinquished:
-		wall_batch_worker=null
-		assign_wall_batch_worker()
+	if not wall_build_batch.is_empty():
+		wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+		if wall_batch_workers.is_empty():
+			assign_wall_batch_worker()
 	units=units.filter(func(u): return is_instance_valid(u) and u.health>0)
 	process_pathfinding_queue()
 	buildings=buildings.filter(func(b): return is_instance_valid(b) and b.health>0)
