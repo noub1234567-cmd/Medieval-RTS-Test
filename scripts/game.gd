@@ -60,6 +60,11 @@ var blacksmith_path:String=""
 var placing_building := false
 var pending_building := ""
 var building_ghost: Node2D
+var wall_preview_mode:=false
+var wall_preview_start_cell:Vector2i
+var wall_preview_end_cell:Vector2i
+var wall_preview_has_start:=false
+var wall_preview_nodes:Array[Node2D]=[]
 var placement_cursor_world := Vector2.ZERO
 var placement_cursor_valid := false
 var construction_sites: Array[Node2D] = []
@@ -355,6 +360,21 @@ func find_resource_node_at(pos:Vector2)->Node2D:
 	return null
 
 func touch_tap(pos:Vector2)->void:
+	if wall_preview_mode:
+		var tapped_cell:=world_to_grid(pos)
+		if tapped_cell.x<0 or tapped_cell.y<0 or tapped_cell.x>=GRID.x or tapped_cell.y>=GRID.y:
+			help_label.text="Wall preview point is outside the map"
+			return
+		if not wall_preview_has_start:
+			wall_preview_start_cell=tapped_cell
+			wall_preview_end_cell=tapped_cell
+			wall_preview_has_start=true
+			help_label.text="Wall: tap the endpoint to preview the line"
+		else:
+			wall_preview_end_cell=tapped_cell
+			update_wall_preview()
+			help_label.text="Wall line preview — no resources spent or workers assigned"
+		return
 	if placing_building:
 		if not preview_initialized:
 			placement_cursor_world=pos;preview_initialized=true;update_building_ghost()
@@ -1357,6 +1377,15 @@ func enemy_count() -> int:
 	return count
 
 func begin_placement(building_name:String) -> void:
+	if building_name=="Wall":
+		if placing_building or wall_preview_mode:
+			help_label.text="Cancel the current placement before choosing another building";return
+		wall_preview_mode=true
+		wall_preview_has_start=false
+		wall_preview_nodes.clear()
+		create_wall_preview_cancel_button()
+		help_label.text="Wall preview: tap start, then endpoint"
+		return
 	if placing_building:
 		help_label.text="Cancel the current placement before choosing another building";return
 	if building_name=="Motivation Center":
@@ -1431,6 +1460,9 @@ func confirm_build_placement()->void:
 	place_building(placement_cursor_world)
 
 func cancel_build_placement()->void:
+	if wall_preview_mode:
+		cancel_wall_preview()
+		return
 	if not placing_building:return
 	placing_building=false;pending_building="";preview_initialized=false;placement_cursor_valid=false
 	if is_instance_valid(building_ghost):building_ghost.queue_free()
@@ -1438,6 +1470,51 @@ func cancel_build_placement()->void:
 	if is_instance_valid(preview_confirm_button):preview_confirm_button.queue_free()
 	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
 	preview_confirm_button=null;preview_cancel_button=null;help_label.text="Building placement cancelled"
+
+func create_wall_preview_cancel_button()->void:
+	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
+	preview_cancel_button=Button.new()
+	preview_cancel_button.text="×"
+	preview_cancel_button.custom_minimum_size=Vector2(48,48)
+	preview_cancel_button.size=Vector2(48,48)
+	preview_cancel_button.z_index=120
+	preview_cancel_button.add_theme_font_size_override("font_size",28)
+	preview_cancel_button.pressed.connect(cancel_wall_preview)
+	hud.add_child(preview_cancel_button)
+	preview_cancel_button.position=Vector2(20,100)
+
+func update_wall_preview()->void:
+	clear_wall_preview_nodes()
+	if not wall_preview_mode or not wall_preview_has_start:return
+	var cells:=calculate_wall_cells(wall_preview_start_cell,wall_preview_end_cell)
+	for cell in cells:
+		var ghost:=Node2D.new()
+		ghost.position=grid_to_screen(cell)
+		ghost.z_index=20
+		var shape:=Polygon2D.new()
+		shape.polygon=PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
+		shape.color=Color(0.2,0.85,1.0,0.55)
+		ghost.add_child(shape)
+		var outline:=Line2D.new()
+		outline.points=PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10),Vector2(0,-26)])
+		outline.width=2.0
+		outline.default_color=Color(0.1,0.9,1.0,0.9)
+		ghost.add_child(outline)
+		add_child(ghost)
+		wall_preview_nodes.append(ghost)
+
+func clear_wall_preview_nodes()->void:
+	for ghost in wall_preview_nodes:
+		if is_instance_valid(ghost):ghost.queue_free()
+	wall_preview_nodes.clear()
+
+func cancel_wall_preview()->void:
+	clear_wall_preview_nodes()
+	wall_preview_mode=false
+	wall_preview_has_start=false
+	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
+	preview_cancel_button=null
+	help_label.text="Wall preview cancelled"
 
 func update_building_ghost()->void:
 	if not placing_building or not is_instance_valid(building_ghost):return
