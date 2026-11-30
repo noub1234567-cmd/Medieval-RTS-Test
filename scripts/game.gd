@@ -1582,7 +1582,7 @@ func wall_segment_overlaps_unit(wall_center:Vector2,wall_angle:float,unit:Node2D
 		return wall_center.distance_to(unit.position)<16.0+33.0
 	var unit_polygon:=PackedVector2Array()
 	for vertex in unit_body.polygon:
-		unit_polygon.append(unit_body.to_global(vertex))
+		unit_polygon.append(to_local(unit_body.to_global(vertex)))
 	return wall_polygons_overlap(wall_polygon,unit_polygon)
 
 func update_wall_preview()->void:
