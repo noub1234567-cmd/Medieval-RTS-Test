@@ -1545,6 +1545,31 @@ func wall_polygons_overlap(a:PackedVector2Array,b:PackedVector2Array)->bool:
 				return false
 	return true
 
+func wall_segment_overlaps_resource(wall_center:Vector2,wall_angle:float,node:Node2D)->bool:
+	if not is_instance_valid(node) or node.amount<=0:
+		return false
+	var resource_shape:=node.get_node_or_null("Polygon2D") as Polygon2D
+	if resource_shape==null or resource_shape.polygon.size()<3:
+		return wall_center.distance_to(node.position)<25.0+33.0
+	var wall_polygon:=PackedVector2Array()
+	for vertex in PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]):
+		wall_polygon.append(wall_center+vertex.rotated(wall_angle))
+	var resource_polygon:=PackedVector2Array()
+	for vertex in resource_shape.polygon:
+		resource_polygon.append(resource_shape.to_global(vertex))
+	return wall_polygons_overlap(wall_polygon,resource_polygon)
+
+func wall_segment_overlaps_tree(wall_center:Vector2,wall_angle:float,tree_position:Vector2)->bool:
+	var wall_polygon:=PackedVector2Array()
+	for vertex in PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]):
+		wall_polygon.append(wall_center+vertex.rotated(wall_angle))
+	var tree_polygon:=PackedVector2Array()
+	var tree_local:=PackedVector2Array([Vector2(0,-22),Vector2(12,-6),Vector2(8,7),Vector2(0,12),Vector2(-8,7),Vector2(-12,-6)])
+	var actual_tree_center:=tree_position+Vector2(0,-10)
+	for vertex in tree_local:
+		tree_polygon.append(actual_tree_center+vertex)
+	return wall_polygons_overlap(wall_polygon,tree_polygon)
+
 func update_wall_preview()->void:
 	clear_wall_preview_nodes()
 	if not wall_preview_mode or not wall_preview_has_start:return
@@ -1553,6 +1578,8 @@ func update_wall_preview()->void:
 	var wall_polygon:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
 	var outline_points:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
 	var has_building_overlap:=false
+	var has_resource_overlap:=false
+	var has_tree_overlap:=false
 	for pos in positions:
 		var cell:=world_to_grid(pos)
 		if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:
@@ -1565,6 +1592,18 @@ func update_wall_preview()->void:
 				segment_valid=false
 				has_building_overlap=true
 				break
+		if segment_valid:
+			for resource_node in resource_nodes:
+				if wall_segment_overlaps_resource(pos,angle,resource_node):
+					segment_valid=false
+					has_resource_overlap=true
+					break
+		if segment_valid:
+			for tree_position in tree_positions:
+				if wall_segment_overlaps_tree(pos,angle,tree_position):
+					segment_valid=false
+					has_tree_overlap=true
+					break
 		var ghost:=Node2D.new()
 		ghost.position=pos
 		ghost.rotation=angle
@@ -1582,8 +1621,12 @@ func update_wall_preview()->void:
 		wall_preview_nodes.append(ghost)
 	if has_building_overlap:
 		help_label.text="Invalid wall segments: overlapping a building"
+	elif has_resource_overlap:
+		help_label.text="Invalid wall segments: overlapping a resource"
+	elif has_tree_overlap:
+		help_label.text="Invalid wall segments: overlapping a tree"
 	else:
-		help_label.text="Wall preview clear of buildings"
+		help_label.text="Wall preview clear of buildings, resources and trees"
 
 func clear_wall_preview_nodes()->void:
 	for ghost in wall_preview_nodes:
