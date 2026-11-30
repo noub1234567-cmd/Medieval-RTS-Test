@@ -1504,34 +1504,86 @@ func calculate_wall_preview_positions()->Array[Vector2]:
 		positions.append(start_pos+line_vector*(float(i)/float(segment_count)))
 	return positions
 
+func wall_segment_overlaps_building(wall_center:Vector2, wall_angle:float, building:Node2D)->bool:
+	if not is_instance_valid(building) or building.health<=0:
+		return false
+	var wall_polygon:=PackedVector2Array()
+	var wall_local:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
+	for vertex in wall_local:
+		wall_polygon.append(wall_center+vertex.rotated(wall_angle))
+	var building_shape:=building.get_node_or_null("Polygon2D") as Polygon2D
+	if building_shape==null or building_shape.polygon.size()<3:
+		var fallback_radius:=58.0 if building.building_type=="Town Center" else 38.0
+		return wall_center.distance_to(building.position)<fallback_radius+33.0
+	var building_polygon:=PackedVector2Array()
+	for vertex in building_shape.polygon:
+		building_polygon.append(building_shape.to_global(vertex))
+	return wall_polygons_overlap(wall_polygon,building_polygon)
+
+func wall_polygons_overlap(a:PackedVector2Array,b:PackedVector2Array)->bool:
+	if a.size()<3 or b.size()<3:
+		return false
+	for polygon in [a,b]:
+		for i in range(polygon.size()):
+			var edge:Vector2=polygon[(i+1)%polygon.size()]-polygon[i]
+			if edge.length_squared()<0.0001:
+				continue
+			var axis:=Vector2(-edge.y,edge.x).normalized()
+			var min_a:=INF
+			var max_a:=-INF
+			var min_b:=INF
+			var max_b:=-INF
+			for point in a:
+				var projection:=point.dot(axis)
+				min_a=minf(min_a,projection)
+				max_a=maxf(max_a,projection)
+			for point in b:
+				var projection:=point.dot(axis)
+				min_b=minf(min_b,projection)
+				max_b=maxf(max_b,projection)
+			if max_a<=min_b or max_b<=min_a:
+				return false
+	return true
+
 func update_wall_preview()->void:
 	clear_wall_preview_nodes()
 	if not wall_preview_mode or not wall_preview_has_start:return
 	var positions:=calculate_wall_preview_positions()
-	var angle:= (grid_to_screen(wall_preview_end_cell)-grid_to_screen(wall_preview_start_cell)).angle()
+	var angle:=(grid_to_screen(wall_preview_end_cell)-grid_to_screen(wall_preview_start_cell)).angle()
 	var wall_polygon:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
 	var outline_points:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
+	var has_building_overlap:=false
 	for pos in positions:
 		var cell:=world_to_grid(pos)
 		if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:
 			help_label.text="Wall preview exceeds map bounds"
 			clear_wall_preview_nodes()
 			return
+		var segment_valid:=true
+		for building in buildings+enemy_buildings:
+			if wall_segment_overlaps_building(pos,angle,building):
+				segment_valid=false
+				has_building_overlap=true
+				break
 		var ghost:=Node2D.new()
 		ghost.position=pos
 		ghost.rotation=angle
 		ghost.z_index=20
 		var shape:=Polygon2D.new()
 		shape.polygon=wall_polygon
-		shape.color=Color(0.2,0.85,1.0,0.55)
+		shape.color=Color(0.2,0.85,1.0,0.55) if segment_valid else Color(1.0,0.08,0.08,0.62)
 		ghost.add_child(shape)
 		var outline:=Line2D.new()
 		outline.points=outline_points
 		outline.width=2.0
-		outline.default_color=Color(0.1,0.9,1.0,0.9)
+		outline.default_color=Color(0.1,0.9,1.0,0.9) if segment_valid else Color(1.0,0.05,0.05,1.0)
 		ghost.add_child(outline)
 		add_child(ghost)
 		wall_preview_nodes.append(ghost)
+	if has_building_overlap:
+		help_label.text="Invalid wall segments: overlapping a building"
+	else:
+		help_label.text="Wall preview clear of buildings"
 
 func clear_wall_preview_nodes()->void:
 	for ghost in wall_preview_nodes:
