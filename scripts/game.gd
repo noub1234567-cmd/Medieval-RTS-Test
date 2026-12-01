@@ -1734,6 +1734,7 @@ func confirm_wall_preview()->void:
 	wall_build_batch.clear()
 	wall_batch_workers.clear()
 	wall_batch_index=0
+	wall_batch_stall_tracking.clear()
 	for pos in positions:
 		var site:=create_wall_construction_site(pos,angle)
 		if site==null:
@@ -1988,6 +1989,7 @@ func cancel_selected_construction()->void:
 			unit.destination=unit.position
 	# Redirect committed participants when the active segment is cancelled.
 	if cancelled_wall_batch_index>=0 and cancelled_wall_batch_index==wall_batch_index:
+		wall_batch_stall_tracking.clear()
 		if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():
 			wall_build_batch.clear()
 			wall_batch_index=0
