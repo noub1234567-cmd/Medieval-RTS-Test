@@ -71,6 +71,9 @@ var wall_batch_workers:Array[Node2D]=[]
 var wall_batch_index:=0
 var wall_batch_stall_tracking:Dictionary={}
 const WALL_BATCH_STALL_TIMEOUT:=4.0
+var wall_junction_overlays:Array[Node2D]=[]
+const WALL_JUNCTION_DISTANCE:=18.0
+const WALL_JUNCTION_RADIUS:=11.0
 var placement_cursor_world := Vector2.ZERO
 var placement_cursor_valid := false
 var construction_sites: Array[Node2D] = []
@@ -1758,6 +1761,54 @@ func confirm_wall_preview()->void:
 	update_status()
 	help_label.text="Wall construction started: %d segments. Select other workers and assign them manually to help." % wall_build_batch.size()
 
+func get_completed_player_wall_endpoints()->Array[Vector2]:
+	var endpoints:Array[Vector2]=[]
+	for wall in buildings:
+		if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or not wall.is_complete or wall.health<=0:
+			continue
+		var direction:=Vector2(33.0,0.0).rotated(wall.rotation)
+		endpoints.append(wall.position-direction)
+		endpoints.append(wall.position+direction)
+	return endpoints
+
+func clear_wall_junction_overlays()->void:
+	for overlay in wall_junction_overlays:
+		if is_instance_valid(overlay):
+			overlay.queue_free()
+	wall_junction_overlays.clear()
+
+func update_wall_connection_visuals()->void:
+	clear_wall_junction_overlays()
+	var endpoints:=get_completed_player_wall_endpoints()
+	var used:Array[bool]=[]
+	used.resize(endpoints.size())
+	for i in range(endpoints.size()):
+		if used[i]:
+			continue
+		var cluster:Array[Vector2]=[endpoints[i]]
+		used[i]=true
+		for j in range(i+1,endpoints.size()):
+			if not used[j] and endpoints[i].distance_to(endpoints[j])<=WALL_JUNCTION_DISTANCE:
+				cluster.append(endpoints[j])
+				used[j]=true
+		if cluster.size()<2:
+			continue
+		var center:=Vector2.ZERO
+		for point in cluster:
+			center+=point
+		center/=float(cluster.size())
+		var overlay:=Polygon2D.new()
+		var polygon:=PackedVector2Array()
+		for k in range(12):
+			var angle:=TAU*float(k)/12.0
+			polygon.append(Vector2(cos(angle),sin(angle))*WALL_JUNCTION_RADIUS)
+		overlay.polygon=polygon
+		overlay.position=center
+		overlay.color=Color(0.45,0.42,0.38)
+		overlay.z_index=2
+		add_child(overlay)
+		wall_junction_overlays.append(overlay)
+
 func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
 	var structure:=Node2D.new()
 	structure.set_script(BuildingScript)
@@ -2033,6 +2084,8 @@ func demolish_selected_building()->void:
 	if structure.building_type=="Keep":
 		release_keep_units(structure)
 	buildings.erase(structure)
+	if structure.building_type=="Wall":
+		update_wall_connection_visuals()
 	if structure.building_type=="Motivation Center":close_motivation_center_window()
 	construction_sites.erase(structure)
 	if is_instance_valid(structure):structure.queue_free()
@@ -2216,6 +2269,8 @@ func building_completed(b:Node2D)->void:
 			b.max_health+=100
 			b.health+=100
 			b.update_health_bar()
+	if b.team==0 and b.building_type=="Wall":
+		update_wall_connection_visuals()
 	update_status()
 
 func toggle_pause()->void:
