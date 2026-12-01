@@ -41,6 +41,10 @@ var upgrade_target_building:Node2D=null
 var production_target_building:Node2D=null
 var target:Node2D=null
 var body:Polygon2D
+var archer_sprite:Sprite2D
+var archer_walk_frame:=0
+var archer_walk_timer:=0.0
+const ARCHER_WALK_FRAME_TIME:=0.12
 var ring:Line2D
 var health_bar:Polygon2D
 var death_notified:=false
@@ -126,9 +130,39 @@ func apply_soldier_data(data:Resource)->void:
 	detection_range=data.detection_range
 	attack_cooldown=data.attack_cooldown
 	if is_instance_valid(body):body.color=team_color()
+	if data.unit_id=="archer":create_archer_walk_sprite()
 	if data.unit_id=="medic" and not is_instance_valid(medic_range_indicator):
 		create_medic_range_indicator()
 	update_health_bar()
+
+func create_archer_walk_sprite()->void:
+	if is_instance_valid(archer_sprite):return
+	var walk_texture:Texture2D=load("res://assets/units/archer/archer_walk_sheet.png")
+	if walk_texture==null:return
+	archer_sprite=Sprite2D.new()
+	archer_sprite.name="ArcherWalkSprite"
+	archer_sprite.texture=walk_texture
+	archer_sprite.hframes=7
+	archer_sprite.vframes=1
+	archer_sprite.frame=0
+	archer_sprite.scale=Vector2(0.35,0.35)
+	archer_sprite.position=Vector2(0,-8)
+	archer_sprite.z_index=1
+	add_child(archer_sprite)
+	if is_instance_valid(body):body.visible=false
+
+func update_archer_walk_animation(delta:float)->void:
+	if not is_instance_valid(archer_sprite):return
+	if moving:
+		archer_walk_timer+=delta
+		if archer_walk_timer>=ARCHER_WALK_FRAME_TIME:
+			archer_walk_timer=fmod(archer_walk_timer,ARCHER_WALK_FRAME_TIME)
+			archer_walk_frame=(archer_walk_frame+1)%7
+			archer_sprite.frame=archer_walk_frame
+	else:
+		archer_walk_timer=0.0
+		archer_walk_frame=0
+		archer_sprite.frame=0
 
 func set_selected(v:bool)->void:
 	selected=v
@@ -576,6 +610,7 @@ func _process(delta:float)->void:
 	if moving and target==null:
 		var parent=get_parent()
 		if parent!=null:move_along_route(delta,parent,storage_target)
+	update_archer_walk_animation(delta)
 	resolve_collisions(delta)
 
 func process_field_healing(delta:float)->void:
