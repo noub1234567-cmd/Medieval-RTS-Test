@@ -1521,6 +1521,36 @@ func calculate_wall_preview_positions()->Array[Vector2]:
 		positions.append(start_pos+line_vector*(float(i)/float(segment_count)))
 	return positions
 
+func wall_connection_is_valid(wall_center:Vector2,wall_angle:float,existing_wall:Node2D)->bool:
+	if not is_instance_valid(existing_wall) or existing_wall.health<=0 or existing_wall.building_type!="Wall" or existing_wall.team!=0:
+		return false
+	var candidate_axis:=Vector2.RIGHT.rotated(wall_angle).normalized()
+	var existing_axis:=Vector2.RIGHT.rotated(existing_wall.rotation).normalized()
+	var candidate_start:=wall_center-candidate_axis*33.0
+	var candidate_end:=wall_center+candidate_axis*33.0
+	var existing_start:=existing_wall.position-existing_axis*33.0
+	var existing_end:=existing_wall.position+existing_axis*33.0
+	var parallel_alignment:=absf(candidate_axis.dot(existing_axis))
+	# End-to-end: parallel segments whose endpoints meet within a small tolerance.
+	if parallel_alignment>=cos(deg_to_rad(15.0)):
+		if candidate_start.distance_to(existing_start)<=8.0 or candidate_start.distance_to(existing_end)<=8.0 or candidate_end.distance_to(existing_start)<=8.0 or candidate_end.distance_to(existing_end)<=8.0:
+			return true
+	# T-junction: one segment endpoint meets the interior of the other segment.
+	if parallel_alignment<=sin(deg_to_rad(15.0)):
+		for endpoint in [candidate_start,candidate_end]:
+			var existing_ratio:float=(endpoint-existing_start).dot(existing_axis)/66.0
+			if existing_ratio>0.2 and existing_ratio<0.8:
+				var existing_projection:=existing_start+existing_axis*(existing_ratio*66.0)
+				if endpoint.distance_to(existing_projection)<=8.0:
+					return true
+		for endpoint in [existing_start,existing_end]:
+			var candidate_ratio:float=(endpoint-candidate_start).dot(candidate_axis)/66.0
+			if candidate_ratio>0.2 and candidate_ratio<0.8:
+				var candidate_projection:=candidate_start+candidate_axis*(candidate_ratio*66.0)
+				if endpoint.distance_to(candidate_projection)<=8.0:
+					return true
+	return false
+
 func wall_segment_overlaps_building(wall_center:Vector2, wall_angle:float, building:Node2D)->bool:
 	if not is_instance_valid(building) or building.health<=0:
 		return false
@@ -1623,6 +1653,8 @@ func update_wall_preview()->void:
 		var segment_valid:=true
 		for building in buildings+enemy_buildings:
 			if wall_segment_overlaps_building(pos,angle,building):
+				if building.building_type=="Wall" and wall_connection_is_valid(pos,angle,building):
+					continue
 				segment_valid=false
 				if building.building_type=="Wall":
 					has_existing_wall_overlap=true
@@ -1696,7 +1728,10 @@ func wall_preview_positions_valid(positions:Array[Vector2],angle:float)->bool:
 		var cell:=world_to_grid(pos)
 		if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return false
 		for building in buildings+enemy_buildings:
-			if wall_segment_overlaps_building(pos,angle,building):return false
+			if wall_segment_overlaps_building(pos,angle,building):
+				if building.building_type=="Wall" and wall_connection_is_valid(pos,angle,building):
+					continue
+				return false
 		for resource_node in resource_nodes:
 			if wall_segment_overlaps_resource(pos,angle,resource_node):return false
 		for tree_position in tree_positions:
