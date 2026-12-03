@@ -2377,6 +2377,11 @@ func upgrade_selected_building()->void:
 	if not is_instance_valid(b) or b.team!=0 or not b.is_complete or b.building_type=="Town Center" or b.is_upgrading or b.building_upgrade_level>=2:
 		help_label.text="Select an eligible completed building"
 		return
+	if b.building_type=="Wall":
+		for wall in buildings:
+			if is_instance_valid(wall) and wall.team==0 and wall.building_type=="Wall" and wall.is_upgrading:
+				help_label.text="A Wall group upgrade is already in progress"
+				return
 	if find_town_center_level()<2:
 		help_label.text="Upgrade Town Center to Level 2 first"
 		return
@@ -2468,9 +2473,19 @@ func building_upgrade_completed(b:Node2D)->void:
 	elif b.building_type=="Healing Center":
 		b.update_range_indicator_geometry()
 	elif b.building_type=="Wall":
-		b.max_health+=100
-		b.health+=100
-		b.update_health_bar()
+		for wall in buildings:
+			if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or wall.health<=0:
+				continue
+			# The upgraded target is already marked L2 by BuildingScript.
+			# Other L2 walls must never receive the health bonus twice.
+			if wall!=b and wall.building_upgrade_level>=2:
+				continue
+			wall.building_upgrade_level=2
+			# Incomplete walls receive their HP bonus in building_completed().
+			if wall.is_complete:
+				wall.max_health+=100
+				wall.health+=100
+				wall.update_health_bar()
 	update_status()
 
 func watchtower_alert(tower:Node2D, enemy_count_detected:int)->void:
