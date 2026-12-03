@@ -63,6 +63,13 @@ var building_ghost: Node2D
 var wall_preview_mode:=false
 var wall_preview_start_cell:Vector2i
 var wall_preview_end_cell:Vector2i
+var wall_preview_start_pos:=Vector2.ZERO
+var wall_preview_end_pos:=Vector2.ZERO
+var wall_preview_start_snapped:=false
+var wall_preview_end_snapped:=false
+const WALL_HALF_LENGTH:=33.0
+const WALL_SNAP_RADIUS:=34.0
+const WALL_CONNECTION_TOLERANCE:=12.0
 var wall_preview_has_start:=false
 var wall_preview_nodes:Array[Node2D]=[]
 var wall_preview_confirm_button:Button=null
@@ -75,7 +82,7 @@ var wall_batch_wait_notified:=false
 const WALL_BATCH_STALL_TIMEOUT:=4.0
 var wall_junction_overlays:Array[Node2D]=[]
 const WALL_JUNCTION_DISTANCE:=18.0
-const WALL_JUNCTION_RADIUS:=11.0
+const WALL_JUNCTION_RADIUS:=16.0
 var placement_cursor_world := Vector2.ZERO
 var placement_cursor_valid := false
 var construction_sites: Array[Node2D] = []
@@ -375,15 +382,31 @@ func touch_tap(pos:Vector2)->void:
 		if tapped_cell.x<0 or tapped_cell.y<0 or tapped_cell.x>=GRID.x or tapped_cell.y>=GRID.y:
 			help_label.text="Wall preview point is outside the map"
 			return
+		# Taps near an existing wall end (or its middle, for a T) snap onto it so walls join at any angle.
+		var anchor:=find_wall_anchor(pos)
+		var tapped_pos:=grid_to_screen(tapped_cell)
+		var tapped_snapped:=false
+		if not anchor.is_empty():
+			tapped_pos=anchor["pos"]
+			tapped_snapped=true
 		if not wall_preview_has_start:
 			wall_preview_start_cell=tapped_cell
 			wall_preview_end_cell=tapped_cell
+			wall_preview_start_pos=tapped_pos
+			wall_preview_end_pos=tapped_pos
+			wall_preview_start_snapped=tapped_snapped
+			wall_preview_end_snapped=tapped_snapped
 			wall_preview_has_start=true
-			help_label.text="Wall: tap the endpoint to preview the line"
+			clear_wall_preview_nodes()
+			add_wall_marker(wall_preview_start_pos,wall_preview_start_snapped)
+			help_label.text="Wall: tap the endpoint (snaps to existing walls)" if not tapped_snapped else "Wall start joined to an existing wall — tap the endpoint"
 		else:
 			wall_preview_end_cell=tapped_cell
+			wall_preview_end_pos=tapped_pos
+			wall_preview_end_snapped=tapped_snapped
 			update_wall_preview()
-			help_label.text="Wall line preview — no resources spent or workers assigned"
+			if not wall_preview_end_snapped:
+				help_label.text="Wall line preview — no resources spent or workers assigned"
 		return
 	if placing_building:
 		if not preview_initialized:
@@ -1504,10 +1527,62 @@ func create_wall_preview_cancel_button()->void:
 	preview_cancel_button.position=Vector2(20,100)
 	create_wall_preview_confirm_button()
 
+func get_wall_preview_angle()->float:
+	return (wall_preview_end_pos-wall_preview_start_pos).angle()
+
+func distance_to_segment(point:Vector2,a:Vector2,b:Vector2)->float:
+	var ab:=b-a
+	var length_squared:=ab.length_squared()
+	if length_squared<0.001:return point.distance_to(a)
+	var t:=clampf((point-a).dot(ab)/length_squared,0.0,1.0)
+	return point.distance_to(a+ab*t)
+
+func find_wall_anchor(pos:Vector2)->Dictionary:
+	# Nearest existing wall end (preferred) or point along a wall within snapping range.
+	var radius:=WALL_SNAP_RADIUS/maxf(zoom_level,0.5)
+	var best:Dictionary={}
+	var best_distance:=INF
+	for wall in buildings:
+		if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or wall.health<=0:continue
+		var axis:=Vector2.RIGHT.rotated(wall.rotation)
+		var wall_start:Vector2=wall.position-axis*WALL_HALF_LENGTH
+		var wall_end:Vector2=wall.position+axis*WALL_HALF_LENGTH
+		for end_point in [wall_start,wall_end]:
+			var end_distance:float=pos.distance_to(end_point)
+			if end_distance<=radius and end_distance<best_distance:
+				best_distance=end_distance
+				best={"pos":end_point,"wall":wall,"is_end":true}
+	if not best.is_empty():return best
+	for wall in buildings:
+		if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or wall.health<=0:continue
+		var wall_axis:=Vector2.RIGHT.rotated(wall.rotation)
+		var a:Vector2=wall.position-wall_axis*WALL_HALF_LENGTH
+		var b:Vector2=wall.position+wall_axis*WALL_HALF_LENGTH
+		var ratio:=clampf((pos-a).dot(wall_axis)/(2.0*WALL_HALF_LENGTH),0.0,1.0)
+		var projected:=a+wall_axis*(ratio*2.0*WALL_HALF_LENGTH)
+		var line_distance:=pos.distance_to(projected)
+		if line_distance<=radius and line_distance<best_distance:
+			best_distance=line_distance
+			best={"pos":projected,"wall":wall,"is_end":false}
+	return best
+
+func add_wall_marker(marker_pos:Vector2,snapped_to_wall:bool)->void:
+	var marker:=Polygon2D.new()
+	var points:=PackedVector2Array()
+	for k in range(12):
+		var marker_angle:=TAU*float(k)/12.0
+		points.append(Vector2(cos(marker_angle),sin(marker_angle))*7.0)
+	marker.polygon=points
+	marker.position=marker_pos
+	marker.z_index=25
+	marker.color=Color(1.0,0.85,0.2,0.95) if snapped_to_wall else Color(1,1,1,0.85)
+	add_child(marker)
+	wall_preview_nodes.append(marker)
+
 func calculate_wall_preview_positions()->Array[Vector2]:
 	var positions:Array[Vector2]=[]
-	var start_pos:=grid_to_screen(wall_preview_start_cell)
-	var end_pos:=grid_to_screen(wall_preview_end_cell)
+	var start_pos:=wall_preview_start_pos
+	var end_pos:=wall_preview_end_pos
 	var line_vector:=end_pos-start_pos
 	var line_length:=line_vector.length()
 	if line_length<0.01:
@@ -1515,6 +1590,19 @@ func calculate_wall_preview_positions()->Array[Vector2]:
 		return positions
 	var direction:=line_vector/line_length
 	var angle:=line_vector.angle()
+	# When an end is joined to an existing wall, the segment's tip (not its centre) sits on the joint.
+	if wall_preview_start_snapped:
+		start_pos+=direction*WALL_HALF_LENGTH
+	if wall_preview_end_snapped:
+		end_pos-=direction*WALL_HALF_LENGTH
+	line_vector=end_pos-start_pos
+	if line_vector.dot(direction)<0.0:
+		positions.append((wall_preview_start_pos+wall_preview_end_pos)*0.5)
+		return positions
+	line_length=line_vector.length()
+	if line_length<0.01:
+		positions.append(start_pos)
+		return positions
 	var wall_shape:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
 	var support_radius:=0.0
 	for vertex in wall_shape:
@@ -1535,24 +1623,17 @@ func wall_connection_is_valid(wall_center:Vector2,wall_angle:float,existing_wall
 	var existing_start:=existing_wall.position-existing_axis*33.0
 	var existing_end:=existing_wall.position+existing_axis*33.0
 	var parallel_alignment:=absf(candidate_axis.dot(existing_axis))
-	# End-to-end: parallel segments whose endpoints meet within a small tolerance.
+	var tolerance:=WALL_CONNECTION_TOLERANCE
+	# Nearly parallel walls may only continue end-to-end; side-by-side overlap stays invalid.
 	if parallel_alignment>=cos(deg_to_rad(15.0)):
-		if candidate_start.distance_to(existing_start)<=8.0 or candidate_start.distance_to(existing_end)<=8.0 or candidate_end.distance_to(existing_start)<=8.0 or candidate_end.distance_to(existing_end)<=8.0:
+		return candidate_start.distance_to(existing_start)<=tolerance or candidate_start.distance_to(existing_end)<=tolerance or candidate_end.distance_to(existing_start)<=tolerance or candidate_end.distance_to(existing_end)<=tolerance
+	# Any other angle (corner, diagonal, T): an end of one wall must touch the other wall's body or end.
+	for endpoint in [candidate_start,candidate_end]:
+		if distance_to_segment(endpoint,existing_start,existing_end)<=tolerance:
 			return true
-	# T-junction: one segment endpoint meets the interior of the other segment.
-	if parallel_alignment<=sin(deg_to_rad(15.0)):
-		for endpoint in [candidate_start,candidate_end]:
-			var existing_ratio:float=(endpoint-existing_start).dot(existing_axis)/66.0
-			if existing_ratio>0.2 and existing_ratio<0.8:
-				var existing_projection:=existing_start+existing_axis*(existing_ratio*66.0)
-				if endpoint.distance_to(existing_projection)<=8.0:
-					return true
-		for endpoint in [existing_start,existing_end]:
-			var candidate_ratio:float=(endpoint-candidate_start).dot(candidate_axis)/66.0
-			if candidate_ratio>0.2 and candidate_ratio<0.8:
-				var candidate_projection:=candidate_start+candidate_axis*(candidate_ratio*66.0)
-				if endpoint.distance_to(candidate_projection)<=8.0:
-					return true
+	for endpoint in [existing_start,existing_end]:
+		if distance_to_segment(endpoint,candidate_start,candidate_end)<=tolerance:
+			return true
 	return false
 
 func wall_segment_overlaps_building(wall_center:Vector2, wall_angle:float, building:Node2D)->bool:
@@ -1639,8 +1720,11 @@ func wall_segment_overlaps_unit(wall_center:Vector2,wall_angle:float,unit:Node2D
 func update_wall_preview()->void:
 	clear_wall_preview_nodes()
 	if not wall_preview_mode or not wall_preview_has_start:return
+	add_wall_marker(wall_preview_start_pos,wall_preview_start_snapped)
+	if wall_preview_end_pos.distance_to(wall_preview_start_pos)>1.0:
+		add_wall_marker(wall_preview_end_pos,wall_preview_end_snapped)
 	var positions:=calculate_wall_preview_positions()
-	var angle:=(grid_to_screen(wall_preview_end_cell)-grid_to_screen(wall_preview_start_cell)).angle()
+	var angle:=get_wall_preview_angle()
 	var wall_polygon:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
 	var outline_points:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
 	var has_building_overlap:=false
@@ -1758,7 +1842,7 @@ func create_wall_preview_confirm_button()->void:
 func confirm_wall_preview()->void:
 	if not wall_preview_mode or not wall_preview_has_start:return
 	var positions:=calculate_wall_preview_positions()
-	var angle:=(grid_to_screen(wall_preview_end_cell)-grid_to_screen(wall_preview_start_cell)).angle()
+	var angle:=get_wall_preview_angle()
 	var cost_per_segment:Dictionary=building_cost.get("Wall",{})
 	var total_cost:Dictionary={}
 	for key in cost_per_segment:
