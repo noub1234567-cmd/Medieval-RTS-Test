@@ -58,6 +58,7 @@ var medic_range_fill:Polygon2D
 var field_heal_target:Node2D=null
 var field_healer:Node2D=null
 var field_heal_accumulator:=0.0
+var population_cost:=1
 
 const UNIT_SEPARATION:=18.0
 const BUILDING_COLLISION_RADIUS:=34.0
@@ -121,6 +122,7 @@ func set_team(t:int)->void:
 func apply_soldier_data(data:Resource)->void:
 	if data==null:return
 	soldier_data=data
+	population_cost=data.population_cost
 	speed=data.movement_speed
 	max_health=data.max_health
 	health=max_health
@@ -298,9 +300,15 @@ func get_building_approach_point(site:Node2D)->Vector2:
 	# Test several approach points around the structure and keep the shortest clear route.
 	var best_point:=Vector2.ZERO
 	var best_route_length:=INF
+	var ordered_candidates:Array[Vector2]=[]
 	for angle_index in range(16):
-		var angle:=TAU*float(angle_index)/16.0
-		var candidate:=site.position+Vector2(cos(angle),sin(angle))*52.0
+		var ring_angle:=TAU*float(angle_index)/16.0
+		ordered_candidates.append(site.position+Vector2(cos(ring_angle),sin(ring_angle))*52.0)
+	ordered_candidates.sort_custom(func(a:Vector2,b:Vector2)->bool:return position.distance_squared_to(a)<position.distance_squared_to(b))
+	var evaluated_routes:=0
+	for candidate in ordered_candidates:
+		# Path-finding for every ring point is expensive; the nearest few are enough.
+		if evaluated_routes>=6 and best_route_length<INF:break
 		# Reserve distinct approach slots for workers assigned to this same structure.
 		var slot_reserved:=false
 		for other in parent.units:
@@ -311,6 +319,7 @@ func get_building_approach_point(site:Node2D)->Vector2:
 				break
 		if slot_reserved:continue
 		if parent.is_unit_position_blocked(candidate,self,site):continue
+		evaluated_routes+=1
 		var candidate_route:PackedVector2Array=parent.find_path(position,candidate,self)
 		if candidate_route.is_empty():continue
 		var previous:=position
@@ -319,7 +328,7 @@ func get_building_approach_point(site:Node2D)->Vector2:
 		for waypoint in candidate_route:
 			var segment_length:=previous.distance_to(waypoint)
 			route_length+=segment_length
-			var sample_count:=max(1,int(ceil(segment_length/8.0)))
+			var sample_count:int=maxi(1,int(ceil(segment_length/16.0)))
 			for sample_index in range(1,sample_count+1):
 				var sample_pos:=previous.lerp(waypoint,float(sample_index)/float(sample_count))
 				if parent.is_unit_position_blocked(sample_pos,self,site):
@@ -400,7 +409,7 @@ func acquire_player_target()->void:
 	var closest:Node2D=null
 	var nearest=detection_range
 	for candidate in parent.units:
-		if is_instance_valid(candidate) and candidate.team==0 and candidate.health>0:
+		if is_instance_valid(candidate) and candidate.team==0 and candidate.health>0 and not candidate.sheltered and not candidate.shelter_pending:
 			var d=position.distance_to(candidate.position)
 			if d<nearest:nearest=d;closest=candidate
 	if closest!=null:attack_target(closest)
@@ -416,6 +425,8 @@ func take_damage(amount:int)->void:
 		var parent=get_parent()
 		if team==0 and parent!=null and parent.has_method("player_unit_died"):
 			parent.player_unit_died(self)
+		elif team==1 and parent!=null and parent.has_method("enemy_unit_died"):
+			parent.enemy_unit_died(self)
 		queue_free()
 
 func update_health_bar()->void:
@@ -739,10 +750,13 @@ func push_out_of_obstacles(parent:Node,move_direction:Vector2,step_length:float)
 		if list==null:continue
 		for structure in list:
 			if is_instance_valid(structure) and structure.health>0:
+				var structure_offset:Vector2=position-structure.position
+				if absf(structure_offset.x)>=BUILDING_COLLISION_RADIUS or absf(structure_offset.y)>=BUILDING_COLLISION_RADIUS:continue
 				push_out_of_circle(structure.position,BUILDING_COLLISION_RADIUS,move_direction,step_length)
 	var trees=parent.get("tree_positions")
 	if trees!=null:
 		for tree_pos in trees:
+			if absf(position.x-tree_pos.x)>=TREE_COLLISION_RADIUS or absf(position.y-tree_pos.y)>=TREE_COLLISION_RADIUS:continue
 			push_out_of_circle(tree_pos,TREE_COLLISION_RADIUS,move_direction,step_length)
 
 func separate_from_units(parent:Node,delta:float)->void:

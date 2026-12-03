@@ -6,6 +6,7 @@ var depleted:bool=false
 
 func _ready()->void:
 	var shape:=Polygon2D.new()
+	shape.name="Polygon2D"
 	shape.polygon=PackedVector2Array([Vector2(0,-18),Vector2(16,-4),Vector2(12,12),Vector2(-10,12),Vector2(-16,-4)])
 	shape.color={"wood":Color(0.45,0.25,0.1),"food":Color(0.25,0.75,0.22),"gold":Color(0.9,0.7,0.12),"stone":Color(0.55,0.58,0.62)}.get(resource_type,Color.WHITE)
 	add_child(shape)

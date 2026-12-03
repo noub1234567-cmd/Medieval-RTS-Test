@@ -70,6 +70,8 @@ var wall_build_batch:Array[Node2D]=[]
 var wall_batch_workers:Array[Node2D]=[]
 var wall_batch_index:=0
 var wall_batch_stall_tracking:Dictionary={}
+var wall_batch_released_until:Dictionary={}
+var wall_batch_wait_notified:=false
 const WALL_BATCH_STALL_TIMEOUT:=4.0
 var wall_junction_overlays:Array[Node2D]=[]
 const WALL_JUNCTION_DISTANCE:=18.0
@@ -117,19 +119,7 @@ func _ready() -> void:
 	var overlay := OverlayScene.instantiate()
 	overlay.name = "SelectionOverlay"
 	add_child(overlay)
-	for y in range(GRID.y):
-		for x in range(GRID.x):
-			var tile := Polygon2D.new()
-			tile.polygon = PackedVector2Array([Vector2(0,-TILE_H/2),Vector2(TILE_W/2,0),Vector2(0,TILE_H/2),Vector2(-TILE_W/2,0)])
-			tile.position = grid_to_screen(Vector2i(x,y))
-			tile.color = tile_color(x,y)
-			tile.z_index = -10
-			add_child(tile)
-			var outline := Line2D.new()
-			outline.points = PackedVector2Array([Vector2(0,-TILE_H/2),Vector2(TILE_W/2,0),Vector2(0,TILE_H/2),Vector2(-TILE_W/2,0),Vector2(0,-TILE_H/2)])
-			outline.width = 1.0
-			outline.default_color = Color(0.12,0.18,0.1,0.24)
-			tile.add_child(outline)
+	queue_redraw()
 	add_map_details()
 	create_resource_nodes()
 	create_player_storage()
@@ -149,6 +139,16 @@ func _ready() -> void:
 	create_hud()
 	update_view()
 	update_status()
+
+func _draw() -> void:
+	# The whole terrain is drawn here once instead of using ~3200 Polygon2D/Line2D nodes.
+	var outline_color := Color(0.12,0.18,0.1,0.24)
+	for y in range(GRID.y):
+		for x in range(GRID.x):
+			var center := grid_to_screen(Vector2i(x,y))
+			var diamond := PackedVector2Array([center+Vector2(0,-TILE_H/2),center+Vector2(TILE_W/2,0),center+Vector2(0,TILE_H/2),center+Vector2(-TILE_W/2,0)])
+			draw_colored_polygon(diamond,tile_color(x,y))
+			draw_polyline(PackedVector2Array([diamond[0],diamond[1],diamond[2],diamond[3],diamond[0]]),outline_color,1.0)
 
 func add_map_details() -> void:
 	# Small decorative woodland patches, avoiding the starting armies.
@@ -172,6 +172,7 @@ func create_player_storage() -> void:
 	depot.town_center_level=1
 	depot.position=grid_to_screen(Vector2i(11,11))
 	var shape:=Polygon2D.new()
+	shape.name="Polygon2D"
 	shape.polygon=PackedVector2Array([Vector2(0,-38),Vector2(34,-14),Vector2(34,18),Vector2(0,40),Vector2(-34,18),Vector2(-34,-14)])
 	shape.color=Color(0.68,0.55,0.28)
 	depot.add_child(shape)
@@ -1237,7 +1238,7 @@ func recruit_soldier() -> void:
 	var data:Resource=LIGHT_INFANTRY_DATA
 	var has_barracks:=false
 	for b in buildings:
-		if b.name=="Barracks" and b.is_complete: has_barracks=true
+		if b.building_type=="Barracks" and b.is_complete and b.health>0: has_barracks=true
 	if not has_barracks:
 		help_label.text="Build a Barracks first"
 		return
@@ -1254,7 +1255,7 @@ func recruit_soldier() -> void:
 	add_child(soldier)
 	soldier.set_team(0)
 	soldier.apply_soldier_data(data)
-	var barracks:Node2D=buildings.filter(func(b): return b.name=="Barracks")[0]
+	var barracks:Node2D=buildings.filter(func(b): return b.building_type=="Barracks" and b.is_complete and b.health>0)[0]
 	soldier.position=find_spawn_position(barracks.position)
 	units.append(soldier)
 	apply_blacksmith_bonuses(soldier,"barracks")
@@ -1396,6 +1397,8 @@ func begin_placement(building_name:String) -> void:
 	if building_name=="Wall":
 		if placing_building or wall_preview_mode:
 			help_label.text="Cancel the current placement before choosing another building";return
+		if not wall_build_batch.is_empty():
+			help_label.text="Finish or cancel the current wall construction before starting another wall";return
 		wall_preview_mode=true
 		wall_preview_has_start=false
 		wall_preview_nodes.clear()
@@ -1416,6 +1419,7 @@ func begin_placement(building_name:String) -> void:
 	if not is_instance_valid(building_ghost):
 		building_ghost=Node2D.new();building_ghost.name="BuildingPlacementGhost";building_ghost.z_index=20
 		var shape:=Polygon2D.new()
+		shape.name="Polygon2D"
 		shape.name="GhostShape";shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
 		shape.color=Color(0.2,1.0,0.25,0.78);building_ghost.add_child(shape)
 		var outline:=Line2D.new()
@@ -1684,6 +1688,7 @@ func update_wall_preview()->void:
 		ghost.rotation=angle
 		ghost.z_index=20
 		var shape:=Polygon2D.new()
+		shape.name="Polygon2D"
 		shape.polygon=wall_polygon
 		shape.color=Color(0.2,0.85,1.0,0.55) if segment_valid else Color(1.0,0.08,0.08,0.62)
 		ghost.add_child(shape)
@@ -1773,6 +1778,8 @@ func confirm_wall_preview()->void:
 	wall_batch_workers.clear()
 	wall_batch_index=0
 	wall_batch_stall_tracking.clear()
+	wall_batch_released_until.clear()
+	wall_batch_wait_notified=false
 	for pos in positions:
 		var site:=create_wall_construction_site(pos,angle)
 		if site==null:
@@ -1892,6 +1899,7 @@ func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
 	structure.position=pos
 	structure.rotation=angle
 	var shape:=Polygon2D.new()
+	shape.name="Polygon2D"
 	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
 	shape.color=Color(0.45,0.42,0.38)
 	structure.add_child(shape)
@@ -1920,15 +1928,21 @@ func assign_wall_batch_worker()->void:
 	if not wall_batch_workers.is_empty():return
 	var nearest:Node2D=null
 	var best_distance:=INF
+	var now_ms:=Time.get_ticks_msec()
 	for unit in units:
 		if is_worker_idle(unit):
+			# A worker released for stalling is skipped for a while so it is not re-picked at once.
+			if int(wall_batch_released_until.get(unit,0))>now_ms:continue
 			var distance:=unit.position.distance_to(wall_build_batch[wall_batch_index].position)
 			if distance<best_distance:
 				best_distance=distance;nearest=unit
 	if nearest!=null:
+		wall_batch_wait_notified=false
 		wall_batch_workers.append(nearest)
 		batch_assign_worker(nearest,wall_build_batch[wall_batch_index])
-	else:
+	elif not wall_batch_wait_notified:
+		# Report once instead of rewriting the help text every frame.
+		wall_batch_wait_notified=true
 		help_label.text="Wall batch awaiting an idle worker; searching for one to resume"
 
 func release_stalled_wall_batch_worker(worker:Node2D)->void:
@@ -1944,6 +1958,36 @@ func release_stalled_wall_batch_worker(worker:Node2D)->void:
 		worker.stuck_replans=0
 	wall_batch_workers.erase(worker)
 	wall_batch_stall_tracking.erase(worker)
+	wall_batch_released_until[worker]=Time.get_ticks_msec()+10000
+
+func prune_wall_batch()->void:
+	# Drop segments that no longer exist (e.g. destroyed in combat) and keep the index consistent.
+	var active_removed:=false
+	var i:=0
+	while i<wall_build_batch.size():
+		var site=wall_build_batch[i]
+		if is_instance_valid(site) and site.health>0:
+			i+=1
+			continue
+		wall_build_batch.remove_at(i)
+		if i<wall_batch_index:
+			wall_batch_index-=1
+		elif i==wall_batch_index:
+			active_removed=true
+	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():
+		if active_removed or wall_build_batch.is_empty():
+			wall_build_batch.clear()
+			wall_batch_index=0
+			wall_batch_workers.clear()
+			wall_batch_stall_tracking.clear()
+			wall_batch_released_until.clear()
+		return
+	if active_removed:
+		wall_batch_stall_tracking.clear()
+		var next_site:Node2D=wall_build_batch[wall_batch_index]
+		wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+		for worker in wall_batch_workers.duplicate():
+			batch_assign_worker(worker,next_site)
 
 func monitor_wall_batch_stalled_workers(delta:float)->void:
 	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():
@@ -2032,8 +2076,9 @@ func place_building(pos:Vector2) -> void:
 	structure.name=pending_building
 	structure.position=pos
 	var shape:=Polygon2D.new()
+	shape.name="Polygon2D"
 	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if pending_building=="Wall" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
-	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Keep":Color(0.48,0.42,0.36)}[pending_building]
+	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36)}.get(pending_building,Color(0.5,0.5,0.5))
 	structure.add_child(shape)
 	var label:=Label.new()
 	label.name="BuildingNameLabel"
@@ -2122,8 +2167,6 @@ func cancel_selected_construction()->void:
 				batch_assign_worker(worker,next_wall_site)
 			if wall_batch_workers.is_empty():
 				assign_wall_batch_worker()
-	if site.building_type=="House":
-		population_cap=max(8,population_cap-5)
 	construction_sites.erase(site)
 	buildings.erase(site)
 	storage_points.erase(site)
@@ -2143,11 +2186,14 @@ func demolish_selected_building()->void:
 		resources[key]+=int(floor(float(cost[key])*0.15))
 	if structure.building_type=="Motivation Center":
 		stop_motivation_effect()
-	elif structure.building_type=="House":
-		population_cap=max(8,population_cap-5)
 	elif structure.building_type=="Warehouse":
-		storage_capacity=max(4000,storage_capacity-(2000 if structure.building_upgrade_level>=2 else 1000))
 		storage_points.erase(structure)
+	if structure.population_bonus>0:
+		population_cap=max(8,population_cap-structure.population_bonus)
+		structure.population_bonus=0
+	if structure.storage_bonus>0:
+		storage_capacity=max(4000,storage_capacity-structure.storage_bonus)
+		structure.storage_bonus=0
 		reduce_resources_to_capacity()
 	if structure.building_type=="Healing Center":
 		release_healing_center_units(structure)
@@ -2168,7 +2214,7 @@ func demolish_selected_building()->void:
 	update_status()
 
 func is_worker_idle(unit:Node2D)->bool:
-	return is_instance_valid(unit) and unit.team==0 and unit.health>0 and not unit.moving and not unit.path_pending and unit.target==null and unit.harvest_target_node==null and unit.resume_harvest_node==null and unit.storage_target==null and unit.build_target_site==null and unit.upgrade_target_building==null
+	return is_instance_valid(unit) and unit.team==0 and unit.soldier_data==null and unit.health>0 and not unit.sheltered and not unit.shelter_pending and not unit.moving and not unit.path_pending and unit.target==null and unit.harvest_target_node==null and unit.resume_harvest_node==null and unit.storage_target==null and unit.build_target_site==null and unit.upgrade_target_building==null
 
 func assign_builder_to_site(site:Node2D)->void:
 	var builder:Node2D=null
@@ -2181,8 +2227,29 @@ func assign_builder_to_site(site:Node2D)->void:
 
 func player_unit_died(unit:Node2D)->void:
 	if unit!=null and unit.team==0:
-		population=max(0,population-1)
+		population=max(0,population-int(unit.population_cost))
 		update_status()
+
+func enemy_unit_died(unit:Node2D)->void:
+	if unit!=null and unit.team==1:
+		enemy_population=max(0,enemy_population-1)
+
+func player_building_destroyed(b:Node2D)->void:
+	# Buildings destroyed in combat must give back the capacity they provided.
+	if not is_instance_valid(b) or b.team!=0 or not b.is_complete:return
+	if b.population_bonus>0:
+		population_cap=max(8,population_cap-b.population_bonus)
+		b.population_bonus=0
+	if b.storage_bonus>0:
+		storage_capacity=max(4000,storage_capacity-b.storage_bonus)
+		b.storage_bonus=0
+		reduce_resources_to_capacity()
+	storage_points.erase(b)
+	if b.building_type=="Healing Center":
+		release_healing_center_units(b)
+	elif b.building_type=="Wall":
+		update_wall_connection_visuals()
+	update_status()
 
 func upgrade_selected_town_center()->void:
 	var tc=selected_building
@@ -2206,7 +2273,12 @@ func upgrade_selected_town_center()->void:
 		help_label.text="No available worker to upgrade Town Center"
 		return
 	tc.begin_upgrade()
-	builder.upgrade_target(tc)
+	if not builder.upgrade_target(tc):
+		tc.cancel_upgrade()
+		for key in cost:resources[key]+=cost[key]
+		help_label.text="Could not assign a worker; upgrade cancelled and resources refunded"
+		update_status()
+		return
 	if is_instance_valid(upgrade_town_center_button):upgrade_town_center_button.visible=false
 	help_label.text="Town Center upgrade started — Level 2"
 	update_status()
@@ -2240,7 +2312,12 @@ func upgrade_selected_building()->void:
 		return
 	for key in cost:resources[key]-=cost[key]
 	b.begin_building_upgrade()
-	worker.upgrade_target(b)
+	if not worker.upgrade_target(b):
+		b.cancel_upgrade()
+		for key in cost:resources[key]+=cost[key]
+		help_label.text="Could not assign a worker; upgrade cancelled and resources refunded"
+		update_status()
+		return
 	clear_selection()
 	if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=false
 	help_label.text="Building upgrade started — Level 2"
@@ -2272,7 +2349,12 @@ func fortify_selected_keep(b:Node2D)->void:
 		return
 	for key in cost:resources[key]-=cost[key]
 	b.begin_keep_fortification()
-	worker.upgrade_target(b)
+	if not worker.upgrade_target(b):
+		b.cancel_upgrade()
+		for key in cost:resources[key]+=cost[key]
+		help_label.text="Could not assign a worker; fortification cancelled and resources refunded"
+		update_status()
+		return
 	close_building_action_window()
 	clear_selection()
 	help_label.text="Keep fortification started"
@@ -2280,8 +2362,12 @@ func fortify_selected_keep(b:Node2D)->void:
 
 func building_upgrade_completed(b:Node2D)->void:
 	building_upgrade_levels[b.building_type]=2
-	if b.building_type=="House":population_cap+=3
-	elif b.building_type=="Warehouse":storage_capacity+=1000
+	if b.building_type=="House":
+		population_cap+=3
+		b.population_bonus+=3
+	elif b.building_type=="Warehouse":
+		storage_capacity+=1000
+		b.storage_bonus+=1000
 	elif b.building_type=="Watchtower":
 		b.update_range_indicator_geometry()
 	elif b.building_type=="Guard Tower":
@@ -2314,17 +2400,17 @@ func building_completed(b:Node2D)->void:
 	construction_sites.erase(b)
 	advance_wall_batch(b)
 	if b.team==0:
-		if b.building_type=="House" and b.building_upgrade_level<2:
-			population_cap+=5
+		if b.building_type=="House":
+			var house_bonus:=8 if b.building_upgrade_level>=2 else 5
+			population_cap+=house_bonus
+			b.population_bonus=house_bonus
 		var name_label:Label=b.get_node_or_null("BuildingNameLabel")
 		if is_instance_valid(name_label):
 			name_label.text=b.building_type + (" Level 2" if b.building_upgrade_level>=2 else "")
-		if b.building_type=="House" and b.building_upgrade_level>=2:
-			population_cap+=3
-		elif b.building_type=="Warehouse":
-			storage_capacity+=1000
-			if b.building_upgrade_level>=2:
-				storage_capacity+=1000
+		if b.building_type=="Warehouse":
+			var warehouse_bonus:=2000 if b.building_upgrade_level>=2 else 1000
+			storage_capacity+=warehouse_bonus
+			b.storage_bonus=warehouse_bonus
 			if not storage_points.has(b):
 				storage_points.append(b)
 		elif b.building_type=="Guard Tower" and b.building_upgrade_level>=2:
@@ -2404,9 +2490,10 @@ func _process(delta:float) -> void:
 		if motivation_time_remaining<=0.0:
 			motivation_time_remaining=0.0
 		update_motivation_center_display()
-	if placing_building and is_instance_valid(building_ghost): update_building_ghost()
 	if enemy_attack_active:
 		monitor_enemy_attack()
+	if not wall_build_batch.is_empty():
+		prune_wall_batch()
 	if not wall_build_batch.is_empty():
 		monitor_wall_batch_stalled_workers(delta)
 		wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
@@ -2433,15 +2520,15 @@ func _process(delta:float) -> void:
 	if income_timer>=5.0:
 		income_timer=0.0
 		for b in buildings:
-			if b.is_complete and b.name=="Farm":
+			if b.is_complete and b.building_type=="Farm":
 				deliver_resource("food",int(round(10.0*(1.3 if b.building_upgrade_level>=2 else 1.0))))
-			elif b.is_complete and b.name=="Lumber Mill" and b.has_active_production_worker():
+			elif b.is_complete and b.building_type=="Lumber Mill" and b.has_active_production_worker():
 				deliver_resource("wood",get_worker_production_amount(b))
-			elif b.is_complete and b.name=="Quarry" and b.has_active_production_worker():
+			elif b.is_complete and b.building_type=="Quarry" and b.has_active_production_worker():
 				deliver_resource("stone",get_worker_production_amount(b))
-			elif b.is_complete and b.name=="Gold Mine" and b.has_active_production_worker():
+			elif b.is_complete and b.building_type=="Gold Mine" and b.has_active_production_worker():
 				deliver_resource("gold",get_worker_production_amount(b))
-			elif b.is_complete and b.name=="Mill" and b.has_active_production_worker():
+			elif b.is_complete and b.building_type=="Mill" and b.has_active_production_worker():
 				deliver_resource("food",get_worker_production_amount(b))
 		update_status()
 	var motion:=Vector2.ZERO
@@ -2463,11 +2550,13 @@ func create_enemy_building(building_name:String, pos:Vector2) -> void:
 	var structure:=Node2D.new()
 	structure.set_script(BuildingScript)
 	structure.team=1
+	structure.building_type=building_name
 	structure.max_health=500 if building_name=="Enemy Town Center" else 300
 	structure.health=structure.max_health
 	structure.name=building_name
 	structure.position=pos
 	var shape:=Polygon2D.new()
+	shape.name="Polygon2D"
 	shape.polygon=PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
 	shape.color=Color(0.72,0.24,0.18)
 	structure.add_child(shape)
@@ -2511,7 +2600,7 @@ func enemy_ai_step() -> void:
 
 func enemy_has_barracks() -> bool:
 	for b in enemy_buildings:
-		if b.name=="Enemy Barracks": return true
+		if b.building_type=="Enemy Barracks": return true
 	return false
 
 func begin_enemy_attack() -> void:
@@ -2533,7 +2622,7 @@ func begin_enemy_attack() -> void:
 	var target_structure:Node2D=null
 	for b in buildings:
 		if is_instance_valid(b) and b.health>0:
-			if target_structure==null or b.name=="Barracks": target_structure=b
+			if target_structure==null or b.building_type=="Barracks": target_structure=b
 	if target_structure!=null:
 		for soldier in enemy_attack_group:
 			if is_instance_valid(soldier) and soldier.health>0: soldier.attack_target(target_structure)
@@ -2607,13 +2696,35 @@ func world_to_grid(pos:Vector2)->Vector2i:
 	var sy=pos.y/16.0
 	return Vector2i(roundi((sx+sy)/2.0),roundi((sy-sx)/2.0))
 
+var blocked_cell_cache:Dictionary={}
+var blocked_cell_cache_frame:=-1
+
+func stamp_blocked_cells(center_pos:Vector2,radius:float)->void:
+	var center_cell:=world_to_grid(center_pos)
+	for dx in range(-3,4):
+		for dy in range(-3,4):
+			var cell:=center_cell+Vector2i(dx,dy)
+			if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:continue
+			if grid_to_screen(cell).distance_to(center_pos)<radius:
+				blocked_cell_cache[cell]=true
+
+func refresh_blocked_cell_cache()->void:
+	# Rebuilt at most once per frame, only when pathfinding actually asks for it.
+	var frame:=Engine.get_process_frames()
+	if blocked_cell_cache_frame==frame:return
+	blocked_cell_cache_frame=frame
+	blocked_cell_cache.clear()
+	for b in buildings:
+		if is_instance_valid(b) and b.health>0:stamp_blocked_cells(b.position,42.0)
+	for b in enemy_buildings:
+		if is_instance_valid(b) and b.health>0:stamp_blocked_cells(b.position,42.0)
+	for t in tree_positions:
+		stamp_blocked_cells(t,30.0)
+
 func is_cell_blocked(cell:Vector2i,mover:Node2D)->bool:
 	if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return true
-	var p=grid_to_screen(cell)
-	for b in buildings+enemy_buildings:
-		if is_instance_valid(b) and b.health>0 and p.distance_to(b.position)<42.0:return true
-	for t in tree_positions:
-		if p.distance_to(t)<30.0:return true
+	refresh_blocked_cell_cache()
+	if blocked_cell_cache.has(cell):return true
 	# Units are dynamic: do not bake their temporary positions into A* paths.
 	# Soft separation and local steering are handled during movement instead.
 	return false
@@ -2634,7 +2745,7 @@ func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVector2Arr
 	var costs:Dictionary={start:0.0}
 	var scores:Dictionary={start:float(start.distance_to(finish))}
 	var visited=0
-	while not open.is_empty() and visited<140:
+	while not open.is_empty() and visited<600:
 		# Find the lowest score without repeatedly sorting the whole open list.
 		var best_index=0
 		var best_score=float(scores.get(open[0],INF))
@@ -2675,7 +2786,10 @@ func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVector2Arr
 
 func is_unit_position_blocked(pos:Vector2, mover:Node2D, attack_target:Node2D=null) -> bool:
 	# Buildings block movement; the active target is exempt so units can approach it.
-	for structure in buildings + enemy_buildings:
+	for structure in buildings:
+		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and pos.distance_to(structure.position)<34.0:
+			return true
+	for structure in enemy_buildings:
 		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and pos.distance_to(structure.position)<34.0:
 			return true
 	# Trees are solid obstacles for movement.
