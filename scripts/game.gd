@@ -1974,11 +1974,10 @@ func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
 	var structure:=Node2D.new()
 	structure.set_script(BuildingScript)
 	structure.team=0
-	var wall_level:=int(building_upgrade_levels.get("Wall",1))
-	structure.max_health=300 if wall_level>=2 else 200
-	structure.health=structure.max_health
+	structure.max_health=200
+	structure.health=200
 	structure.building_type="Wall"
-	structure.building_upgrade_level=wall_level
+	structure.building_upgrade_level=int(building_upgrade_levels.get("Wall",1))
 	structure.is_complete=false
 	structure.name="Wall"
 	structure.position=pos
@@ -2378,11 +2377,6 @@ func upgrade_selected_building()->void:
 	if not is_instance_valid(b) or b.team!=0 or not b.is_complete or b.building_type=="Town Center" or b.is_upgrading or b.building_upgrade_level>=2:
 		help_label.text="Select an eligible completed building"
 		return
-	if b.building_type=="Wall":
-		for wall in buildings:
-			if is_instance_valid(wall) and wall.team==0 and wall.building_type=="Wall" and wall.is_upgrading:
-				help_label.text="A Wall group upgrade is already in progress"
-				return
 	if find_town_center_level()<2:
 		help_label.text="Upgrade Town Center to Level 2 first"
 		return
@@ -2474,19 +2468,9 @@ func building_upgrade_completed(b:Node2D)->void:
 	elif b.building_type=="Healing Center":
 		b.update_range_indicator_geometry()
 	elif b.building_type=="Wall":
-		for wall in buildings:
-			if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or wall.health<=0:
-				continue
-			# The upgraded target is already marked L2 by BuildingScript.
-			# Other L2 walls must never receive the health bonus twice.
-			if wall!=b and wall.building_upgrade_level>=2:
-				continue
-			wall.building_upgrade_level=2
-			# Incomplete walls receive their HP bonus in building_completed().
-			if wall.is_complete:
-				wall.max_health+=100
-				wall.health+=100
-				wall.update_health_bar()
+		b.max_health+=100
+		b.health+=100
+		b.update_health_bar()
 	update_status()
 
 func watchtower_alert(tower:Node2D, enemy_count_detected:int)->void:
@@ -2521,10 +2505,9 @@ func building_completed(b:Node2D)->void:
 			b.max_health+=150
 			b.health+=150
 			b.update_health_bar()
-		elif b.building_type=="Wall" and b.building_upgrade_level>=2 and b.max_health<300:
-			var wall_hp_bonus:=300-b.max_health
-			b.max_health=300
-			b.health=min(b.max_health,b.health+wall_hp_bonus)
+		elif b.building_type=="Wall" and b.building_upgrade_level>=2:
+			b.max_health+=100
+			b.health+=100
 			b.update_health_bar()
 	if b.team==0 and b.building_type=="Wall":
 		update_wall_connection_visuals()
