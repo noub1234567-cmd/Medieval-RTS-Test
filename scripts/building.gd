@@ -31,6 +31,8 @@ var upgrade_bar_fill:Polygon2D
 var upgrade_workers:Array[Node2D]=[]
 var production_worker:Node2D=null
 var death_notified:bool=false
+var population_bonus:int=0
+var storage_bonus:int=0
 
 func _ready()->void:
 	if building_type in ["Guard Tower","Watchtower","Healing Center","Keep"] and team==0:
@@ -156,6 +158,16 @@ func begin_upgrade()->void:
 	upgrade_bar_fill.color=Color(0.3,0.65,1.0,1)
 	upgrade_bar_fill.polygon=PackedVector2Array([Vector2(0,-2),Vector2(0,-2),Vector2(0,3),Vector2(0,3)])
 	add_child(upgrade_bar_fill)
+
+func cancel_upgrade()->void:
+	is_upgrading=false
+	keep_fortifying=false
+	upgrade_progress=0.0
+	for node in [upgrade_label,upgrade_bar_bg,upgrade_bar_fill]:
+		if is_instance_valid(node):node.queue_free()
+	upgrade_label=null
+	upgrade_bar_bg=null
+	upgrade_bar_fill=null
 
 func get_upgrade_worker_count()->int:
 	var valid_workers:Array[Node2D]=[]
@@ -387,4 +399,8 @@ func take_damage(amount:int)->void:
 			var parent=get_parent()
 			if parent!=null and parent.has_method("town_center_destroyed"):
 				parent.town_center_destroyed(self)
+		if team==0 and building_type!="Town Center":
+			var destroyed_parent=get_parent()
+			if destroyed_parent!=null and destroyed_parent.has_method("player_building_destroyed"):
+				destroyed_parent.player_building_destroyed(self)
 		queue_free()
