@@ -1974,10 +1974,11 @@ func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
 	var structure:=Node2D.new()
 	structure.set_script(BuildingScript)
 	structure.team=0
-	structure.max_health=200
-	structure.health=200
+	var wall_level:=int(building_upgrade_levels.get("Wall",1))
+	structure.max_health=300 if wall_level>=2 else 200
+	structure.health=structure.max_health
 	structure.building_type="Wall"
-	structure.building_upgrade_level=int(building_upgrade_levels.get("Wall",1))
+	structure.building_upgrade_level=wall_level
 	structure.is_complete=false
 	structure.name="Wall"
 	structure.position=pos
@@ -2520,9 +2521,10 @@ func building_completed(b:Node2D)->void:
 			b.max_health+=150
 			b.health+=150
 			b.update_health_bar()
-		elif b.building_type=="Wall" and b.building_upgrade_level>=2:
-			b.max_health+=100
-			b.health+=100
+		elif b.building_type=="Wall" and b.building_upgrade_level>=2 and b.max_health<300:
+			var wall_hp_bonus:=300-b.max_health
+			b.max_health=300
+			b.health=min(b.max_health,b.health+wall_hp_bonus)
 			b.update_health_bar()
 	if b.team==0 and b.building_type=="Wall":
 		update_wall_connection_visuals()
