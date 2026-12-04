@@ -23,6 +23,31 @@ func _run_tests() -> void:
 	assert(manager.get_general_state("ironclad_vanguard") == GeneralManagerScript.STATE_AVAILABLE)
 	assert(manager.get_recruited_general_ids().is_empty())
 
+	# All eight source-defined generals must load as data-only definitions.
+	var general_paths: Array[String] = [
+		"res://resources/generals/ironclad_vanguard.tres",
+		"res://resources/generals/storm_marshal.tres",
+		"res://resources/generals/shadow_archer.tres",
+		"res://resources/generals/siege_architect.tres",
+		"res://resources/generals/phalanx_warden.tres",
+		"res://resources/generals/fox_of_war.tres",
+		"res://resources/generals/grand_strategist.tres",
+		"res://resources/generals/citadel_defender.tres"
+	]
+	var definitions_seen: Dictionary = {}
+	for path in general_paths:
+		var definition = load(path)
+		assert(definition != null)
+		assert(definition.is_valid_definition())
+		assert(not definition.specialization_description.strip_edges().is_empty())
+		assert(definition.tactic_ids.size() == 2)
+		assert(not definitions_seen.has(definition.general_id))
+		definitions_seen[definition.general_id] = true
+		if definition.general_id != "ironclad_vanguard":
+			assert(manager.register_general(definition))
+	assert(definitions_seen.size() == 8)
+	assert(manager.get_available_general_ids().size() == 8)
+
 	# Definitions can be registered without creating or recruiting any general.
 	var data = GeneralDataScript.new()
 	data.general_id = "test_general"
@@ -35,7 +60,7 @@ func _run_tests() -> void:
 	assert(manager.register_general(data))
 	assert(manager.get_general("test_general") == data)
 	assert(manager.get_general_state("test_general") == GeneralManagerScript.STATE_AVAILABLE)
-	assert(manager.get_available_general_ids().size() == 2)
+	assert(manager.get_available_general_ids().size() == 9)
 	assert(manager.get_recruited_general_ids().is_empty())
 
 	# Duplicate IDs and invalid definitions are rejected.
