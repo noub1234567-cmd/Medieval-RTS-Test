@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="GeneralData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/general_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+general_id = "fox_of_war"
+display_name = "The Tactician / Fox of War"
+description = "Specializes in mixed formations of infantry and light cavalry."
+specialization_description = "Commands coordinated infantry and light-cavalry maneuvers, including flanking and feigned retreats."
+tactic_ids = Array[String](["pincer_flank", "bait_and_flank_hammer"])
