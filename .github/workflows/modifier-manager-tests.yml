@@ -3,7 +3,7 @@ name: Modifier Manager Tests
 on:
   workflow_dispatch:
   push:
-    branches: [main, soldier-expansion-batch-1]
+    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses]
     paths:
       - "scripts/modifier_manager.gd"
       - "scripts/unit.gd"
