@@ -5,6 +5,7 @@ class_name GeneralData
 @export var general_id: String = ""
 @export var display_name: String = ""
 @export_multiline var description: String = ""
+@export_multiline var specialization_description: String = ""
 
 # Explicit unit IDs; do not infer roles from unit class or display names.
 @export var command_unit_ids: Array[String] = []
