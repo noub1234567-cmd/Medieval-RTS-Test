@@ -64,5 +64,9 @@ func _run_tests() -> void:
 	assert(worker.attack_damage == 15)
 	assert(worker.modifier_manager.get_modifier_ids_for_source("blacksmith:barracks").is_empty())
 
+	unit.queue_free()
+	worker.queue_free()
+	game.free()
+	await process_frame
 	print("Blacksmith Modifier Integration tests: PASS")
 	quit(0)
