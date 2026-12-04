@@ -2941,8 +2941,8 @@ func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D,reserve_gate:bool=
 	var base_clear:=is_route_clear(start_pos,base_route,mover)
 	var best_route:=base_route if base_clear else PackedVector2Array()
 	var best_gate:Node2D=null
-	var best_length:=route_length(start_pos,best_route) if base_clear else INF
-	if mover!=null and mover.team==0:
+	if not base_clear and mover!=null and mover.team==0:
+		var gate_candidates:Array[Node2D]=[]
 		for gate in buildings:
 			if not is_instance_valid(gate) or not gate.is_gate or gate.team!=0 or gate.health<=0 or not gate.is_complete or gate.gate_mode=="closed":
 				continue
@@ -2950,6 +2950,13 @@ func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D,reserve_gate:bool=
 			var end_local:Vector2=(end_pos-gate.position).rotated(-gate.rotation)
 			if absf(start_local.y)<8.0 or absf(end_local.y)<8.0 or start_local.y*end_local.y>=0.0:
 				continue
+			gate_candidates.append(gate)
+		# Geographic selection: nearest gate to the unit first, independent of route length.
+		gate_candidates.sort_custom(func(a:Node2D,b:Node2D)->bool:
+			return start_pos.distance_squared_to(a.position)<start_pos.distance_squared_to(b.position)
+		)
+		for gate in gate_candidates:
+			var start_local:Vector2=(start_pos-gate.position).rotated(-gate.rotation)
 			var start_side:=signf(start_local.y)
 			var approach:Vector2=gate.to_global(Vector2(0.0,start_side*52.0))
 			var exit_point:Vector2=gate.to_global(Vector2(0.0,-start_side*52.0))
@@ -2962,21 +2969,18 @@ func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D,reserve_gate:bool=
 			var candidate_clear:=is_route_clear(start_pos,approach_route,mover)
 			candidate_clear=candidate_clear and is_route_clear(approach,PackedVector2Array([exit_point]),mover)
 			candidate_clear=candidate_clear and is_route_clear(exit_point,exit_route,mover)
-			if candidate_clear:
-				var candidate_length:=route_length(start_pos,approach_route)+approach.distance_to(exit_point)+route_length(exit_point,exit_route)
-				if candidate_length<best_length:
-					var assembled:=PackedVector2Array()
-					for point in approach_route:
-						assembled.append(point)
-					assembled.append(exit_point)
-					for point in exit_route:
-						assembled.append(point)
-					best_route=assembled
-					best_gate=gate
-					best_length=candidate_length
 			gate.gate_is_open=was_open
 			blocked_cell_cache.clear()
 			blocked_cell_cache_frame=-1
+			if candidate_clear:
+				best_route=PackedVector2Array()
+				for point in approach_route:
+					best_route.append(point)
+				best_route.append(exit_point)
+				for point in exit_route:
+					best_route.append(point)
+				best_gate=gate
+				break
 	if reserve_gate and mover!=null and mover.team==0:
 		if best_gate==null and base_clear:
 			best_gate=find_gate_crossed_by_route(start_pos,best_route)
