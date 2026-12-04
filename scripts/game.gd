@@ -3236,7 +3236,10 @@ func open_building_action_window()->void:
 	if b.building_type=="Wall":
 		var wall_info:=Label.new()
 		wall_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		wall_info.text="Gate — %s / %s" % [b.gate_mode.capitalize(), "Open" if b.gate_is_open else "Closed"] if b.is_gate else "Walls: Level %d — %d HP per segment" % [get_wall_level(),WALL_HEALTH_L2 if get_wall_level()>=2 else WALL_HEALTH_L1]
+		if b.is_gate:
+			wall_info.text="Gate — %s / %s" % [b.gate_mode.capitalize(), "Open" if b.gate_is_open else "Closed"]
+		else:
+			wall_info.text="Walls: Level %d — %d HP per segment" % [get_wall_level(),WALL_HEALTH_L2 if get_wall_level()>=2 else WALL_HEALTH_L1]
 		v.add_child(wall_info)
 		if not b.is_gate:
 			var convert_gate:=Button.new()
