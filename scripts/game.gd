@@ -904,7 +904,7 @@ func create_hud() -> void:
 	idle_unit_menu.visible=false
 	idle_unit_menu.add_theme_constant_override("separation",2)
 	v.add_child(idle_unit_menu)
-	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Archers","archer"],["Cavalry","cavalry"],["Medics","medic"],["Catapults","catapult"],["Idle Workers","workers"]]:
+	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Medics","medic"],["Catapults","catapult"],["Idle Workers","workers"]]:
 		var idle_type_button:=Button.new()
 		idle_type_button.text=entry[0]
 		idle_type_button.custom_minimum_size=Vector2(180,34)
@@ -1127,6 +1127,8 @@ const CAVALRY_DATA:Resource=preload("res://resources/soldiers/cavalry.tres")
 const HEAVY_INFANTRY_DATA:Resource=preload("res://resources/soldiers/heavy_infantry.tres")
 const CATAPULT_DATA:Resource=preload("res://resources/soldiers/catapult.tres")
 const MEDIC_DATA:Resource=preload("res://resources/soldiers/medic.tres")
+const SPEARMAN_DATA:Resource=preload("res://resources/soldiers/spearman.tres")
+const CROSSBOWMAN_DATA:Resource=preload("res://resources/soldiers/crossbowman.tres")
 
 func apply_blacksmith_bonuses(unit:Node2D, group:String)->void:
 	if not is_instance_valid(unit) or unit.soldier_data==null:return
@@ -1171,7 +1173,7 @@ func activate_blacksmith_upgrade(key:String)->void:
 	var group=key.trim_suffix("_attack").trim_suffix("_defense")
 	for unit in units:
 		if not is_instance_valid(unit) or unit.team!=0 or unit.soldier_data==null:continue
-		var unit_group="archery" if unit.soldier_data.unit_id=="archer" else "stable" if unit.soldier_data.unit_id=="cavalry" else "barracks" if unit.soldier_data.unit_id in ["light_infantry","heavy_infantry"] else ""
+		var unit_group="archery" if unit.soldier_data.unit_id in ["archer","crossbowman"] else "stable" if unit.soldier_data.unit_id=="cavalry" else "barracks" if unit.soldier_data.unit_id in ["light_infantry","heavy_infantry","spearman"] else ""
 		if unit_group!=group:continue
 		apply_blacksmith_bonuses(unit,group)
 	update_status()
@@ -1254,6 +1256,41 @@ func open_blacksmith_window()->void:
 	close_button.text="Close"
 	close_button.pressed.connect(close_building_action_window)
 	v.add_child(close_button)
+
+func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_group:String, label:String)->void:
+	if data==null:return
+	var source_building:Node2D=null
+	for building in buildings:
+		if is_instance_valid(building) and building.team==0 and building.building_type==required_building_type and building.is_complete and building.health>0:
+			source_building=building
+			break
+	if source_building==null:
+		help_label.text="Build and complete a %s first" % required_building_type
+		return
+	if population+data.population_cost>population_cap:
+		help_label.text="Population limit reached"
+		return
+	if resources.food<data.food_cost or resources.gold<data.gold_cost:
+		help_label.text="%s costs %d food and %d gold" % [label,data.food_cost,data.gold_cost]
+		return
+	resources.food-=data.food_cost
+	resources.gold-=data.gold_cost
+	population+=data.population_cost
+	var unit:Node2D=UnitScene.instantiate()
+	add_child(unit)
+	unit.set_team(0)
+	unit.apply_soldier_data(data)
+	unit.position=find_spawn_position(source_building.position)
+	units.append(unit)
+	if blacksmith_group!="":apply_blacksmith_bonuses(unit,blacksmith_group)
+	update_status()
+	help_label.text="%s recruited!" % label
+
+func recruit_spearman()->void:
+	recruit_data_unit(SPEARMAN_DATA,"Barracks","barracks","Spearman")
+
+func recruit_crossbowman()->void:
+	recruit_data_unit(CROSSBOWMAN_DATA,"Archery Range","archery","Crossbowman")
 
 func recruit_medic(center:Node2D)->void:
 	if not is_instance_valid(center) or center.team!=0 or center.building_type!="Healing Center" or not center.is_complete or center.health<=0 or center.building_upgrade_level<2:
@@ -3317,6 +3354,11 @@ func open_building_action_window()->void:
 		heavy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		heavy.pressed.connect(recruit_heavy_infantry)
 		v.add_child(heavy)
+		var spear:=Button.new()
+		spear.text="Recruit Spearman"
+		spear.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		spear.pressed.connect(recruit_spearman)
+		v.add_child(spear)
 	elif b.building_type=="Stable":
 		var cavalry:=Button.new()
 		cavalry.text="Recruit Cavalry"
@@ -3420,6 +3462,11 @@ func open_archery_range_window()->void:
 	recruit_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	recruit_button.pressed.connect(recruit_archer)
 	v.add_child(recruit_button)
+	var crossbow_button:=Button.new()
+	crossbow_button.text="Recruit Crossbowman"
+	crossbow_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	crossbow_button.pressed.connect(recruit_crossbowman)
+	v.add_child(crossbow_button)
 	var upgrade_button:=Button.new()
 	upgrade_button.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
 	upgrade_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
