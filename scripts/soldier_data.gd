@@ -17,3 +17,5 @@ class_name SoldierData
 @export var population_cost: int = 1
 @export var attack_type: String = "melee"
 @export var unit_class: String = "infantry"
+
+@export var role_ids: Array[String] = []
