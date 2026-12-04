@@ -29,3 +29,5 @@ jobs:
 
       - name: Run Modifier Manager tests
         run: godot --headless --path . --script tests/test_modifier_manager.gd
+
+# This workflow validates the standalone modifier manager only.
