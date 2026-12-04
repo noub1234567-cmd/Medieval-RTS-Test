@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="GeneralData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/general_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+general_id = "ironclad_vanguard"
+display_name = "The Ironclad Vanguard"
+description = "Specializes in large shield bearers and heavy infantry. Large shield bearers are a planned future unit and are not implemented yet."
+command_unit_ids = Array[String](["large_shield_bearer", "heavy_infantry"])
+mastery_unit_ids = Array[String](["large_shield_bearer"])
+tactic_ids = Array[String](["shielded_advance", "creeping_outpost"])
