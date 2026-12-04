@@ -368,6 +368,16 @@ func is_gate_occupied()->bool:
 		var local_position:Vector2=to_local(unit.global_position)
 		if absf(local_position.x)<=46.0 and absf(local_position.y)<=44.0:
 			return true
+		# Keep the gate open for units whose active order still crosses this gate,
+		# even while they are approaching and have not reached the passage yet.
+		if unit.moving or unit.path_pending:
+			var route_target:Vector2=unit.pending_path_destination if unit.path_pending else unit.destination
+			var target_local:Vector2=(route_target-global_position).rotated(-global_rotation)
+			if local_position.y*target_local.y<=0.0 and absf(local_position.y-target_local.y)>0.001:
+				var crossing_ratio:float=clampf(-local_position.y/(target_local.y-local_position.y),0.0,1.0)
+				var crossing_x:float=lerpf(local_position.x,target_local.x,crossing_ratio)
+				if absf(crossing_x)<=43.0:
+					return true
 	return false
 
 func process_gate(delta:float)->void:
