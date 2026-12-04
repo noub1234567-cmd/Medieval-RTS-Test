@@ -1,0 +1,31 @@
+name: Modifier Manager Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/modifier_manager.gd"
+      - "tests/test_modifier_manager.gd"
+      - ".github/workflows/modifier-manager-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  modifier-manager-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.3
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -O godot.zip
+          unzip -q godot.zip
+          sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+          godot --version
+
+      - name: Run Modifier Manager tests
+        run: godot --headless --path . --script tests/test_modifier_manager.gd
