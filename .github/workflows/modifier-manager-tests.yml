@@ -15,6 +15,9 @@ on:
       - "scripts/general_data.gd"
       - "scripts/general_manager.gd"
       - "tests/test_general_foundation.gd"
+      - "resources/soldiers/spearman.tres"
+      - "resources/soldiers/crossbowman.tres"
+      - "tests/test_soldier_expansion_batch_1.gd"
       - ".github/workflows/modifier-manager-tests.yml"
 
 permissions:
@@ -46,5 +49,8 @@ jobs:
 
       - name: Run General Foundation tests
         run: godot --headless --path . --script tests/test_general_foundation.gd
+
+      - name: Run Soldier Expansion Batch 1 tests
+        run: godot --headless --path . --script tests/test_soldier_expansion_batch_1.gd
 
 # This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, and isolated General foundation.
