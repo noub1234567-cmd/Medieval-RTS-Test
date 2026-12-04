@@ -11,6 +11,18 @@ func _initialize() -> void:
 func _run_tests() -> void:
 	var manager = GeneralManagerScript.new()
 
+	# The first real definition must preserve the source-approved specialization.
+	var ironclad = load("res://resources/generals/ironclad_vanguard.tres")
+	assert(ironclad != null)
+	assert(ironclad.is_valid_definition())
+	assert(ironclad.general_id == "ironclad_vanguard")
+	assert(ironclad.command_unit_ids == ["large_shield_bearer", "heavy_infantry"])
+	assert(ironclad.mastery_unit_ids == ["large_shield_bearer"])
+	assert(ironclad.tactic_ids == ["shielded_advance", "creeping_outpost"])
+	assert(manager.register_general(ironclad))
+	assert(manager.get_general_state("ironclad_vanguard") == GeneralManagerScript.STATE_AVAILABLE)
+	assert(manager.get_recruited_general_ids().is_empty())
+
 	# Definitions can be registered without creating or recruiting any general.
 	var data = GeneralDataScript.new()
 	data.general_id = "test_general"
