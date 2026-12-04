@@ -68,6 +68,9 @@ var wall_preview_end_pos:=Vector2.ZERO
 var wall_preview_start_snapped:=false
 var wall_preview_end_snapped:=false
 const WALL_HALF_LENGTH:=33.0
+const WALL_HEALTH_L1:=200
+const WALL_HEALTH_L2:=300
+const WALL_LEVEL_TWO_COLOR:=Color(0.36,0.52,0.78)
 const WALL_SNAP_RADIUS:=34.0
 const WALL_CONNECTION_TOLERANCE:=12.0
 var wall_preview_has_start:=false
@@ -1970,14 +1973,45 @@ func update_wall_connection_visuals()->void:
 		add_child(overlay)
 		wall_junction_overlays.append(overlay)
 
+func get_wall_level()->int:
+	return int(building_upgrade_levels.get("Wall",1))
+
+func is_wall_group_upgrading()->bool:
+	for wall in buildings:
+		if is_instance_valid(wall) and wall.team==0 and wall.building_type=="Wall" and wall.health>0 and wall.is_upgrading:
+			return true
+	return false
+
+func apply_wall_level_two(wall:Node2D)->void:
+	# Idempotent: safe to call on a wall that is already Level 2 (the +100 HP is never applied twice).
+	if not is_instance_valid(wall) or wall.building_type!="Wall":return
+	wall.building_upgrade_level=2
+	if wall.max_health<WALL_HEALTH_L2:
+		var bonus:int=WALL_HEALTH_L2-int(wall.max_health)
+		wall.max_health=WALL_HEALTH_L2
+		wall.health=mini(int(wall.max_health),int(wall.health)+bonus)
+		wall.update_health_bar()
+	var shape:=wall.get_node_or_null("Polygon2D") as Polygon2D
+	if shape!=null:
+		shape.color=Color(WALL_LEVEL_TWO_COLOR.r,WALL_LEVEL_TWO_COLOR.g,WALL_LEVEL_TWO_COLOR.b,shape.color.a)
+	var name_label:=wall.get_node_or_null("BuildingNameLabel") as Label
+	if name_label!=null:
+		name_label.text="Wall Level 2"
+
+func upgrade_all_walls_to_level_two()->void:
+	building_upgrade_levels["Wall"]=2
+	for wall in buildings:
+		if is_instance_valid(wall) and wall.team==0 and wall.building_type=="Wall" and wall.health>0:
+			apply_wall_level_two(wall)
+
 func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
 	var structure:=Node2D.new()
 	structure.set_script(BuildingScript)
 	structure.team=0
-	structure.max_health=200
-	structure.health=200
+	structure.max_health=WALL_HEALTH_L1
+	structure.health=WALL_HEALTH_L1
 	structure.building_type="Wall"
-	structure.building_upgrade_level=int(building_upgrade_levels.get("Wall",1))
+	structure.building_upgrade_level=1
 	structure.is_complete=false
 	structure.name="Wall"
 	structure.position=pos
@@ -1996,6 +2030,9 @@ func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
 	add_child(structure)
 	buildings.append(structure)
 	construction_sites.append(structure)
+	# Walls built after the group upgrade start at Level 2 automatically.
+	if get_wall_level()>=2:
+		apply_wall_level_two(structure)
 	return structure
 
 func notify_wall_batch_manual_order(unit:Node2D)->void:
@@ -2173,6 +2210,8 @@ func place_building(pos:Vector2) -> void:
 	add_child(structure)
 	buildings.append(structure)
 	construction_sites.append(structure)
+	if pending_building=="Wall" and get_wall_level()>=2:
+		apply_wall_level_two(structure)
 	assign_builder_to_site(structure)
 	placing_building=false;preview_initialized=false
 	if is_instance_valid(building_ghost):building_ghost.queue_free();building_ghost=null
@@ -2377,6 +2416,13 @@ func upgrade_selected_building()->void:
 	if not is_instance_valid(b) or b.team!=0 or not b.is_complete or b.building_type=="Town Center" or b.is_upgrading or b.building_upgrade_level>=2:
 		help_label.text="Select an eligible completed building"
 		return
+	if b.building_type=="Wall":
+		if get_wall_level()>=2:
+			help_label.text="Walls are already Level 2"
+			return
+		if is_wall_group_upgrading():
+			help_label.text="A wall upgrade is already in progress"
+			return
 	if find_town_center_level()<2:
 		help_label.text="Upgrade Town Center to Level 2 first"
 		return
@@ -2468,9 +2514,9 @@ func building_upgrade_completed(b:Node2D)->void:
 	elif b.building_type=="Healing Center":
 		b.update_range_indicator_geometry()
 	elif b.building_type=="Wall":
-		b.max_health+=100
-		b.health+=100
-		b.update_health_bar()
+		# One upgrade levels up every wall (built or still under construction).
+		upgrade_all_walls_to_level_two()
+		help_label.text="All walls upgraded to Level 2 (+100 HP each)"
 	update_status()
 
 func watchtower_alert(tower:Node2D, enemy_count_detected:int)->void:
@@ -2506,9 +2552,7 @@ func building_completed(b:Node2D)->void:
 			b.health+=150
 			b.update_health_bar()
 		elif b.building_type=="Wall" and b.building_upgrade_level>=2:
-			b.max_health+=100
-			b.health+=100
-			b.update_health_bar()
+			apply_wall_level_two(b)
 	if b.team==0 and b.building_type=="Wall":
 		update_wall_connection_visuals()
 	update_status()
@@ -3148,6 +3192,17 @@ func open_building_action_window()->void:
 	upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
 	upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	upgrade.visible=b.is_complete and not b.is_upgrading and b.building_upgrade_level<2 and find_town_center_level()>=2
+	if b.building_type=="Wall":
+		var wall_info:=Label.new()
+		wall_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		wall_info.text="Walls: Level %d — %d HP per segment" % [get_wall_level(),WALL_HEALTH_L2 if get_wall_level()>=2 else WALL_HEALTH_L1]
+		v.add_child(wall_info)
+		upgrade.text="Upgrade ALL Walls to Level 2 (+100 HP) — 120 Wood, 80 Gold, 60 Stone"
+		upgrade.visible=upgrade.visible and get_wall_level()<2 and not is_wall_group_upgrading()
+		if get_wall_level()<2 and find_town_center_level()<2:
+			upgrade.visible=true
+			upgrade.disabled=true
+			upgrade.text="Upgrade ALL Walls (L2) — requires Town Center Level 2"
 	upgrade.pressed.connect(func():
 		close_building_action_window()
 		upgrade_selected_building()
