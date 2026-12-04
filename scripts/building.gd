@@ -365,9 +365,12 @@ func is_gate_occupied()->bool:
 	for unit in parent_units:
 		if not is_instance_valid(unit) or unit.health<=0 or unit.sheltered:
 			continue
-		if unit.get("planned_gate")==self and (unit.moving or unit.path_pending):
-			return true
 		var local_position:Vector2=to_local(unit.global_position)
+		if unit.get("planned_gate")==self and (unit.moving or unit.path_pending):
+			var planned_target:Vector2=unit.pending_path_destination if unit.path_pending else unit.destination
+			var planned_target_local:Vector2=(planned_target-global_position).rotated(-global_rotation)
+			if local_position.y*planned_target_local.y<=0.0 or absf(local_position.y)<=44.0:
+				return true
 		if absf(local_position.x)<=46.0 and absf(local_position.y)<=44.0:
 			return true
 		# Keep the gate open for units whose active order still crosses this gate,
