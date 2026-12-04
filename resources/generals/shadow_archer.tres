@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="GeneralData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/general_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+general_id = "shadow_archer"
+display_name = "The Shadow Archer"
+description = "Specializes in archers and crossbowmen."
+specialization_description = "Commands ranged formations, synchronized volleys, and concealed attacks from forests or high ground."
+tactic_ids = Array[String](["volley_focus", "ambush_cover"])
