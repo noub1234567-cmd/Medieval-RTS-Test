@@ -2997,10 +2997,22 @@ func is_route_clear(start_pos:Vector2,points:PackedVector2Array,mover:Node2D)->b
 		var sample_count:int=maxi(1,int(ceil(segment_length/12.0)))
 		for sample_index in range(1,sample_count+1):
 			var sample_pos:=previous.lerp(waypoint,float(sample_index)/float(sample_count))
-			if is_unit_position_blocked(sample_pos,mover):
+			if is_route_point_blocked(sample_pos):
 				return false
 		previous=waypoint
 	return true
+
+func is_route_point_blocked(pos:Vector2)->bool:
+	for structure in buildings:
+		if is_instance_valid(structure) and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
+			return true
+	for structure in enemy_buildings:
+		if is_instance_valid(structure) and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
+			return true
+	for tree_pos in tree_positions:
+		if pos.distance_to(tree_pos)<26.0:
+			return true
+	return false
 
 func route_length(start_pos:Vector2,points:PackedVector2Array)->float:
 	var total:=0.0
