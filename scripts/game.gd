@@ -7,6 +7,8 @@ const TILE_H := 32.0
 const UnitScene := preload("res://scenes/unit.tscn")
 const OverlayScene := preload("res://scenes/selection_overlay.tscn")
 const BuildingScript := preload("res://scripts/building.gd")
+const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
+const TERRAIN_CHUNK_SIZE := 8
 
 var units: Array[Node2D] = []
 var pathfinding_queue:Array[Node2D]=[]
@@ -129,7 +131,7 @@ func _ready() -> void:
 	var overlay := OverlayScene.instantiate()
 	overlay.name = "SelectionOverlay"
 	add_child(overlay)
-	queue_redraw()
+	build_terrain()
 	add_map_details()
 	create_resource_nodes()
 	create_player_storage()
@@ -150,15 +152,25 @@ func _ready() -> void:
 	update_view()
 	update_status()
 
-func _draw() -> void:
-	# The whole terrain is drawn here once instead of using ~3200 Polygon2D/Line2D nodes.
-	var outline_color := Color(0.12,0.18,0.1,0.24)
-	for y in range(GRID.y):
-		for x in range(GRID.x):
-			var center := grid_to_screen(Vector2i(x,y))
-			var diamond := PackedVector2Array([center+Vector2(0,-TILE_H/2),center+Vector2(TILE_W/2,0),center+Vector2(0,TILE_H/2),center+Vector2(-TILE_W/2,0)])
-			draw_colored_polygon(diamond,tile_color(x,y))
-			draw_polyline(PackedVector2Array([diamond[0],diamond[1],diamond[2],diamond[3],diamond[0]]),outline_color,1.0)
+func build_terrain() -> void:
+	# Terrain is drawn in chunks so off-screen parts are skipped by the renderer.
+	for chunk_y in range(0,GRID.y,TERRAIN_CHUNK_SIZE):
+		for chunk_x in range(0,GRID.x,TERRAIN_CHUNK_SIZE):
+			var chunk_centers:=PackedVector2Array()
+			var chunk_colors:=PackedColorArray()
+			for y in range(chunk_y,mini(chunk_y+TERRAIN_CHUNK_SIZE,GRID.y)):
+				for x in range(chunk_x,mini(chunk_x+TERRAIN_CHUNK_SIZE,GRID.x)):
+					chunk_centers.append(grid_to_screen(Vector2i(x,y)))
+					chunk_colors.append(tile_color(x,y))
+			var chunk:=Node2D.new()
+			chunk.set_script(TerrainChunkScript)
+			chunk.name="TerrainChunk_%d_%d" % [chunk_x,chunk_y]
+			chunk.z_index=-10
+			chunk.tile_width=TILE_W
+			chunk.tile_height=TILE_H
+			chunk.centers=chunk_centers
+			chunk.colors=chunk_colors
+			add_child(chunk)
 
 func add_map_details() -> void:
 	# Small decorative woodland patches, avoiding the starting armies.
