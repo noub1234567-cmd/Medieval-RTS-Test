@@ -125,7 +125,7 @@ var resource_nodes: Array[Node2D] = []
 var storage_points: Array[Node2D] = []
 var storage_capacity := 4000
 const ResourceNodeScript := preload("res://scripts/resource_node.gd")
-var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}}
+var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}}
 
 func _ready() -> void:
 	var overlay := OverlayScene.instantiate()
@@ -1013,7 +1013,7 @@ func show_building_category(category:String)->void:
 	if category=="economy":
 		names=["Farm","House","Wall","Store","Lumber","Quarry","Gold","Mill","Market","Motivation"]
 	elif category=="military":
-		names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith","Keep"]
+		names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith","Keep","Generals Hall"]
 	else:
 		names=["Healing Center"]
 	for i in range(0,names.size(),2):
@@ -2211,7 +2211,7 @@ func place_building(pos:Vector2) -> void:
 	var shape:=Polygon2D.new()
 	shape.name="Polygon2D"
 	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if pending_building=="Wall" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
-	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36)}.get(pending_building,Color(0.5,0.5,0.5))
+	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36),"Generals Hall":Color(0.62,0.48,0.72)}.get(pending_building,Color(0.5,0.5,0.5))
 	structure.add_child(shape)
 	var label:=Label.new()
 	label.name="BuildingNameLabel"
@@ -3156,6 +3156,12 @@ func open_building_action_window()->void:
 	title.text=b.building_type.to_upper()
 	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(title)
+	if b.building_type=="Generals Hall":
+		var future_recruitment_info:=Label.new()
+		future_recruitment_info.text="General recruitment will be added in a future phase."
+		future_recruitment_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		future_recruitment_info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(future_recruitment_info)
 	if b.building_type=="Keep":
 		var garrison_button:=Button.new()
 		garrison_button.text="Garrison Selected Soldiers (8 max)"
