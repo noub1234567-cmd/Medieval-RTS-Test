@@ -19,3 +19,5 @@ class_name SoldierData
 @export var unit_class: String = "infantry"
 
 @export var role_ids: Array[String] = []
+
+@export var bonus_damage_vs_unit_classes: Dictionary = {}
