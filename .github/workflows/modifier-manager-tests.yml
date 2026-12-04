@@ -10,6 +10,8 @@ on:
       - "scripts/soldier_data.gd"
       - "tests/test_modifier_manager.gd"
       - "tests/test_unit_modifier_integration.gd"
+      - "tests/test_blacksmith_modifier_integration.gd"
+      - "scripts/game.gd"
       - ".github/workflows/modifier-manager-tests.yml"
 
 permissions:
@@ -36,4 +38,7 @@ jobs:
       - name: Run Unit Modifier Integration tests
         run: godot --headless --path . --script tests/test_unit_modifier_integration.gd
 
-# This workflow validates the standalone modifier manager and per-unit integration.
+      - name: Run Blacksmith Modifier Integration tests
+        run: godot --headless --path . --script tests/test_blacksmith_modifier_integration.gd
+
+# This workflow validates the standalone modifier manager, per-unit integration, and Blacksmith integration.
