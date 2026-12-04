@@ -681,7 +681,7 @@ func _process(delta:float)->void:
 					if projectile_parent!=null:projectile_parent.add_child(projectile)
 					else:target.take_damage(get_damage_for_target(target))
 				else:
-					target.take_damage(attack_damage)
+					target.take_damage(get_damage_for_target(target))
 				attack_timer=attack_cooldown
 				if is_instance_valid(target) and target.health>0 and target.has_method("attack_target") and target.team!=team:target.attack_target(self)
 	if moving and target==null:
@@ -729,6 +729,12 @@ func get_damage_for_target(enemy:Node2D)->int:
 		for list_name in ["buildings","enemy_buildings"]:
 			var list=parent.get(list_name)
 			if list!=null and list.has(enemy):return building_damage
+	if soldier_data!=null and is_instance_valid(enemy) and enemy.has_method("apply_soldier_data"):
+		var target_data:Resource=enemy.get("soldier_data")
+		if target_data!=null:
+			var target_class:=str(target_data.get("unit_class"))
+			var multiplier:=float(soldier_data.bonus_damage_vs_unit_classes.get(target_class,1.0))
+			return maxi(0,roundi(float(attack_damage)*multiplier))
 	return attack_damage
 
 func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:

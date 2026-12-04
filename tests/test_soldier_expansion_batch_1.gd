@@ -2,6 +2,10 @@ extends SceneTree
 
 const SpearmanData = preload("res://resources/soldiers/spearman.tres")
 const CrossbowmanData = preload("res://resources/soldiers/crossbowman.tres")
+const CavalryData = preload("res://resources/soldiers/cavalry.tres")
+const HeavyInfantryData = preload("res://resources/soldiers/heavy_infantry.tres")
+const LightInfantryData = preload("res://resources/soldiers/light_infantry.tres")
+const UnitScript = preload("res://scripts/unit.gd")
 
 func _initialize() -> void:
 	assert(SpearmanData != null)
@@ -18,5 +22,30 @@ func _initialize() -> void:
 	assert(CrossbowmanData.population_cost > 0)
 	assert(SpearmanData.max_health > 0 and SpearmanData.attack_damage > 0)
 	assert(CrossbowmanData.max_health > 0 and CrossbowmanData.attack_damage > 0)
+	assert(SpearmanData.bonus_damage_vs_unit_classes.get("cavalry", 1.0) == 1.5)
+	assert(CrossbowmanData.bonus_damage_vs_unit_classes.get("heavy_infantry", 1.0) == 1.25)
+	assert(CrossbowmanData.bonus_damage_vs_unit_classes.get("cavalry", 1.0) == 1.25)
+
+	var spearman = UnitScript.new()
+	spearman.apply_soldier_data(SpearmanData)
+	var crossbowman = UnitScript.new()
+	crossbowman.apply_soldier_data(CrossbowmanData)
+	var cavalry = UnitScript.new()
+	cavalry.apply_soldier_data(CavalryData)
+	var heavy_infantry = UnitScript.new()
+	heavy_infantry.apply_soldier_data(HeavyInfantryData)
+	var light_infantry = UnitScript.new()
+	light_infantry.apply_soldier_data(LightInfantryData)
+
+	assert(spearman.get_damage_for_target(cavalry) == 24)
+	assert(crossbowman.get_damage_for_target(heavy_infantry) == 25)
+	assert(crossbowman.get_damage_for_target(cavalry) == 25)
+	assert(crossbowman.get_damage_for_target(light_infantry) == 20)
+
+	spearman.free()
+	crossbowman.free()
+	cavalry.free()
+	heavy_infantry.free()
+	light_infantry.free()
 	print("Soldier Expansion Batch 1 tests: PASS")
 	quit(0)
