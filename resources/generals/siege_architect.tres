@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="GeneralData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/general_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+general_id = "siege_architect"
+display_name = "The Siege Architect"
+description = "Specializes in battering rams, catapults, and siege towers."
+specialization_description = "Commands siege engines and the forces assigned to breach and escort them."
+tactic_ids = Array[String](["breach_and_storm", "siege_escort"])
