@@ -2008,7 +2008,7 @@ func apply_wall_level_two(wall:Node2D)->void:
 		shape.color=Color(WALL_LEVEL_TWO_COLOR.r,WALL_LEVEL_TWO_COLOR.g,WALL_LEVEL_TWO_COLOR.b,shape.color.a)
 	var name_label:=wall.get_node_or_null("BuildingNameLabel") as Label
 	if name_label!=null:
-		name_label.text="Wall Level 2"
+		name_label.text="Gate Level 2" if wall.is_gate else "Wall Level 2"
 
 func upgrade_all_walls_to_level_two()->void:
 	building_upgrade_levels["Wall"]=2
@@ -2334,6 +2334,8 @@ func demolish_selected_building()->void:
 		release_healing_center_units(structure)
 	if structure.building_type=="Keep":
 		release_keep_units(structure)
+	if structure.is_gate:
+		gate_state_changed(structure)
 	buildings.erase(structure)
 	if structure.building_type=="Wall":
 		update_wall_connection_visuals()
@@ -2380,6 +2382,8 @@ func player_building_destroyed(b:Node2D)->void:
 		b.storage_bonus=0
 		reduce_resources_to_capacity()
 	storage_points.erase(b)
+	if b.is_gate:
+		gate_state_changed(b)
 	if b.building_type=="Healing Center":
 		release_healing_center_units(b)
 	elif b.building_type=="Wall":
@@ -2796,6 +2800,25 @@ func request_path(unit:Node2D,to_pos:Vector2)->void:
 		pathfinding_queue.append(unit)
 	unit.pending_path_destination=to_pos
 
+func gate_state_changed(_gate:Node2D)->void:
+	blocked_cell_cache.clear()
+	blocked_cell_cache_frame=-1
+
+func prepare_gate_for_move(unit:Node2D,to_pos:Vector2)->void:
+	if not is_instance_valid(unit) or unit.team!=0:
+		return
+	for gate in buildings:
+		if not is_instance_valid(gate) or not gate.is_gate or gate.team!=0 or gate.health<=0 or not gate.is_complete or gate.gate_mode!="automatic":
+			continue
+		var start_local:Vector2=(unit.position-gate.position).rotated(-gate.rotation)
+		var end_local:Vector2=(to_pos-gate.position).rotated(-gate.rotation)
+		if start_local.y*end_local.y>0.0 or absf(start_local.y-end_local.y)<0.001:
+			continue
+		var crossing_ratio:float=clampf(-start_local.y/(end_local.y-start_local.y),0.0,1.0)
+		var crossing_x:float=lerpf(start_local.x,end_local.x,crossing_ratio)
+		if absf(crossing_x)<=43.0:
+			gate.open_gate_for_auto_passage()
+
 func process_pathfinding_queue()->void:
 	var count=min(pathfinding_budget,pathfinding_queue.size())
 	for i in range(count):
@@ -2855,9 +2878,9 @@ func refresh_blocked_cell_cache()->void:
 	blocked_cell_cache_frame=frame
 	blocked_cell_cache.clear()
 	for b in buildings:
-		if is_instance_valid(b) and b.health>0:stamp_blocked_cells(b.position,42.0)
+		if is_instance_valid(b) and b.health>0 and not (b.is_gate and b.gate_is_open):stamp_blocked_cells(b.position,42.0)
 	for b in enemy_buildings:
-		if is_instance_valid(b) and b.health>0:stamp_blocked_cells(b.position,42.0)
+		if is_instance_valid(b) and b.health>0 and not (b.is_gate and b.gate_is_open):stamp_blocked_cells(b.position,42.0)
 	for t in tree_positions:
 		stamp_blocked_cells(t,30.0)
 
@@ -3213,8 +3236,31 @@ func open_building_action_window()->void:
 	if b.building_type=="Wall":
 		var wall_info:=Label.new()
 		wall_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		wall_info.text="Walls: Level %d — %d HP per segment" % [get_wall_level(),WALL_HEALTH_L2 if get_wall_level()>=2 else WALL_HEALTH_L1]
+		wall_info.text="Gate — %s / %s" % [b.gate_mode.capitalize(), "Open" if b.gate_is_open else "Closed"] if b.is_gate else "Walls: Level %d — %d HP per segment" % [get_wall_level(),WALL_HEALTH_L2 if get_wall_level()>=2 else WALL_HEALTH_L1]
 		v.add_child(wall_info)
+		if not b.is_gate:
+			var convert_gate:=Button.new()
+			convert_gate.text="Convert this Wall to Gate"
+			convert_gate.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			convert_gate.disabled=not b.is_complete
+			convert_gate.pressed.connect(func():
+				if b.convert_to_gate():
+					close_building_action_window()
+					open_building_action_window()
+			)
+			v.add_child(convert_gate)
+		else:
+			for gate_mode_option in ["automatic","open","closed"]:
+				var gate_button:=Button.new()
+				gate_button.text="Automatic Mode" if gate_mode_option=="automatic" else "Open (Manual)" if gate_mode_option=="open" else "Close (Manual)"
+				gate_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+				gate_button.disabled=b.gate_mode==gate_mode_option
+				gate_button.pressed.connect(func():
+					b.set_gate_mode(gate_mode_option)
+					close_building_action_window()
+					open_building_action_window()
+				)
+				v.add_child(gate_button)
 		upgrade.text="Upgrade ALL Walls to Level 2 (+100 HP) — 120 Wood, 80 Gold, 60 Stone"
 		upgrade.visible=upgrade.visible and get_wall_level()<2 and not is_wall_group_upgrading()
 		if get_wall_level()<2 and find_town_center_level()<2:
