@@ -1130,13 +1130,22 @@ const MEDIC_DATA:Resource=preload("res://resources/soldiers/medic.tres")
 
 func apply_blacksmith_bonuses(unit:Node2D, group:String)->void:
 	if not is_instance_valid(unit) or unit.soldier_data==null:return
+	if group not in ["barracks","archery","stable"]:return
 	unit.blacksmith_group=group
-	var attack_key=group+"_attack"
-	var defense_key=group+"_defense"
-	if int(blacksmith_upgrades.get(attack_key,0))>=1:
-		unit.attack_damage=int(round(float(unit.attack_damage)*(2.0 if int(blacksmith_upgrades[attack_key])>=2 else 1.5)))
-	if int(blacksmith_upgrades.get(defense_key,0))>=1:
-		unit.blacksmith_damage_reduction=0.5 if int(blacksmith_upgrades[defense_key])>=2 else 0.25
+	var source_id="blacksmith:"+group
+	# Replace this group's complete Blacksmith contribution from its current tier.
+	# This keeps recruitment and upgrades on the same idempotent path.
+	unit.remove_unit_modifiers_by_source(source_id)
+	var attack_tier=int(blacksmith_upgrades.get(group+"_attack",0))
+	var defense_tier=int(blacksmith_upgrades.get(group+"_defense",0))
+	if attack_tier>=1:
+		unit.add_unit_modifier(source_id+":attack",source_id,{
+			"attack_damage":{"mode":"additive_percent","value":1.0 if attack_tier>=2 else 0.5}
+		})
+	if defense_tier>=1:
+		unit.add_unit_modifier(source_id+":defense",source_id,{
+			"damage_reduction":{"mode":"reduction","value":0.5 if defense_tier>=2 else 0.25}
+		})
 
 func find_blacksmith_level()->int:
 	for b in buildings:
@@ -1164,11 +1173,7 @@ func activate_blacksmith_upgrade(key:String)->void:
 		if not is_instance_valid(unit) or unit.team!=0 or unit.soldier_data==null:continue
 		var unit_group="archery" if unit.soldier_data.unit_id=="archer" else "stable" if unit.soldier_data.unit_id=="cavalry" else "barracks" if unit.soldier_data.unit_id in ["light_infantry","heavy_infantry"] else ""
 		if unit_group!=group:continue
-		if key.ends_with("_attack"):
-			unit.attack_damage=int(round(float(unit.attack_damage)*(2.0/1.5 if current_tier>=1 else 1.5)))
-		else:
-			unit.blacksmith_damage_reduction=0.5 if current_tier>=1 else 0.25
-		if unit.has_method("update_health_bar"):unit.update_health_bar()
+		apply_blacksmith_bonuses(unit,group)
 	update_status()
 
 func refresh_blacksmith_window()->void:
