@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="GeneralData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/general_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+general_id = "citadel_defender"
+display_name = "The Citadel Defender"
+description = "Specializes in base defense and survival during critical attacks."
+specialization_description = "Coordinates the defense of the base, gates, and castle garrison during emergencies."
+tactic_ids = Array[String](["last_stand_at_gate", "castle_alarm"])
