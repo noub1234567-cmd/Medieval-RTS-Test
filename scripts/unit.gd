@@ -19,7 +19,7 @@ var max_health:=100
 var health:=100
 var attack_damage:=15
 var blacksmith_group:String=""
-var blacksmith_damage_reduction:=0.0
+var blacksmith_damage_reduction:=0.0 # Legacy compatibility; damage reduction is calculated by ModifierManager.
 var building_damage:=15
 var attack_range:=42.0
 var detection_range:=220.0
@@ -481,7 +481,10 @@ func take_damage(amount:int)->void:
 	if sheltered or health<=0:return
 	if is_instance_valid(field_heal_target) and field_heal_target.field_healer==self:field_heal_target.field_healer=null
 	if is_instance_valid(field_healer) and field_healer.field_heal_target==self:field_healer.field_heal_target=null
-	health=max(0,health-int(round(float(amount)*(1.0-blacksmith_damage_reduction))) )
+	var damage_reduction:=0.0
+	if modifier_manager!=null:
+		damage_reduction=clampf(modifier_manager.get_final_stat("damage_reduction",0.0),0.0,0.9)
+	health=max(0,health-int(round(float(amount)*(1.0-damage_reduction))))
 	update_health_bar()
 	if health<=0 and not death_notified:
 		death_notified=true
