@@ -59,6 +59,7 @@ var field_heal_target:Node2D=null
 var field_healer:Node2D=null
 var field_heal_accumulator:=0.0
 var population_cost:=1
+var planned_gate:Node2D=null
 
 const UNIT_SEPARATION:=18.0
 const BUILDING_COLLISION_RADIUS:=34.0
@@ -173,9 +174,8 @@ func set_selected(v:bool)->void:
 	if is_instance_valid(medic_range_fill):medic_range_fill.visible=v
 
 func set_route(to_pos:Vector2)->void:
+	planned_gate=null
 	var parent=get_parent()
-	if parent!=null and parent.has_method("prepare_gate_for_move"):
-		parent.prepare_gate_for_move(self,to_pos)
 	if parent!=null and parent.has_method("request_path"):
 		pending_path_destination=to_pos
 		path_pending=true
@@ -214,8 +214,6 @@ func move_to(p:Vector2,snap_to_cell:bool=true)->void:
 	var parent=get_parent()
 	if snap_to_cell and parent!=null and parent.has_method("snap_to_map_cell"):
 		p=parent.snap_to_map_cell(p)
-	if parent!=null and parent.has_method("prepare_gate_for_move"):
-		parent.prepare_gate_for_move(self,p)
 	p=get_free_destination(p)
 	target=null
 	harvest_target_node=null
