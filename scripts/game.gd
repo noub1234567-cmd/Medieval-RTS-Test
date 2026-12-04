@@ -3255,11 +3255,7 @@ func open_building_action_window()->void:
 				gate_button.text="Automatic Mode" if gate_mode_option=="automatic" else "Open (Manual)" if gate_mode_option=="open" else "Close (Manual)"
 				gate_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 				gate_button.disabled=b.gate_mode==gate_mode_option
-				gate_button.pressed.connect(func():
-					b.set_gate_mode(gate_mode_option)
-					close_building_action_window()
-					open_building_action_window()
-				)
+				gate_button.pressed.connect(set_gate_mode_from_panel.bind(b,gate_mode_option))
 				v.add_child(gate_button)
 		upgrade.text="Upgrade ALL Walls to Level 2 (+100 HP) — 120 Wood, 80 Gold, 60 Stone"
 		upgrade.visible=upgrade.visible and get_wall_level()<2 and not is_wall_group_upgrading()
@@ -3290,6 +3286,13 @@ func close_building_action_window()->void:
 	if is_instance_valid(building_action_panel):
 		building_action_panel.queue_free()
 	building_action_panel=null
+
+func set_gate_mode_from_panel(gate:Node2D,mode:String)->void:
+	if not is_instance_valid(gate) or not gate.is_gate:
+		return
+	gate.set_gate_mode(mode)
+	close_building_action_window()
+	open_building_action_window()
 
 func open_archery_range_window()->void:
 	if is_instance_valid(archery_panel):
