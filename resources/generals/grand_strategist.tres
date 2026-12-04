@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="GeneralData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/general_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+general_id = "grand_strategist"
+display_name = "The Grand Strategist"
+description = "Specializes in rapid field command and managing simultaneous battles on multiple fronts."
+specialization_description = "Specializes in coordinating separate forces and maintaining pressure or conducting organized withdrawals across the battlefield."
+tactic_ids = Array[String](["double_front_pressure", "fighting_retreat"])
