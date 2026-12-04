@@ -322,7 +322,7 @@ func get_building_approach_point(site:Node2D)->Vector2:
 		if slot_reserved:continue
 		if parent.is_unit_position_blocked(candidate,self,site):continue
 		evaluated_routes+=1
-		var candidate_route:PackedVector2Array=parent.find_path(position,candidate,self)
+		var candidate_route:PackedVector2Array=parent.find_path(position,candidate,self,false)
 		if candidate_route.is_empty():continue
 		var previous:=position
 		var route_clear:=true
