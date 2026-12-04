@@ -2936,7 +2936,7 @@ func find_path_basic(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVect
 	points.append(end_pos)
 	return points
 
-func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVector2Array:
+func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D,reserve_gate:bool=true)->PackedVector2Array:
 	var base_route:=find_path_basic(start_pos,end_pos,mover)
 	var base_clear:=is_route_clear(start_pos,base_route,mover)
 	var best_route:=base_route if base_clear else PackedVector2Array()
@@ -2977,7 +2977,7 @@ func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVector2Arr
 			gate.gate_is_open=was_open
 			blocked_cell_cache.clear()
 			blocked_cell_cache_frame=-1
-	if mover!=null and mover.team==0:
+	if reserve_gate and mover!=null and mover.team==0:
 		if best_gate==null and base_clear:
 			best_gate=find_gate_crossed_by_route(start_pos,best_route)
 		if best_gate!=null:
