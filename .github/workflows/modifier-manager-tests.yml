@@ -19,6 +19,8 @@ on:
       - "resources/soldiers/crossbowman.tres"
       - "tests/test_soldier_expansion_batch_1.gd"
       - ".github/workflows/modifier-manager-tests.yml"
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
