@@ -21,3 +21,4 @@ population_cost = 1
 attack_type = "melee"
 unit_class = "infantry"
 role_ids = Array[String](["spearman", "infantry", "anti_cavalry"])
+bonus_damage_vs_unit_classes = {"cavalry": 1.5}
