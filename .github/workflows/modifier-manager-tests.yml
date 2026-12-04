@@ -6,7 +6,10 @@ on:
     branches: [main]
     paths:
       - "scripts/modifier_manager.gd"
+      - "scripts/unit.gd"
+      - "scripts/soldier_data.gd"
       - "tests/test_modifier_manager.gd"
+      - "tests/test_unit_modifier_integration.gd"
       - ".github/workflows/modifier-manager-tests.yml"
 
 permissions:
@@ -30,4 +33,7 @@ jobs:
       - name: Run Modifier Manager tests
         run: godot --headless --path . --script tests/test_modifier_manager.gd
 
-# This workflow validates the standalone modifier manager only.
+      - name: Run Unit Modifier Integration tests
+        run: godot --headless --path . --script tests/test_unit_modifier_integration.gd
+
+# This workflow validates the standalone modifier manager and per-unit integration.
