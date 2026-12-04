@@ -2804,20 +2804,9 @@ func gate_state_changed(_gate:Node2D)->void:
 	blocked_cell_cache.clear()
 	blocked_cell_cache_frame=-1
 
-func prepare_gate_for_move(unit:Node2D,to_pos:Vector2)->void:
-	if not is_instance_valid(unit) or unit.team!=0:
-		return
-	for gate in buildings:
-		if not is_instance_valid(gate) or not gate.is_gate or gate.team!=0 or gate.health<=0 or not gate.is_complete or gate.gate_mode!="automatic":
-			continue
-		var start_local:Vector2=(unit.position-gate.position).rotated(-gate.rotation)
-		var end_local:Vector2=(to_pos-gate.position).rotated(-gate.rotation)
-		if start_local.y*end_local.y>0.0 or absf(start_local.y-end_local.y)<0.001:
-			continue
-		var crossing_ratio:float=clampf(-start_local.y/(end_local.y-start_local.y),0.0,1.0)
-		var crossing_x:float=lerpf(start_local.x,end_local.x,crossing_ratio)
-		if absf(crossing_x)<=43.0:
-			gate.open_gate_for_auto_passage()
+func prepare_gate_for_move(unit:Node2D,_to_pos:Vector2)->void:
+	if is_instance_valid(unit):
+		unit.planned_gate=null
 
 func process_pathfinding_queue()->void:
 	var count=min(pathfinding_budget,pathfinding_queue.size())
@@ -2892,7 +2881,7 @@ func is_cell_blocked(cell:Vector2i,mover:Node2D)->bool:
 	# Soft separation and local steering are handled during movement instead.
 	return false
 
-func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVector2Array:
+func find_path_basic(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVector2Array:
 	var start=world_to_grid(start_pos)
 	var finish=world_to_grid(end_pos)
 	if start==finish:return PackedVector2Array([end_pos])
@@ -2946,6 +2935,95 @@ func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVector2Arr
 		points.append(grid_to_screen(cell_point))
 	points.append(end_pos)
 	return points
+
+func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVector2Array:
+	var base_route:=find_path_basic(start_pos,end_pos,mover)
+	var base_clear:=is_route_clear(start_pos,base_route,mover)
+	var best_route:=base_route if base_clear else PackedVector2Array()
+	var best_gate:Node2D=null
+	var best_length:=route_length(start_pos,best_route) if base_clear else INF
+	if mover!=null and mover.team==0:
+		for gate in buildings:
+			if not is_instance_valid(gate) or not gate.is_gate or gate.team!=0 or gate.health<=0 or not gate.is_complete or gate.gate_mode=="closed":
+				continue
+			var start_local:Vector2=(start_pos-gate.position).rotated(-gate.rotation)
+			var end_local:Vector2=(end_pos-gate.position).rotated(-gate.rotation)
+			if absf(start_local.y)<8.0 or absf(end_local.y)<8.0 or start_local.y*end_local.y>=0.0:
+				continue
+			var start_side:=signf(start_local.y)
+			var approach:Vector2=gate.to_global(Vector2(0.0,start_side*52.0))
+			var exit_point:Vector2=gate.to_global(Vector2(0.0,-start_side*52.0))
+			var was_open:bool=gate.gate_is_open
+			gate.gate_is_open=true
+			blocked_cell_cache.clear()
+			blocked_cell_cache_frame=-1
+			var approach_route:=find_path_basic(start_pos,approach,mover)
+			var exit_route:=find_path_basic(exit_point,end_pos,mover)
+			var candidate_clear:=is_route_clear(start_pos,approach_route,mover)
+			candidate_clear=candidate_clear and is_route_clear(approach,PackedVector2Array([exit_point]),mover)
+			candidate_clear=candidate_clear and is_route_clear(exit_point,exit_route,mover)
+			if candidate_clear:
+				var candidate_length:=route_length(start_pos,approach_route)+approach.distance_to(exit_point)+route_length(exit_point,exit_route)
+				if candidate_length<best_length:
+					var assembled:=PackedVector2Array()
+					for point in approach_route:
+						assembled.append(point)
+					assembled.append(exit_point)
+					for point in exit_route:
+						assembled.append(point)
+					best_route=assembled
+					best_gate=gate
+					best_length=candidate_length
+			gate.gate_is_open=was_open
+			blocked_cell_cache.clear()
+			blocked_cell_cache_frame=-1
+	if best_gate==null and base_clear:
+		best_gate=find_gate_crossed_by_route(start_pos,best_route)
+	if best_gate!=null:
+		mover.planned_gate=best_gate
+		if best_gate.gate_mode=="automatic":
+			best_gate.open_gate_for_auto_passage()
+	else:
+		mover.planned_gate=null
+	return best_route if not best_route.is_empty() else base_route
+
+func is_route_clear(start_pos:Vector2,points:PackedVector2Array,mover:Node2D)->bool:
+	if points.is_empty():
+		return false
+	var previous:=start_pos
+	for waypoint in points:
+		var segment_length:=previous.distance_to(waypoint)
+		var sample_count:int=maxi(1,int(ceil(segment_length/12.0)))
+		for sample_index in range(1,sample_count+1):
+			var sample_pos:=previous.lerp(waypoint,float(sample_index)/float(sample_count))
+			if is_unit_position_blocked(sample_pos,mover):
+				return false
+		previous=waypoint
+	return true
+
+func route_length(start_pos:Vector2,points:PackedVector2Array)->float:
+	var total:=0.0
+	var previous:=start_pos
+	for waypoint in points:
+		total+=previous.distance_to(waypoint)
+		previous=waypoint
+	return total
+
+func find_gate_crossed_by_route(start_pos:Vector2,points:PackedVector2Array)->Node2D:
+	var previous:=start_pos
+	for waypoint in points:
+		for gate in buildings:
+			if not is_instance_valid(gate) or not gate.is_gate or gate.team!=0 or gate.health<=0:
+				continue
+			var local_start:Vector2=(previous-gate.position).rotated(-gate.rotation)
+			var local_end:Vector2=(waypoint-gate.position).rotated(-gate.rotation)
+			if local_start.y*local_end.y>0.0 or absf(local_start.y-local_end.y)<0.001:
+				continue
+			var ratio:=clampf(-local_start.y/(local_end.y-local_start.y),0.0,1.0)
+			if absf(lerpf(local_start.x,local_end.x,ratio))<=43.0:
+				return gate
+		previous=waypoint
+	return null
 
 func is_unit_position_blocked(pos:Vector2, mover:Node2D, attack_target:Node2D=null) -> bool:
 	# Buildings block movement; the active target is exempt so units can approach it.
