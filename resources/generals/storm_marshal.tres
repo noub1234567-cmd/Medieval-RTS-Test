@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="GeneralData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/general_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+general_id = "storm_marshal"
+display_name = "The Storm Marshal"
+description = "Specializes in light and heavy cavalry."
+specialization_description = "Commands cavalry formations and coordinates decisive charges with fast economic raids."
+tactic_ids = Array[String](["heavy_lancers_charge", "scorched_raid"])
