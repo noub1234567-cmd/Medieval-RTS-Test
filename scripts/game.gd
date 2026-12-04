@@ -2977,14 +2977,15 @@ func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVector2Arr
 			gate.gate_is_open=was_open
 			blocked_cell_cache.clear()
 			blocked_cell_cache_frame=-1
-	if best_gate==null and base_clear:
-		best_gate=find_gate_crossed_by_route(start_pos,best_route)
-	if best_gate!=null:
-		mover.planned_gate=best_gate
-		if best_gate.gate_mode=="automatic":
-			best_gate.open_gate_for_auto_passage()
-	else:
-		mover.planned_gate=null
+	if mover!=null and mover.team==0:
+		if best_gate==null and base_clear:
+			best_gate=find_gate_crossed_by_route(start_pos,best_route)
+		if best_gate!=null:
+			mover.planned_gate=best_gate
+			if best_gate.gate_mode=="automatic":
+				best_gate.open_gate_for_auto_passage()
+		else:
+			mover.planned_gate=null
 	return best_route if not best_route.is_empty() else base_route
 
 func is_route_clear(start_pos:Vector2,points:PackedVector2Array,mover:Node2D)->bool:
@@ -3028,10 +3029,10 @@ func find_gate_crossed_by_route(start_pos:Vector2,points:PackedVector2Array)->No
 func is_unit_position_blocked(pos:Vector2, mover:Node2D, attack_target:Node2D=null) -> bool:
 	# Buildings block movement; the active target is exempt so units can approach it.
 	for structure in buildings:
-		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and pos.distance_to(structure.position)<34.0:
+		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
 			return true
 	for structure in enemy_buildings:
-		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and pos.distance_to(structure.position)<34.0:
+		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
 			return true
 	# Trees are solid obstacles for movement.
 	for tree_pos in tree_positions:
