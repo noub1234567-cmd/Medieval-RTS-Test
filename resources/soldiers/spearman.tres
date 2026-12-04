@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="SoldierData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/soldier_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+unit_id = "spearman"
+display_name = "Spearman"
+description = "Anti-cavalry infantry trained to hold the line with a long spear."
+max_health = 115
+attack_damage = 16
+building_damage = 15
+attack_range = 52.0
+detection_range = 220.0
+attack_cooldown = 1.15
+movement_speed = 105.0
+armor = 2
+food_cost = 60
+gold_cost = 30
+population_cost = 1
+attack_type = "melee"
+unit_class = "infantry"
+role_ids = Array[String](["spearman", "infantry", "anti_cavalry"])
