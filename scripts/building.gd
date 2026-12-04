@@ -357,9 +357,12 @@ func open_gate_for_auto_passage()->void:
 
 func is_gate_occupied()->bool:
 	var parent:=get_parent()
-	if parent==null or not parent.get("units") is Array:
+	if parent==null:
 		return false
-	for unit in parent.get("units"):
+	var parent_units=parent.get("units")
+	if parent_units==null:
+		return false
+	for unit in parent_units:
 		if not is_instance_valid(unit) or unit.health<=0 or unit.sheltered:
 			continue
 		var local_position:Vector2=to_local(unit.global_position)
@@ -386,7 +389,10 @@ func update_gate_visual()->void:
 		shape.scale=Vector2(0.16,1.0) if gate_is_open else Vector2.ONE
 	var label:=get_node_or_null("BuildingNameLabel") as Label
 	if label!=null:
-		label.text="Gate (Open)" if gate_is_open else "Gate" if is_gate else "Wall"
+		if is_gate:
+			label.text=("Gate Level 2" if building_upgrade_level>=2 else "Gate")+(" (Open)" if gate_is_open else "")
+		else:
+			label.text="Wall"
 
 func notify_gate_state_changed()->void:
 	var parent:=get_parent()
