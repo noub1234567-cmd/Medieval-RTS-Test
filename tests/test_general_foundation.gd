@@ -16,9 +16,9 @@ func _run_tests() -> void:
 	data.general_id = "test_general"
 	data.display_name = "Test General"
 	data.description = "Test-only definition."
-	data.command_unit_ids = ["light_infantry", "heavy_infantry"]
-	data.mastery_unit_ids = ["archer"]
-	data.tactic_ids = ["test_tactic"]
+	data.command_unit_ids.assign(["light_infantry", "heavy_infantry"])
+	data.mastery_unit_ids.assign(["archer"])
+	data.tactic_ids.assign(["test_tactic"])
 	assert(data.is_valid_definition())
 	assert(manager.register_general(data))
 	assert(manager.get_general("test_general") == data)
@@ -35,7 +35,7 @@ func _run_tests() -> void:
 	var duplicate_unit_ids = GeneralDataScript.new()
 	duplicate_unit_ids.general_id = "duplicate_units"
 	duplicate_unit_ids.display_name = "Duplicate Unit IDs"
-	duplicate_unit_ids.command_unit_ids = ["archer", "archer"]
+	duplicate_unit_ids.command_unit_ids.assign(["archer", "archer"])
 	assert(not manager.register_general(duplicate_unit_ids))
 
 	# Lifecycle: available -> recruited -> dead; no duplicate recruitment or revival.
