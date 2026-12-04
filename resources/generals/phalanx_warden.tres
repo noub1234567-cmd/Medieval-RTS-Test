@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="GeneralData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/general_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+general_id = "phalanx_warden"
+display_name = "The Phalanx Warden"
+description = "Specializes in spearmen and static defensive units."
+specialization_description = "Commands spear formations and coordinates defensive positions with nearby towers."
+tactic_ids = Array[String](["unbreakable_phalanx", "tower_crossfire"])
