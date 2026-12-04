@@ -33,6 +33,11 @@ var production_worker:Node2D=null
 var death_notified:bool=false
 var population_bonus:int=0
 var storage_bonus:int=0
+var is_gate:bool=false
+var gate_mode:String="automatic"
+var gate_is_open:bool=false
+var gate_close_pending:bool=false
+var gate_auto_close_timer:float=0.0
 
 func _ready()->void:
 	if building_type in ["Guard Tower","Watchtower","Healing Center","Keep"] and team==0:
@@ -309,9 +314,89 @@ func add_build_work(amount:float)->void:
 		shape.color.a=1.0 if is_complete else 0.55+0.4*(construction_progress/100.0)
 	update_construction_display()
 
+
+func convert_to_gate()->bool:
+	if building_type!="Wall" or team!=0 or not is_complete or health<=0 or is_gate:
+		return false
+	is_gate=true
+	gate_mode="automatic"
+	gate_is_open=false
+	gate_close_pending=false
+	gate_auto_close_timer=0.0
+	update_gate_visual()
+	return true
+
+func set_gate_mode(mode:String)->void:
+	if not is_gate or mode not in ["automatic","open","closed"]:
+		return
+	gate_mode=mode
+	gate_close_pending=false
+	if mode=="open":
+		gate_is_open=true
+		gate_auto_close_timer=0.0
+	elif mode=="closed":
+		gate_auto_close_timer=0.0
+		gate_close_pending=true
+		if not is_gate_occupied():
+			gate_is_open=false
+	else:
+		gate_auto_close_timer=1.5 if gate_is_open else 0.0
+		if gate_is_open and is_gate_occupied():
+			gate_close_pending=true
+	update_gate_visual()
+	notify_gate_state_changed()
+
+func open_gate_for_auto_passage()->void:
+	if not is_gate or gate_mode!="automatic" or not is_complete or health<=0:
+		return
+	gate_is_open=true
+	gate_close_pending=false
+	gate_auto_close_timer=2.5
+	update_gate_visual()
+	notify_gate_state_changed()
+
+func is_gate_occupied()->bool:
+	var parent:=get_parent()
+	if parent==null or not parent.get("units") is Array:
+		return false
+	for unit in parent.get("units"):
+		if not is_instance_valid(unit) or unit.health<=0 or unit.sheltered:
+			continue
+		var local_position:Vector2=to_local(unit.global_position)
+		if absf(local_position.x)<=46.0 and absf(local_position.y)<=44.0:
+			return true
+	return false
+
+func process_gate(delta:float)->void:
+	if not is_gate or not gate_is_open:
+		return
+	if gate_mode=="automatic" and not gate_close_pending:
+		gate_auto_close_timer=maxf(0.0,gate_auto_close_timer-delta)
+		if gate_auto_close_timer<=0.0:
+			gate_close_pending=true
+	if gate_close_pending and not is_gate_occupied():
+		gate_is_open=false
+		gate_close_pending=false
+		update_gate_visual()
+		notify_gate_state_changed()
+
+func update_gate_visual()->void:
+	var shape:=get_node_or_null("Polygon2D") as Polygon2D
+	if shape!=null:
+		shape.scale=Vector2(0.16,1.0) if gate_is_open else Vector2.ONE
+	var label:=get_node_or_null("BuildingNameLabel") as Label
+	if label!=null:
+		label.text="Gate (Open)" if gate_is_open else "Gate" if is_gate else "Wall"
+
+func notify_gate_state_changed()->void:
+	var parent:=get_parent()
+	if parent!=null and parent.has_method("gate_state_changed"):
+		parent.gate_state_changed(self)
+
 var watchtower_alert_timer:=0.0
 
 func _process(delta:float)->void:
+	process_gate(delta)
 	if is_instance_valid(production_worker) and (production_worker.health<=0 or production_worker.production_target_building!=self):
 		production_worker=null
 	if not is_complete or team!=0:return
