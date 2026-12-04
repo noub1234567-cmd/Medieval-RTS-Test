@@ -212,6 +212,8 @@ func move_to(p:Vector2,snap_to_cell:bool=true)->void:
 	var parent=get_parent()
 	if snap_to_cell and parent!=null and parent.has_method("snap_to_map_cell"):
 		p=parent.snap_to_map_cell(p)
+	if parent!=null and parent.has_method("prepare_gate_for_move"):
+		parent.prepare_gate_for_move(self,p)
 	p=get_free_destination(p)
 	target=null
 	harvest_target_node=null
@@ -750,6 +752,8 @@ func push_out_of_obstacles(parent:Node,move_direction:Vector2,step_length:float)
 		if list==null:continue
 		for structure in list:
 			if is_instance_valid(structure) and structure.health>0:
+				if structure.get("is_gate") and structure.get("gate_is_open"):
+					continue
 				var structure_offset:Vector2=position-structure.position
 				if absf(structure_offset.x)>=BUILDING_COLLISION_RADIUS or absf(structure_offset.y)>=BUILDING_COLLISION_RADIUS:continue
 				push_out_of_circle(structure.position,BUILDING_COLLISION_RADIUS,move_direction,step_length)
@@ -790,6 +794,8 @@ func get_free_destination(p:Vector2)->Vector2:
 			if list==null:continue
 			for structure in list:
 				if not is_instance_valid(structure) or structure.health<=0:continue
+				if structure.get("is_gate") and structure.get("gate_is_open"):
+					continue
 				var offset:Vector2=p-structure.position
 				var dist:=offset.length()
 				if dist<BUILDING_COLLISION_RADIUS+4.0:
