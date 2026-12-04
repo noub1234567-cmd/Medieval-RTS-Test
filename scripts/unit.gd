@@ -174,6 +174,8 @@ func set_selected(v:bool)->void:
 
 func set_route(to_pos:Vector2)->void:
 	var parent=get_parent()
+	if parent!=null and parent.has_method("prepare_gate_for_move"):
+		parent.prepare_gate_for_move(self,to_pos)
 	if parent!=null and parent.has_method("request_path"):
 		pending_path_destination=to_pos
 		path_pending=true
