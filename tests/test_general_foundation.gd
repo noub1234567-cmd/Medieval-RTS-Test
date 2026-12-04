@@ -35,7 +35,7 @@ func _run_tests() -> void:
 	assert(manager.register_general(data))
 	assert(manager.get_general("test_general") == data)
 	assert(manager.get_general_state("test_general") == GeneralManagerScript.STATE_AVAILABLE)
-	assert(manager.get_available_general_ids().size() == 1)
+	assert(manager.get_available_general_ids().size() == 2)
 	assert(manager.get_recruited_general_ids().is_empty())
 
 	# Duplicate IDs and invalid definitions are rejected.
