@@ -1,6 +1,9 @@
 extends Node2D
 
 const ProjectileScript = preload("res://scripts/projectile.gd")
+const ModifierManagerScript = preload("res://scripts/modifier_manager.gd")
+
+var modifier_manager = null
 
 var team:int=0
 var soldier_data:Resource=null
@@ -86,6 +89,64 @@ func _ready()->void:
 	health_bar.position=Vector2(0,-22)
 	add_child(health_bar)
 	update_health_bar()
+	initialize_modifier_manager()
+
+func initialize_modifier_manager()->void:
+	if modifier_manager == null:
+		modifier_manager = ModifierManagerScript.new()
+	modifier_manager.set_base_stats({
+		"max_health": float(max_health),
+		"attack_damage": float(attack_damage),
+		"building_damage": float(building_damage),
+		"movement_speed": float(speed),
+		"attack_range": float(attack_range),
+		"detection_range": float(detection_range),
+		"attack_cooldown": float(attack_cooldown),
+		"damage_reduction": 0.0
+	})
+	refresh_modified_stats()
+
+func get_unit_base_stats()->Dictionary:
+	if modifier_manager == null:
+		initialize_modifier_manager()
+	return modifier_manager.get_base_stats()
+
+func add_unit_modifier(modifier_id:String,source_id:String,stat_modifiers:Dictionary)->bool:
+	if modifier_manager == null:
+		initialize_modifier_manager()
+	if not modifier_manager.add_modifier(modifier_id,source_id,stat_modifiers):
+		return false
+	refresh_modified_stats()
+	return true
+
+func remove_unit_modifier(modifier_id:String)->bool:
+	if modifier_manager == null or not modifier_manager.remove_modifier(modifier_id):
+		return false
+	refresh_modified_stats()
+	return true
+
+func remove_unit_modifiers_by_source(source_id:String)->int:
+	if modifier_manager == null:
+		return 0
+	var removed_count:int = modifier_manager.remove_modifiers_by_source(source_id)
+	if removed_count > 0:
+		refresh_modified_stats()
+	return removed_count
+
+func refresh_modified_stats()->void:
+	if modifier_manager == null:
+		return
+	var damage_taken:int = maxi(0,max_health-health)
+	var final_stats:Dictionary = modifier_manager.calculate_stats()
+	max_health = maxi(1,roundi(float(final_stats.get("max_health",max_health))))
+	health = clampi(max_health-damage_taken,0,max_health)
+	attack_damage = maxi(0,roundi(float(final_stats.get("attack_damage",attack_damage))))
+	building_damage = maxi(0,roundi(float(final_stats.get("building_damage",building_damage))))
+	speed = maxf(0.0,float(final_stats.get("movement_speed",speed)))
+	attack_range = maxf(0.0,float(final_stats.get("attack_range",attack_range)))
+	detection_range = maxf(0.0,float(final_stats.get("detection_range",detection_range)))
+	attack_cooldown = maxf(0.01,float(final_stats.get("attack_cooldown",attack_cooldown)))
+	update_health_bar()
 
 func create_medic_range_indicator()->void:
 	var points:=PackedVector2Array()
@@ -136,7 +197,7 @@ func apply_soldier_data(data:Resource)->void:
 	if data.unit_id=="archer":create_archer_walk_sprite()
 	if data.unit_id=="medic" and not is_instance_valid(medic_range_indicator):
 		create_medic_range_indicator()
-	update_health_bar()
+	initialize_modifier_manager()
 
 func create_archer_walk_sprite()->void:
 	if is_instance_valid(archer_sprite):return
