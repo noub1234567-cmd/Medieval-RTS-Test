@@ -3667,9 +3667,9 @@ func open_building_action_window()->void:
 	var b:=selected_building
 	building_action_panel=PanelContainer.new()
 	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	building_action_panel.position=Vector2(-190,-220) if b.building_type=="Generals Hall" else Vector2(-190,-145)
-	building_action_panel.size=Vector2(380,440) if b.building_type=="Generals Hall" else Vector2(380,290)
-	building_action_panel.custom_minimum_size=Vector2(380,440) if b.building_type=="Generals Hall" else Vector2(380,290)
+	building_action_panel.position=Vector2(-190,-260) if b.building_type=="Generals Hall" else Vector2(-190,-145)
+	building_action_panel.size=Vector2(380,520) if b.building_type=="Generals Hall" else Vector2(380,290)
+	building_action_panel.custom_minimum_size=Vector2(380,520) if b.building_type=="Generals Hall" else Vector2(380,290)
 	building_action_panel.z_index=200
 	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
 	hud.add_child(building_action_panel)
