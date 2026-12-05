@@ -102,6 +102,12 @@ func _initialize()->void:
 	game.add_child(ram)
 	game.enemy_buildings.append(enemy_wall)
 	if not expect(ram.get_damage_for_target(enemy_wall)==BatteringRamData.building_damage,"Battering Ram applies its dedicated building damage"):return
+	var enemy_barracks:=make_building("Barracks",1,landing+Vector2(120,0))
+	game.enemy_buildings.append(enemy_barracks)
+	game.add_child(enemy_barracks)
+	if not expect(ram.get_damage_for_target(enemy_barracks)==0,"Battering Ram does not damage ordinary buildings"):return
+	ram.attack_target(enemy_barracks)
+	if not expect(ram.target==null,"Battering Ram refuses ordinary building targets"):return
 	var enemy_soldier:=UnitScript.new()
 	enemy_soldier.set_team(1)
 	enemy_soldier.apply_soldier_data(InfantryData)
@@ -109,5 +115,15 @@ func _initialize()->void:
 	ram.attack_target(enemy_soldier)
 	if not expect(ram.target==null,"Battering Ram refuses to attack enemy soldiers"):return
 
+	var final_passenger:=passengers[6]
+	final_passenger.sheltered=true
+	final_passenger.shelter_tc=tower
+	final_passenger.visible=false
+	tower.transported_units.append(final_passenger)
+	game.release_siege_tower_passengers(tower)
+	if not expect(not final_passenger.sheltered and final_passenger.visible and tower.transported_units.is_empty(),"passengers are released if the Siege Tower is lost"):return
+
+	game.help_label.free()
+	game.free()
 	print("Siege engine expansion tests: PASS")
 	quit(0)
