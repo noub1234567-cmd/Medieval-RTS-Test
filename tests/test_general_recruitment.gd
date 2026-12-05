@@ -1,6 +1,7 @@
 extends SceneTree
 
 const GeneralManagerScript = preload("res://scripts/general_manager.gd")
+const GameScript = preload("res://scripts/game.gd")
 const UnitScene = preload("res://scenes/unit.tscn")
 
 const GENERAL_PATHS: Array[String] = [
@@ -20,6 +21,11 @@ func _initialize() -> void:
 
 
 func _run_tests() -> void:
+	var game = GameScript.new()
+	game.register_general_definitions()
+	assert(game.general_manager.get_registered_general_ids().size() == 8)
+	game.free()
+
 	var manager = GeneralManagerScript.new()
 	var definitions: Array[Resource] = []
 	for path in GENERAL_PATHS:
