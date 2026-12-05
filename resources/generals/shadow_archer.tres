@@ -7,5 +7,6 @@ script = ExtResource("1")
 general_id = "shadow_archer"
 display_name = "The Shadow Archer"
 description = "Specializes in archers and crossbowmen."
-specialization_description = "Commands ranged formations, synchronized volleys, and concealed attacks from forests or high ground."
+specialization_description = "Commands archers and crossbowmen in synchronized volleys and concealed attacks."
+command_unit_ids = Array[String](["archer", "crossbowman"])
 tactic_ids = Array[String](["volley_focus", "ambush_cover"])
