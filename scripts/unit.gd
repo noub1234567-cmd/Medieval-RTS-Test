@@ -83,6 +83,7 @@ func _ready()->void:
 	body.color=team_color()
 	body.name="Body"
 	add_child(body)
+	if soldier_data!=null and soldier_data.unit_id in ["battering_ram","siege_tower"]:create_siege_engine_visual()
 	ring=Line2D.new()
 	ring.name="Ring"
 	ring.points=PackedVector2Array([Vector2(-15,0),Vector2(0,-8),Vector2(15,0),Vector2(0,8),Vector2(-15,0)])
@@ -193,6 +194,7 @@ func team_color()->Color:
 func set_team(t:int)->void:
 	team=t
 	if is_instance_valid(body):body.color=team_color()
+	if is_instance_valid(siege_visual):siege_visual.color=Color(0.48,0.31,0.16) if soldier_data.unit_id=="battering_ram" and team==0 else Color(0.55,0.39,0.22) if team==0 else Color(0.72,0.22,0.18)
 
 func apply_soldier_data(data:Resource)->void:
 	if data==null:return
