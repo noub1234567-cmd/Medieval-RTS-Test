@@ -179,6 +179,9 @@ func team_color()->Color:
 		"heavy_infantry":return Color(0.9,0.25,0.2) # Red
 		"archer":return Color(1.0,0.78,0.2) # Yellow
 		"cavalry":return Color(0.65,0.3,0.85) # Purple
+		"spearman":return Color(0.2,0.7,0.65) # Teal
+		"crossbowman":return Color(0.95,0.5,0.15) # Orange
+		"large_shield_bearer":return Color(0.45,0.55,0.7) # Steel blue
 		"light_cavalry":return Color(0.9,0.62,0.22) # Amber
 		"heavy_cavalry":return Color(0.55,0.3,0.22) # Dark bronze
 	return Color(0.25,0.48,0.85)
@@ -257,11 +260,13 @@ func is_large_shield_bearer()->bool:
 func set_shield_wall_active(active:bool)->void:
 	if not is_large_shield_bearer():return
 	shield_wall_active=active
+	var shield_parent=get_parent()
+	if shield_parent!=null and shield_parent.has_method("register_shield_unit"):shield_parent.register_shield_unit(self,active)
 	if active and not has_facing_order:
 		face_nearest_enemy()
 	update_shield_visual()
 
-func face_nearest_enemy()->void:
+func face_nearest_enemy(max_distance:float=INF)->void:
 	var parent=get_parent()
 	if parent==null or parent.get("units")==null:return
 	var nearest_enemy:Node2D=null
@@ -269,7 +274,7 @@ func face_nearest_enemy()->void:
 	for candidate in parent.get("units"):
 		if not is_instance_valid(candidate) or candidate.team==team or candidate.health<=0:continue
 		var distance:=position.distance_to(candidate.position)
-		if distance<nearest_distance:
+		if distance<=max_distance and distance<nearest_distance:
 			nearest_distance=distance
 			nearest_enemy=candidate
 	if nearest_enemy!=null:
@@ -561,7 +566,16 @@ func update_health_bar()->void:
 	health_bar.polygon=PackedVector2Array([Vector2(-12,-2),Vector2(-12+24*ratio,-2),Vector2(-12+24*ratio,2),Vector2(-12,2)])
 	health_bar.color=Color(0.2,0.9,0.25) if ratio>0.5 else Color(1,0.65,0.1) if ratio>0.25 else Color(0.95,0.2,0.15)
 
+var shield_refacing_timer:=0.0
+
 func _process(delta:float)->void:
+	# An idle Shield Wall unit keeps turning toward the nearest enemy in range.
+	if shield_wall_active and not moving and not path_pending and not is_instance_valid(target):
+		shield_refacing_timer-=delta
+		if shield_refacing_timer<=0.0:
+			shield_refacing_timer=0.5
+			face_nearest_enemy(detection_range)
+			update_shield_visual()
 	if sheltered:
 		if is_instance_valid(shelter_tc) and shelter_tc.get("building_type")=="Healing Center" and health<max_health:
 			healing_accumulator+=delta*5.0

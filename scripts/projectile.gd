@@ -64,7 +64,10 @@ func find_shield_interceptor(from_position:Vector2,to_position:Vector2,target_un
 	if target_unit==null or not is_instance_valid(target_unit):return null
 	var parent:=get_parent()
 	if parent==null:return null
-	var all_units=parent.get("units")
+	# Buildings are not protected by Shield Walls; only units are.
+	if not target_unit.has_method("is_large_shield_bearer"):return null
+	var all_units=parent.get("active_shield_units")
+	if all_units==null:all_units=parent.get("units")
 	if all_units==null:return null
 	var segment:Vector2=to_position-from_position
 	var segment_length_squared:=segment.length_squared()

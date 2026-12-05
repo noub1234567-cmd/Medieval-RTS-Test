@@ -64,7 +64,7 @@ jobs:
         run: godot --headless --path . --script tests/test_soldier_expansion_batch_1.gd
 
       - name: Run Large Shield Bearer tests
-        run: godot --headless --path . --script tests/test_large_shield_bearer.gd --quit-after 10
+        run: godot --headless --path . --script tests/test_large_shield_bearer.gd
 
       - name: Run Light Cavalry tests
         run: godot --headless --path . --script tests/test_light_cavalry.gd

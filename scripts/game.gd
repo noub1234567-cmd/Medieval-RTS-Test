@@ -16,6 +16,13 @@ var pathfinding_budget:=2
 var selected: Array[Node2D] = []
 var selected_building:Node2D=null
 var shield_wall_button:Button=null
+var active_shield_units:Array[Node2D]=[]
+
+func register_shield_unit(unit:Node2D,active:bool)->void:
+	if active:
+		if not active_shield_units.has(unit):active_shield_units.append(unit)
+	else:
+		active_shield_units.erase(unit)
 var drag_start := Vector2.ZERO
 var dragging := false
 var camera_offset := Vector2(0, -640)
@@ -1182,6 +1189,12 @@ const SPEARMAN_DATA:Resource=preload("res://resources/soldiers/spearman.tres")
 const CROSSBOWMAN_DATA:Resource=preload("res://resources/soldiers/crossbowman.tres")
 const LARGE_SHIELD_BEARER_DATA:Resource=preload("res://resources/soldiers/large_shield_bearer.tres")
 
+const BLACKSMITH_GROUP_BY_UNIT:Dictionary={
+	"light_infantry":"barracks","heavy_infantry":"barracks","spearman":"barracks","large_shield_bearer":"barracks",
+	"archer":"archery","crossbowman":"archery",
+	"cavalry":"stable","light_cavalry":"stable","heavy_cavalry":"stable"
+}
+
 func apply_blacksmith_bonuses(unit:Node2D, group:String)->void:
 	if not is_instance_valid(unit) or unit.soldier_data==null:return
 	if group not in ["barracks","archery","stable"]:return
@@ -1225,7 +1238,7 @@ func activate_blacksmith_upgrade(key:String)->void:
 	var group=key.trim_suffix("_attack").trim_suffix("_defense")
 	for unit in units:
 		if not is_instance_valid(unit) or unit.team!=0 or unit.soldier_data==null:continue
-		var unit_group="archery" if unit.soldier_data.unit_id in ["archer","crossbowman"] else "stable" if unit.soldier_data.unit_id in ["cavalry","light_cavalry"] else "barracks" if unit.soldier_data.unit_id in ["light_infantry","heavy_infantry","spearman"] else ""
+		var unit_group:String=str(BLACKSMITH_GROUP_BY_UNIT.get(unit.soldier_data.unit_id,""))
 		if unit_group!=group:continue
 		apply_blacksmith_bonuses(unit,group)
 	update_status()
@@ -1408,7 +1421,7 @@ func recruit_archer() -> void:
 	if not has_archery_range:
 		help_label.text="Build and complete an Archery Range first"
 		return
-	if population>=population_cap:
+	if population+ARCHER_DATA.population_cost>population_cap:
 		help_label.text="Population limit reached"
 		return
 	if resources.food<ARCHER_DATA.food_cost or resources.gold<ARCHER_DATA.gold_cost:
@@ -1455,61 +1468,11 @@ func recruit_cavalry() -> void:
 	update_status()
 	help_label.text="Cavalry recruited!"
 
-func recruit_light_cavalry() -> void:
-	var stable:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Stable" and b.is_complete and b.health>0:
-			stable=b
-			break
-	if stable==null:
-		help_label.text="Build and complete a Stable first"
-		return
-	if population+LIGHT_CAVALRY_DATA.population_cost>population_cap:
-		help_label.text="Population limit reached"
-		return
-	if resources.food<LIGHT_CAVALRY_DATA.food_cost or resources.gold<LIGHT_CAVALRY_DATA.gold_cost:
-		help_label.text="Light Cavalry costs %d food and %d gold" % [LIGHT_CAVALRY_DATA.food_cost,LIGHT_CAVALRY_DATA.gold_cost]
-		return
-	resources.food-=LIGHT_CAVALRY_DATA.food_cost
-	resources.gold-=LIGHT_CAVALRY_DATA.gold_cost
-	population+=LIGHT_CAVALRY_DATA.population_cost
-	var light_cavalry:Node2D=UnitScene.instantiate()
-	add_child(light_cavalry)
-	light_cavalry.set_team(0)
-	light_cavalry.apply_soldier_data(LIGHT_CAVALRY_DATA)
-	light_cavalry.position=find_spawn_position(stable.position)
-	units.append(light_cavalry)
-	apply_blacksmith_bonuses(light_cavalry,"stable")
-	update_status()
-	help_label.text="Light Cavalry recruited!"
+func recruit_light_cavalry()->void:
+	recruit_data_unit(LIGHT_CAVALRY_DATA,"Stable","stable","Light Cavalry")
 
-func recruit_heavy_cavalry() -> void:
-	var stable:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Stable" and b.is_complete and b.health>0:
-			stable=b
-			break
-	if stable==null:
-		help_label.text="Build and complete a Stable first"
-		return
-	if population+HEAVY_CAVALRY_DATA.population_cost>population_cap:
-		help_label.text="Population limit reached"
-		return
-	if resources.food<HEAVY_CAVALRY_DATA.food_cost or resources.gold<HEAVY_CAVALRY_DATA.gold_cost:
-		help_label.text="Heavy Cavalry costs %d food and %d gold" % [HEAVY_CAVALRY_DATA.food_cost,HEAVY_CAVALRY_DATA.gold_cost]
-		return
-	resources.food-=HEAVY_CAVALRY_DATA.food_cost
-	resources.gold-=HEAVY_CAVALRY_DATA.gold_cost
-	population+=HEAVY_CAVALRY_DATA.population_cost
-	var heavy_cavalry:Node2D=UnitScene.instantiate()
-	add_child(heavy_cavalry)
-	heavy_cavalry.set_team(0)
-	heavy_cavalry.apply_soldier_data(HEAVY_CAVALRY_DATA)
-	heavy_cavalry.position=find_spawn_position(stable.position)
-	units.append(heavy_cavalry)
-	apply_blacksmith_bonuses(heavy_cavalry,"stable")
-	update_status()
-	help_label.text="Heavy Cavalry recruited!"
+func recruit_heavy_cavalry()->void:
+	recruit_data_unit(HEAVY_CAVALRY_DATA,"Stable","stable","Heavy Cavalry")
 
 func recruit_heavy_infantry() -> void:
 	var barracks:Node2D=null
@@ -2801,6 +2764,7 @@ func _process(delta:float) -> void:
 	buildings=buildings.filter(func(b): return is_instance_valid(b) and b.health>0)
 	enemy_buildings=enemy_buildings.filter(func(b): return is_instance_valid(b) and b.health>0)
 	selected=selected.filter(func(u): return is_instance_valid(u) and u.health>0)
+	active_shield_units=active_shield_units.filter(func(u): return is_instance_valid(u) and u.health>0)
 	refresh_shield_wall_button()
 	if enemy_enabled:
 		enemy_ai_timer += delta
