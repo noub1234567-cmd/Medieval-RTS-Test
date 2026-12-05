@@ -17,6 +17,12 @@ var selected: Array[Node2D] = []
 var selected_building:Node2D=null
 var shield_wall_button:Button=null
 var active_shield_units:Array[Node2D]=[]
+var siege_tower_load_button:Button=null
+var siege_tower_unload_button:Button=null
+var active_siege_tower:Node2D=null
+var siege_tower_unload_mode:=false
+const SIEGE_TOWER_CAPACITY:=6
+const SIEGE_TOWER_MAX_UNLOAD_DISTANCE:=260.0
 
 func register_shield_unit(unit:Node2D,active:bool)->void:
 	if active:
@@ -400,6 +406,9 @@ func find_resource_node_at(pos:Vector2)->Node2D:
 	return null
 
 func touch_tap(pos:Vector2)->void:
+	if siege_tower_unload_mode:
+		unload_siege_tower_at(pos)
+		return
 	if wall_preview_mode:
 		var tapped_cell:=world_to_grid(pos)
 		if tapped_cell.x<0 or tapped_cell.y<0 or tapped_cell.x>=GRID.x or tapped_cell.y>=GRID.y:
@@ -666,7 +675,10 @@ func clear_selection() -> void:
 		if is_instance_valid(u) and u.team==0 and u.has_method("set_selected"):
 			u.set_selected(false)
 	selected.clear()
+	siege_tower_unload_mode=false
+	active_siege_tower=null
 	refresh_shield_wall_button()
+	refresh_siege_tower_buttons()
 	if is_instance_valid(selected_building):
 		selected_building.set_range_visible(false)
 	selected_building=null
@@ -689,7 +701,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 	frame.position=target.position;frame.z_index=15;add_child(frame);selected_frame=frame
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
-	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button]:
+	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,siege_tower_load_button,siege_tower_unload_button]:
 		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
 	return false
 
@@ -945,7 +957,7 @@ func create_hud() -> void:
 	idle_unit_menu.visible=false
 	idle_unit_menu.add_theme_constant_override("separation",2)
 	v.add_child(idle_unit_menu)
-	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Light Cavalry","light_cavalry"],["Heavy Cavalry","heavy_cavalry"],["Medics","medic"],["Catapults","catapult"],["Idle Workers","workers"]]:
+	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Light Cavalry","light_cavalry"],["Heavy Cavalry","heavy_cavalry"],["Medics","medic"],["Catapults","catapult"],["Battering Rams","battering_ram"],["Siege Towers","siege_tower"],["Idle Workers","workers"]]:
 		var idle_type_button:=Button.new()
 		idle_type_button.text=entry[0]
 		idle_type_button.custom_minimum_size=Vector2(180,34)
@@ -1036,6 +1048,36 @@ func create_hud() -> void:
 	shield_wall_button.visible=false
 	shield_wall_button.pressed.connect(toggle_selected_shield_wall)
 	hud.add_child(shield_wall_button)
+	siege_tower_load_button=Button.new()
+	siege_tower_load_button.text="Load Selected Infantry"
+	siege_tower_load_button.custom_minimum_size=Vector2(176,44)
+	siege_tower_load_button.anchor_left=1.0
+	siege_tower_load_button.anchor_right=1.0
+	siege_tower_load_button.anchor_top=1.0
+	siege_tower_load_button.anchor_bottom=1.0
+	siege_tower_load_button.offset_left=-184.0
+	siege_tower_load_button.offset_right=-8.0
+	siege_tower_load_button.offset_top=-158.0
+	siege_tower_load_button.offset_bottom=-114.0
+	siege_tower_load_button.z_index=100
+	siege_tower_load_button.visible=false
+	siege_tower_load_button.pressed.connect(load_selected_soldiers_into_siege_tower)
+	hud.add_child(siege_tower_load_button)
+	siege_tower_unload_button=Button.new()
+	siege_tower_unload_button.text="Choose Landing Point"
+	siege_tower_unload_button.custom_minimum_size=Vector2(176,44)
+	siege_tower_unload_button.anchor_left=1.0
+	siege_tower_unload_button.anchor_right=1.0
+	siege_tower_unload_button.anchor_top=1.0
+	siege_tower_unload_button.anchor_bottom=1.0
+	siege_tower_unload_button.offset_left=-184.0
+	siege_tower_unload_button.offset_right=-8.0
+	siege_tower_unload_button.offset_top=-108.0
+	siege_tower_unload_button.offset_bottom=-64.0
+	siege_tower_unload_button.z_index=100
+	siege_tower_unload_button.visible=false
+	siege_tower_unload_button.pressed.connect(begin_siege_tower_unload)
+	hud.add_child(siege_tower_unload_button)
 	var zoom_row:=HBoxContainer.new()
 	v.add_child(zoom_row)
 	var zoom_in:=Button.new()
@@ -1184,6 +1226,8 @@ const LIGHT_CAVALRY_DATA:Resource=preload("res://resources/soldiers/light_cavalr
 const HEAVY_CAVALRY_DATA:Resource=preload("res://resources/soldiers/heavy_cavalry.tres")
 const HEAVY_INFANTRY_DATA:Resource=preload("res://resources/soldiers/heavy_infantry.tres")
 const CATAPULT_DATA:Resource=preload("res://resources/soldiers/catapult.tres")
+const BATTERING_RAM_DATA:Resource=preload("res://resources/soldiers/battering_ram.tres")
+const SIEGE_TOWER_DATA:Resource=preload("res://resources/soldiers/siege_tower.tres")
 const MEDIC_DATA:Resource=preload("res://resources/soldiers/medic.tres")
 const SPEARMAN_DATA:Resource=preload("res://resources/soldiers/spearman.tres")
 const CROSSBOWMAN_DATA:Resource=preload("res://resources/soldiers/crossbowman.tres")
@@ -2766,6 +2810,7 @@ func _process(delta:float) -> void:
 	selected=selected.filter(func(u): return is_instance_valid(u) and u.health>0)
 	active_shield_units=active_shield_units.filter(func(u): return is_instance_valid(u) and u.health>0)
 	refresh_shield_wall_button()
+	refresh_siege_tower_buttons()
 	if enemy_enabled:
 		enemy_ai_timer += delta
 		if enemy_ai_timer >= 8.0:
