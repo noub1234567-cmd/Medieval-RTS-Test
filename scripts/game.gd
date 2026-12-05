@@ -808,6 +808,7 @@ func load_selected_soldiers_into_siege_tower()->void:
 		if unit.sheltered or unit.shelter_pending or unit.position.distance_to(tower.position)>80.0:continue
 		if tower.transported_units.size()>=SIEGE_TOWER_CAPACITY:break
 		unit.clear_production_assignment()
+		if unit.has_method("set_shield_wall_active") and unit.shield_wall_active:unit.set_shield_wall_active(false)
 		unit.target=null
 		unit.harvest_target_node=null
 		unit.resume_harvest_node=null
