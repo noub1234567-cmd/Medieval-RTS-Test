@@ -1620,7 +1620,7 @@ func populate_generals_hall(hall:Node2D,container:VBoxContainer)->void:
 		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		button.custom_minimum_size=Vector2(0,40)
 		button.disabled=state!=GeneralManagerScript.STATE_AVAILABLE or not hall.is_complete or hall.health<=0 or population>=population_cap
-		button.pressed.connect(func():recruit_general(general_id,hall))
+		button.pressed.connect(recruit_general.bind(general_id,hall))
 		list.add_child(button)
 		var specialization:=Label.new()
 		specialization.text=data.specialization_description
