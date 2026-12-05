@@ -33,9 +33,13 @@ func _process(delta:float)->void:
 	if not is_instance_valid(target) or target.health<=0:
 		queue_free()
 		return
-	if arc_height<=0.0 and find_shield_interceptor(position,target.position,target)!=null:
-		queue_free()
-		return
+	if arc_height<=0.0:
+		var interception_direction:Vector2=(target.position-position).normalized()
+		var interception_step:=minf(speed*delta,position.distance_to(target.position))
+		var next_position:=position+interception_direction*interception_step
+		if find_shield_interceptor(position,next_position,target)!=null:
+			queue_free()
+			return
 	if arc_height>0.0:
 		arc_progress=minf(arc_progress+delta/maxf(arc_duration,0.05),1.0)
 		var base_position=arc_start.lerp(target.position,arc_progress)
@@ -66,7 +70,7 @@ func find_shield_interceptor(from_position:Vector2,to_position:Vector2,target_un
 	var segment_length_squared:=segment.length_squared()
 	if segment_length_squared<0.001:return null
 	for candidate in all_units:
-		if not is_instance_valid(candidate) or candidate==target_unit or candidate.health<=0:continue
+		if not is_instance_valid(candidate) or candidate.health<=0:continue
 		if candidate.team!=target_unit.team or candidate.team==attacker_team:continue
 		if candidate.soldier_data==null or candidate.soldier_data.unit_id!="large_shield_bearer":continue
 		if not candidate.shield_wall_active:continue
