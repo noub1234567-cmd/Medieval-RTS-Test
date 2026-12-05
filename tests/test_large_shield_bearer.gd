@@ -47,6 +47,7 @@ func _initialize()->void:
 	battlefield.add_child(projectile)
 	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==shield)
 	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),shield)==shield)
+	assert(projectile.find_shield_interceptor(Vector2(70,0),Vector2(60,0),shield)==shield)
 
 	shield.facing_direction=Vector2.LEFT
 	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==null)
