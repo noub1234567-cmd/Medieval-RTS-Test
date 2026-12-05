@@ -60,6 +60,6 @@ jobs:
         run: godot --headless --path . --script tests/test_soldier_expansion_batch_1.gd
 
       - name: Run Large Shield Bearer tests
-        run: godot --headless --path . --script tests/test_large_shield_bearer.gd
+        run: godot --headless --path . --script tests/test_large_shield_bearer.gd --quit-after 10
 
 # This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, and isolated General foundation.
