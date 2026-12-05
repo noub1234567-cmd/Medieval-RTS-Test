@@ -43,6 +43,9 @@ var build_target_site:Node2D=null
 var upgrade_target_building:Node2D=null
 var production_target_building:Node2D=null
 var target:Node2D=null
+var facing_direction:=Vector2.RIGHT
+var has_facing_order:=false
+var shield_wall_active:=false
 var body:Polygon2D
 var archer_sprite:Sprite2D
 var archer_walk_frame:=0
@@ -228,6 +231,32 @@ func update_archer_walk_animation(delta:float)->void:
 		archer_walk_frame=0
 		archer_sprite.frame=0
 
+func is_large_shield_bearer()->bool:
+	return soldier_data!=null and soldier_data.unit_id=="large_shield_bearer"
+
+func set_shield_wall_active(active:bool)->void:
+	if not is_large_shield_bearer():return
+	shield_wall_active=active
+	if active and not has_facing_order:
+		face_nearest_enemy()
+
+func face_nearest_enemy()->void:
+	var parent=get_parent()
+	if parent==null or parent.get("units")==null:return
+	var nearest_enemy:Node2D=null
+	var nearest_distance:=INF
+	for candidate in parent.get("units"):
+		if not is_instance_valid(candidate) or candidate.team==team or candidate.health<=0:continue
+		var distance:=position.distance_to(candidate.position)
+		if distance<nearest_distance:
+			nearest_distance=distance
+			nearest_enemy=candidate
+	if nearest_enemy!=null:
+		var direction_to_enemy:Vector2=(nearest_enemy.position-position).normalized()
+		if direction_to_enemy.length()>0.1:
+			facing_direction=direction_to_enemy
+			has_facing_order=true
+
 func set_selected(v:bool)->void:
 	selected=v
 	if is_instance_valid(ring):ring.visible=v
@@ -283,6 +312,10 @@ func move_to(p:Vector2,snap_to_cell:bool=true)->void:
 	upgrade_target_building=null
 	# Manual movement cancels the work assignment, but must not discard carried resources.
 	resume_harvest_node=null
+	var order_direction:Vector2=(p-position).normalized()
+	if order_direction.length()>0.1:
+		facing_direction=order_direction
+		has_facing_order=true
 	destination=p
 	moving=true
 	set_route(p)
@@ -462,6 +495,10 @@ func attack_target(enemy:Node2D)->void:
 	build_target_site=null
 	if enemy==null or not is_instance_valid(enemy):return
 	target=enemy
+	var attack_direction:Vector2=(enemy.position-position).normalized()
+	if attack_direction.length()>0.1:
+		facing_direction=attack_direction
+		has_facing_order=true
 	target_path_timer=0.0
 	moving=false
 
@@ -674,6 +711,7 @@ func _process(delta:float)->void:
 					projectile.set_script(ProjectileScript)
 					projectile.set("target",target)
 					projectile.set("damage",get_damage_for_target(target))
+					projectile.set("attacker_team",team)
 					projectile.set("speed",420.0)
 					if soldier_data.unit_id=="catapult":projectile.set("arc_height",100.0)
 					projectile.position=position+Vector2(0,-6)
