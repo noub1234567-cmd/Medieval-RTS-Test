@@ -363,7 +363,7 @@ func is_gate_occupied()->bool:
 	if parent_units==null:
 		return false
 	for unit in parent_units:
-		if not is_instance_valid(unit) or unit.health<=0 or unit.sheltered:
+		if not is_instance_valid(unit) or unit.health<=0 or unit.sheltered or unit.team!=0:
 			continue
 		var local_position:Vector2=to_local(unit.global_position)
 		if unit.get("planned_gate")==self and (unit.moving or unit.path_pending):
