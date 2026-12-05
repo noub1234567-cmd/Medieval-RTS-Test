@@ -18,4 +18,5 @@ food_cost = 40
 gold_cost = 35
 population_cost = 1
 attack_type = "ranged"
+role_ids = Array[String](["archer", "infantry", "ranged"])
 unit_class = "ranged"

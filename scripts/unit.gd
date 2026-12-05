@@ -67,6 +67,8 @@ var field_healer:Node2D=null
 var field_heal_accumulator:=0.0
 var population_cost:=1
 var planned_gate:Node2D=null
+var transported_units:Array[Node2D]=[]
+var siege_visual:Polygon2D=null
 
 const UNIT_SEPARATION:=18.0
 const BUILDING_COLLISION_RADIUS:=34.0
@@ -81,6 +83,7 @@ func _ready()->void:
 	body.color=team_color()
 	body.name="Body"
 	add_child(body)
+	if soldier_data!=null and soldier_data.unit_id in ["battering_ram","siege_tower"]:create_siege_engine_visual()
 	ring=Line2D.new()
 	ring.name="Ring"
 	ring.points=PackedVector2Array([Vector2(-15,0),Vector2(0,-8),Vector2(15,0),Vector2(0,8),Vector2(-15,0)])
@@ -184,11 +187,14 @@ func team_color()->Color:
 		"large_shield_bearer":return Color(0.45,0.55,0.7) # Steel blue
 		"light_cavalry":return Color(0.9,0.62,0.22) # Amber
 		"heavy_cavalry":return Color(0.55,0.3,0.22) # Dark bronze
+		"battering_ram":return Color(0.38,0.28,0.2) # Timber siege engine
+		"siege_tower":return Color(0.55,0.42,0.28) # Tower siege engine
 	return Color(0.25,0.48,0.85)
 
 func set_team(t:int)->void:
 	team=t
 	if is_instance_valid(body):body.color=team_color()
+	if is_instance_valid(siege_visual):siege_visual.color=Color(0.48,0.31,0.16) if soldier_data.unit_id=="battering_ram" and team==0 else Color(0.55,0.39,0.22) if team==0 else Color(0.72,0.22,0.18)
 
 func apply_soldier_data(data:Resource)->void:
 	if data==null:return
@@ -204,10 +210,25 @@ func apply_soldier_data(data:Resource)->void:
 	attack_cooldown=data.attack_cooldown
 	if is_instance_valid(body):body.color=team_color()
 	if data.unit_id=="large_shield_bearer":create_shield_visual()
+	if data.unit_id in ["battering_ram","siege_tower"]:create_siege_engine_visual()
 	if data.unit_id=="archer":create_archer_walk_sprite()
 	if data.unit_id=="medic" and not is_instance_valid(medic_range_indicator):
 		create_medic_range_indicator()
 	initialize_modifier_manager()
+
+func create_siege_engine_visual()->void:
+	if is_instance_valid(body):body.visible=false
+	if is_instance_valid(siege_visual):return
+	siege_visual=Polygon2D.new()
+	siege_visual.name="SiegeEngineVisual"
+	if soldier_data.unit_id=="battering_ram":
+		siege_visual.polygon=PackedVector2Array([Vector2(-25,-7),Vector2(15,-7),Vector2(27,0),Vector2(15,7),Vector2(-25,7),Vector2(-20,0)])
+		siege_visual.color=Color(0.48,0.31,0.16) if team==0 else Color(0.72,0.22,0.18)
+	else:
+		siege_visual.polygon=PackedVector2Array([Vector2(-15,12),Vector2(-15,-17),Vector2(-8,-25),Vector2(8,-25),Vector2(15,-17),Vector2(15,12)])
+		siege_visual.color=Color(0.55,0.39,0.22) if team==0 else Color(0.72,0.22,0.18)
+	siege_visual.z_index=1
+	add_child(siege_visual)
 
 func create_archer_walk_sprite()->void:
 	if is_instance_valid(archer_sprite):return
@@ -512,7 +533,9 @@ func upgrade_target(site:Node2D)->bool:
 	return true
 
 func attack_target(enemy:Node2D)->void:
-	if soldier_data!=null and soldier_data.unit_id=="medic":return
+	if soldier_data!=null and soldier_data.unit_id in ["medic","siege_tower"]:return
+	if soldier_data!=null and soldier_data.unit_id=="battering_ram":
+		if is_instance_valid(enemy) and (enemy.has_method("apply_soldier_data") or (enemy.get("building_type")!="Wall" and not bool(enemy.get("is_gate")))):return
 	var command_parent=get_parent()
 	if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
 		command_parent.notify_wall_batch_manual_order(self)
@@ -554,6 +577,8 @@ func take_damage(amount:int)->void:
 	if health<=0 and not death_notified:
 		death_notified=true
 		var parent=get_parent()
+		if soldier_data!=null and soldier_data.unit_id=="siege_tower" and parent!=null and parent.has_method("release_siege_tower_passengers"):
+			parent.release_siege_tower_passengers(self)
 		if team==0 and parent!=null and parent.has_method("player_unit_died"):
 			parent.player_unit_died(self)
 		elif team==1 and parent!=null and parent.has_method("enemy_unit_died"):
@@ -779,7 +804,7 @@ func process_field_healing(delta:float)->void:
 		if parent!=null:
 			for candidate in parent.units:
 				if not is_instance_valid(candidate) or candidate==self or candidate.team!=0 or candidate.health<=0 or candidate.soldier_data==null:continue
-				if candidate.soldier_data.unit_id in ["medic","catapult"] or candidate.sheltered or candidate.shelter_pending or candidate.health>=candidate.max_health:continue
+				if candidate.soldier_data.unit_id in ["medic","catapult","battering_ram","siege_tower"] or candidate.sheltered or candidate.shelter_pending or candidate.health>=candidate.max_health:continue
 				if is_instance_valid(candidate.field_healer) and candidate.field_healer!=self and candidate.field_healer.health>0:continue
 				var distance:=position.distance_to(candidate.position)
 				if distance<=nearest:
@@ -800,10 +825,13 @@ func process_field_healing(delta:float)->void:
 
 func get_damage_for_target(enemy:Node2D)->int:
 	var parent=get_parent()
-	if soldier_data!=null and soldier_data.unit_id=="catapult" and parent!=null:
+	if soldier_data!=null and soldier_data.unit_id in ["catapult","battering_ram"] and parent!=null:
 		for list_name in ["buildings","enemy_buildings"]:
 			var list=parent.get(list_name)
-			if list!=null and list.has(enemy):return building_damage
+			if list!=null and list.has(enemy):
+				if soldier_data.unit_id=="battering_ram" and enemy.get("building_type")!="Wall" and not bool(enemy.get("is_gate")):return 0
+				return building_damage
+	if soldier_data!=null and soldier_data.unit_id in ["battering_ram","siege_tower"]:return 0
 	if soldier_data!=null and is_instance_valid(enemy) and enemy.has_method("apply_soldier_data"):
 		var target_data:Resource=enemy.get("soldier_data")
 		if target_data!=null:
