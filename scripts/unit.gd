@@ -179,6 +179,7 @@ func team_color()->Color:
 		"heavy_infantry":return Color(0.9,0.25,0.2) # Red
 		"archer":return Color(1.0,0.78,0.2) # Yellow
 		"cavalry":return Color(0.65,0.3,0.85) # Purple
+		"light_cavalry":return Color(0.9,0.62,0.22) # Amber
 	return Color(0.25,0.48,0.85)
 
 func set_team(t:int)->void:

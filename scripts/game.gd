@@ -938,7 +938,7 @@ func create_hud() -> void:
 	idle_unit_menu.visible=false
 	idle_unit_menu.add_theme_constant_override("separation",2)
 	v.add_child(idle_unit_menu)
-	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Medics","medic"],["Catapults","catapult"],["Idle Workers","workers"]]:
+	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Light Cavalry","light_cavalry"],["Medics","medic"],["Catapults","catapult"],["Idle Workers","workers"]]:
 		var idle_type_button:=Button.new()
 		idle_type_button.text=entry[0]
 		idle_type_button.custom_minimum_size=Vector2(180,34)
@@ -1173,6 +1173,7 @@ func complete_worker_training()->void:
 const LIGHT_INFANTRY_DATA:Resource=preload("res://resources/soldiers/light_infantry.tres")
 const ARCHER_DATA:Resource=preload("res://resources/soldiers/archer.tres")
 const CAVALRY_DATA:Resource=preload("res://resources/soldiers/cavalry.tres")
+const LIGHT_CAVALRY_DATA:Resource=preload("res://resources/soldiers/light_cavalry.tres")
 const HEAVY_INFANTRY_DATA:Resource=preload("res://resources/soldiers/heavy_infantry.tres")
 const CATAPULT_DATA:Resource=preload("res://resources/soldiers/catapult.tres")
 const MEDIC_DATA:Resource=preload("res://resources/soldiers/medic.tres")
@@ -1223,7 +1224,7 @@ func activate_blacksmith_upgrade(key:String)->void:
 	var group=key.trim_suffix("_attack").trim_suffix("_defense")
 	for unit in units:
 		if not is_instance_valid(unit) or unit.team!=0 or unit.soldier_data==null:continue
-		var unit_group="archery" if unit.soldier_data.unit_id in ["archer","crossbowman"] else "stable" if unit.soldier_data.unit_id=="cavalry" else "barracks" if unit.soldier_data.unit_id in ["light_infantry","heavy_infantry","spearman"] else ""
+		var unit_group="archery" if unit.soldier_data.unit_id in ["archer","crossbowman"] else "stable" if unit.soldier_data.unit_id in ["cavalry","light_cavalry"] else "barracks" if unit.soldier_data.unit_id in ["light_infantry","heavy_infantry","spearman"] else ""
 		if unit_group!=group:continue
 		apply_blacksmith_bonuses(unit,group)
 	update_status()
@@ -1452,6 +1453,34 @@ func recruit_cavalry() -> void:
 	apply_blacksmith_bonuses(cavalry,"stable")
 	update_status()
 	help_label.text="Cavalry recruited!"
+
+func recruit_light_cavalry() -> void:
+	var stable:Node2D=null
+	for b in buildings:
+		if is_instance_valid(b) and b.team==0 and b.building_type=="Stable" and b.is_complete and b.health>0:
+			stable=b
+			break
+	if stable==null:
+		help_label.text="Build and complete a Stable first"
+		return
+	if population+LIGHT_CAVALRY_DATA.population_cost>population_cap:
+		help_label.text="Population limit reached"
+		return
+	if resources.food<LIGHT_CAVALRY_DATA.food_cost or resources.gold<LIGHT_CAVALRY_DATA.gold_cost:
+		help_label.text="Light Cavalry costs %d food and %d gold" % [LIGHT_CAVALRY_DATA.food_cost,LIGHT_CAVALRY_DATA.gold_cost]
+		return
+	resources.food-=LIGHT_CAVALRY_DATA.food_cost
+	resources.gold-=LIGHT_CAVALRY_DATA.gold_cost
+	population+=LIGHT_CAVALRY_DATA.population_cost
+	var light_cavalry:Node2D=UnitScene.instantiate()
+	add_child(light_cavalry)
+	light_cavalry.set_team(0)
+	light_cavalry.apply_soldier_data(LIGHT_CAVALRY_DATA)
+	light_cavalry.position=find_spawn_position(stable.position)
+	units.append(light_cavalry)
+	apply_blacksmith_bonuses(light_cavalry,"stable")
+	update_status()
+	help_label.text="Light Cavalry recruited!"
 
 func recruit_heavy_infantry() -> void:
 	var barracks:Node2D=null
@@ -3424,6 +3453,11 @@ func open_building_action_window()->void:
 		cavalry.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		cavalry.pressed.connect(recruit_cavalry)
 		v.add_child(cavalry)
+		var light_cavalry:=Button.new()
+		light_cavalry.text="Recruit Light Cavalry (60 Food, 45 Gold)"
+		light_cavalry.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		light_cavalry.pressed.connect(recruit_light_cavalry)
+		v.add_child(light_cavalry)
 	elif b.building_type=="Siege Workshop":
 		var siege:=Button.new()
 		siege.text="Recruit Catapult"
