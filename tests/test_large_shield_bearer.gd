@@ -45,16 +45,17 @@ func _initialize()->void:
 	projectile.attacker_team=1
 	projectile.position=Vector2(100,0)
 	battlefield.add_child(projectile)
-	assert(projectile.find_shield_interceptor(Vector2(100,0),Vector2(0,0),archer)==shield)
+	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==shield)
+	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),shield)==shield)
 
 	shield.facing_direction=Vector2.LEFT
-	assert(projectile.find_shield_interceptor(Vector2(100,0),Vector2(0,0),archer)==null)
+	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==null)
 	shield.facing_direction=Vector2.RIGHT
 	shield.set_shield_wall_active(false)
-	assert(projectile.find_shield_interceptor(Vector2(100,0),Vector2(0,0),archer)==null)
+	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==null)
 	shield.set_shield_wall_active(true)
 	shield.position=Vector2(50,30)
-	assert(projectile.find_shield_interceptor(Vector2(100,0),Vector2(0,0),archer)==null)
+	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==null)
 
 	projectile.queue_free()
 	battlefield.queue_free()
