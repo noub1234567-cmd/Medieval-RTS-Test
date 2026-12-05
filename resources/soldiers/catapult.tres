@@ -20,3 +20,4 @@ gold_cost = 100
 population_cost = 3
 attack_type = "ranged"
 unit_class = "siege"
+role_ids = Array[String](["catapult", "siege", "anti_structure"])
