@@ -308,6 +308,10 @@ func screen_to_world(p:Vector2) -> Vector2:
 func _input(event:InputEvent) -> void:
 	if is_instance_valid(motivation_panel) or is_instance_valid(archery_panel) or is_instance_valid(building_action_panel) or market_window_open:return
 	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+		if siege_tower_unload_mode:
+			siege_tower_unload_mode=false
+			active_siege_tower=null
+			help_label.text="Siege Tower landing selection cancelled."
 		cancel_build_placement()
 		return
 	if event is InputEventMouseButton or event is InputEventMouseMotion:
@@ -739,6 +743,7 @@ func add_selection(u:Node2D) -> void:
 		selected.append(u)
 		u.set_selected(true)
 	refresh_shield_wall_button()
+	refresh_siege_tower_buttons()
 
 func refresh_shield_wall_button()->void:
 	if not is_instance_valid(shield_wall_button):return
