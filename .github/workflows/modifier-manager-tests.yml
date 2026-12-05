@@ -20,7 +20,9 @@ on:
       - "tests/test_soldier_expansion_batch_1.gd"
       - "resources/soldiers/large_shield_bearer.tres"
       - "resources/soldiers/light_cavalry.tres"
+      - "resources/soldiers/heavy_cavalry.tres"
       - "tests/test_light_cavalry.gd"
+      - "tests/test_heavy_cavalry.gd"
       - "tests/test_large_shield_bearer.gd"
       - "scripts/projectile.gd"
       - "scripts/building.gd"
@@ -66,5 +68,8 @@ jobs:
 
       - name: Run Light Cavalry tests
         run: godot --headless --path . --script tests/test_light_cavalry.gd
+
+      - name: Run Heavy Cavalry tests
+        run: godot --headless --path . --script tests/test_heavy_cavalry.gd
 
 # This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, and isolated General foundation.
