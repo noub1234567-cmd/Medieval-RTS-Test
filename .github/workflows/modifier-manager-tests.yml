@@ -18,6 +18,10 @@ on:
       - "resources/soldiers/spearman.tres"
       - "resources/soldiers/crossbowman.tres"
       - "tests/test_soldier_expansion_batch_1.gd"
+      - "resources/soldiers/large_shield_bearer.tres"
+      - "tests/test_large_shield_bearer.gd"
+      - "scripts/projectile.gd"
+      - "scripts/building.gd"
       - ".github/workflows/modifier-manager-tests.yml"
   pull_request:
     branches: [main]
@@ -54,5 +58,8 @@ jobs:
 
       - name: Run Soldier Expansion Batch 1 tests
         run: godot --headless --path . --script tests/test_soldier_expansion_batch_1.gd
+
+      - name: Run Large Shield Bearer tests
+        run: godot --headless --path . --script tests/test_large_shield_bearer.gd
 
 # This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, and isolated General foundation.
