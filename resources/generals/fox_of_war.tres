@@ -8,4 +8,5 @@ general_id = "fox_of_war"
 display_name = "The Tactician / Fox of War"
 description = "Specializes in mixed formations of infantry and light cavalry."
 specialization_description = "Commands coordinated infantry and light-cavalry maneuvers, including flanking and feigned retreats."
+command_unit_ids = Array[String](["light_infantry", "heavy_infantry", "large_shield_bearer", "spearman", "archer", "crossbowman", "light_cavalry"])
 tactic_ids = Array[String](["pincer_flank", "bait_and_flank_hammer"])
