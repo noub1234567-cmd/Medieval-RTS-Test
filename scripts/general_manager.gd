@@ -81,3 +81,10 @@ func get_dead_general_ids() -> Array[String]:
 		if get_general_state(str(general_id)) == STATE_DEAD:
 			result.append(str(general_id))
 	return result
+
+
+func get_registered_general_ids() -> Array[String]:
+	var result: Array[String] = []
+	for general_id in _definitions:
+		result.append(str(general_id))
+	return result

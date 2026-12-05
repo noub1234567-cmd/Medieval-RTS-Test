@@ -3,7 +3,7 @@ name: Modifier Manager Tests
 on:
   workflow_dispatch:
   push:
-    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion]
+    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1]
     paths:
       - "scripts/modifier_manager.gd"
       - "scripts/unit.gd"
@@ -15,6 +15,8 @@ on:
       - "scripts/general_data.gd"
       - "scripts/general_manager.gd"
       - "tests/test_general_foundation.gd"
+      - "tests/test_general_recruitment.gd"
+      - "resources/generals/**"
       - "resources/soldiers/spearman.tres"
       - "resources/soldiers/crossbowman.tres"
       - "resources/soldiers/catapult.tres"
@@ -65,6 +67,9 @@ jobs:
 
       - name: Run General Foundation tests
         run: godot --headless --path . --script tests/test_general_foundation.gd
+
+      - name: Run General Recruitment tests
+        run: godot --headless --path . --script tests/test_general_recruitment.gd
 
       - name: Run Soldier Expansion Batch 1 tests
         run: godot --headless --path . --script tests/test_soldier_expansion_batch_1.gd

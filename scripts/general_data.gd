@@ -6,6 +6,7 @@ class_name GeneralData
 @export var display_name: String = ""
 @export_multiline var description: String = ""
 @export_multiline var specialization_description: String = ""
+@export var population_cost: int = 1
 
 # Explicit unit IDs; do not infer roles from unit class or display names.
 @export var command_unit_ids: Array[String] = []
@@ -18,7 +19,7 @@ class_name GeneralData
 func is_valid_definition() -> bool:
 	if general_id.strip_edges().is_empty():
 		return false
-	if display_name.strip_edges().is_empty():
+	if display_name.strip_edges().is_empty() or population_cost != 1:
 		return false
 	return _are_unique_nonempty_ids(command_unit_ids) \
 		and _are_unique_nonempty_ids(mastery_unit_ids) \

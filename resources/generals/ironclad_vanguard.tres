@@ -6,8 +6,8 @@
 script = ExtResource("1")
 general_id = "ironclad_vanguard"
 display_name = "The Ironclad Vanguard"
-description = "Specializes in large shield bearers and heavy infantry. Large shield bearers are a planned future unit and are not implemented yet."
-specialization_description = "Commands large shield bearers and heavy infantry. Large shield bearers remain a separate planned unit and are not replaced by heavy infantry."
+description = "Specializes in large shield bearers and heavy infantry."
+specialization_description = "Commands large shield bearers and heavy infantry."
 command_unit_ids = Array[String](["large_shield_bearer", "heavy_infantry"])
 mastery_unit_ids = Array[String](["large_shield_bearer"])
 tactic_ids = Array[String](["shielded_advance", "creeping_outpost"])
