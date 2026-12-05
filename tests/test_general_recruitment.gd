@@ -39,6 +39,11 @@ func _run_tests() -> void:
 	assert(manager.get_registered_general_ids().size() == 8)
 	assert(manager.get_available_general_ids().size() == 8)
 	assert(manager.get_recruited_general_ids().is_empty())
+	assert(manager.get_general("storm_marshal").command_unit_ids == ["light_cavalry", "heavy_cavalry"])
+	assert(manager.get_general("shadow_archer").command_unit_ids == ["archer", "crossbowman"])
+	assert(manager.get_general("siege_architect").command_unit_ids == ["battering_ram", "catapult", "siege_tower"])
+	assert(manager.get_general("phalanx_warden").command_unit_ids == ["spearman"])
+	assert(manager.get_general("fox_of_war").command_unit_ids == ["light_infantry", "heavy_infantry", "large_shield_bearer", "spearman", "archer", "crossbowman", "light_cavalry"])
 
 	# All eight generals can be recruited in the experimental phase.
 	for data in definitions:
