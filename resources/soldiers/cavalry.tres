@@ -19,3 +19,4 @@ gold_cost = 60
 population_cost = 1
 attack_type = "melee"
 unit_class = "cavalry"
+role_ids = Array[String](["cavalry", "mounted"])
