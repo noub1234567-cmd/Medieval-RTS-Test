@@ -217,8 +217,8 @@ func apply_soldier_data(data:Resource)->void:
 	initialize_modifier_manager()
 
 func create_siege_engine_visual()->void:
-	if is_instance_valid(siege_visual):return
 	if is_instance_valid(body):body.visible=false
+	if is_instance_valid(siege_visual):return
 	siege_visual=Polygon2D.new()
 	siege_visual.name="SiegeEngineVisual"
 	if soldier_data.unit_id=="battering_ram":
