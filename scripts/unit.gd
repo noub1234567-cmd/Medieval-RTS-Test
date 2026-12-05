@@ -2,11 +2,15 @@ extends Node2D
 
 const ProjectileScript = preload("res://scripts/projectile.gd")
 const ModifierManagerScript = preload("res://scripts/modifier_manager.gd")
+const SoldierDataScript = preload("res://scripts/soldier_data.gd")
 
 var modifier_manager = null
 
 var team:int=0
 var soldier_data:Resource=null
+var general_data:Resource=null
+var is_general:=false
+var general_insignia:Polygon2D=null
 var selected:bool=false
 var destination:=Vector2.ZERO
 var route:PackedVector2Array=PackedVector2Array()
@@ -176,6 +180,7 @@ func create_medic_range_indicator()->void:
 
 func team_color()->Color:
 	if team!=0:return Color(0.8,0.25,0.22)
+	if is_general:return Color(0.88,0.68,0.16)
 	if soldier_data==null:return Color(0.25,0.75,0.35) # Workers: green
 	match soldier_data.unit_id:
 		"light_infantry":return Color(0.25,0.48,0.85) # Blue
@@ -215,6 +220,48 @@ func apply_soldier_data(data:Resource)->void:
 	if data.unit_id=="medic" and not is_instance_valid(medic_range_indicator):
 		create_medic_range_indicator()
 	initialize_modifier_manager()
+
+func apply_general_data(data:Resource)->bool:
+	if data==null or not data.is_valid_definition() or data.population_cost!=1:
+		return false
+	general_data=data
+	is_general=true
+	var commander_data:Resource=SoldierDataScript.new()
+	commander_data.unit_id="general"
+	commander_data.display_name=data.display_name
+	commander_data.description="A battlefield commander. Combat abilities and tactics will be added in a later phase."
+	commander_data.max_health=100
+	commander_data.attack_damage=0
+	commander_data.building_damage=0
+	commander_data.attack_range=0.0
+	commander_data.detection_range=0.0
+	commander_data.attack_cooldown=1.0
+	commander_data.movement_speed=120.0
+	commander_data.population_cost=1
+	commander_data.attack_type="melee"
+	commander_data.unit_class="commander"
+	commander_data.role_ids.assign(["general","commander"])
+	apply_soldier_data(commander_data)
+	create_general_visual()
+	return true
+
+func create_general_visual()->void:
+	if is_instance_valid(body):
+		body.polygon=PackedVector2Array([Vector2(0,-16),Vector2(12,-5),Vector2(9,10),Vector2(0,15),Vector2(-9,10),Vector2(-12,-5)])
+		body.color=Color(0.88,0.68,0.16)
+	if is_instance_valid(general_insignia):return
+	general_insignia=Polygon2D.new()
+	general_insignia.name="GeneralInsignia"
+	var points:=PackedVector2Array()
+	for i in range(10):
+		var angle:float=-PI/2.0+float(i)*PI/5.0
+		var radius:float=8.0 if i%2==0 else 3.5
+		points.append(Vector2(cos(angle),sin(angle))*radius)
+	general_insignia.polygon=points
+	general_insignia.position=Vector2(0,-19)
+	general_insignia.color=Color(1.0,0.86,0.25)
+	general_insignia.z_index=3
+	add_child(general_insignia)
 
 func create_siege_engine_visual()->void:
 	if is_instance_valid(body):body.visible=false
@@ -533,6 +580,7 @@ func upgrade_target(site:Node2D)->bool:
 	return true
 
 func attack_target(enemy:Node2D)->void:
+	if is_general:return
 	if soldier_data!=null and soldier_data.unit_id in ["medic","siege_tower"]:return
 	if soldier_data!=null and soldier_data.unit_id=="battering_ram":
 		if is_instance_valid(enemy) and (enemy.has_method("apply_soldier_data") or (enemy.get("building_type")!="Wall" and not bool(enemy.get("is_gate")))):return
