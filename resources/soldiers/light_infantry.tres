@@ -18,4 +18,5 @@ food_cost = 50
 gold_cost = 25
 population_cost = 1
 attack_type = "melee"
+role_ids = Array[String](["light_infantry", "infantry"])
 unit_class = "infantry"
