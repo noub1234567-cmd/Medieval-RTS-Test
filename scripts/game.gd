@@ -8,9 +8,21 @@ const UnitScene := preload("res://scenes/unit.tscn")
 const OverlayScene := preload("res://scenes/selection_overlay.tscn")
 const BuildingScript := preload("res://scripts/building.gd")
 const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
+const GeneralManagerScript := preload("res://scripts/general_manager.gd")
+const GENERAL_DATA_PATHS: Array[String] = [
+	"res://resources/generals/ironclad_vanguard.tres",
+	"res://resources/generals/storm_marshal.tres",
+	"res://resources/generals/shadow_archer.tres",
+	"res://resources/generals/siege_architect.tres",
+	"res://resources/generals/phalanx_warden.tres",
+	"res://resources/generals/fox_of_war.tres",
+	"res://resources/generals/grand_strategist.tres",
+	"res://resources/generals/citadel_defender.tres"
+]
 const TERRAIN_CHUNK_SIZE := 8
 
 var units: Array[Node2D] = []
+var general_manager = GeneralManagerScript.new()
 var pathfinding_queue:Array[Node2D]=[]
 var pathfinding_budget:=2
 var selected: Array[Node2D] = []
@@ -142,6 +154,7 @@ const ResourceNodeScript := preload("res://scripts/resource_node.gd")
 var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "University": {"wood": 250, "gold": 150, "stone": 150}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}}
 
 func _ready() -> void:
+	register_general_definitions()
 	var overlay := OverlayScene.instantiate()
 	overlay.name = "SelectionOverlay"
 	add_child(overlay)
@@ -165,6 +178,13 @@ func _ready() -> void:
 	create_hud()
 	update_view()
 	update_status()
+
+
+func register_general_definitions()->void:
+	for path in GENERAL_DATA_PATHS:
+		var data:Resource=load(path)
+		if data==null or not general_manager.register_general(data):
+			push_error("Failed to register general definition: "+path)
 
 func build_terrain() -> void:
 	# Terrain is drawn in chunks so off-screen parts are skipped by the renderer.
@@ -1536,6 +1556,77 @@ func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_
 	update_status()
 	help_label.text="%s recruited!" % label
 
+
+func recruit_general(general_id:String,hall:Node2D)->void:
+	if not is_instance_valid(hall) or hall.team!=0 or hall.building_type!="Generals Hall" or not hall.is_complete or hall.health<=0:
+		help_label.text="Select a completed Generals Hall first"
+		return
+	var data:Resource=general_manager.get_general(general_id)
+	if data==null or general_manager.get_general_state(general_id)!=GeneralManagerScript.STATE_AVAILABLE:
+		help_label.text="This general is no longer available"
+		return
+	if population+int(data.population_cost)>population_cap:
+		help_label.text="Population limit reached — each general uses 1 population"
+		return
+	var general:Node2D=UnitScene.instantiate()
+	add_child(general)
+	general.set_team(0)
+	if not general.apply_general_data(data):
+		general.queue_free()
+		help_label.text="General data is invalid"
+		return
+	general.position=find_spawn_position(hall.position)
+	if not general_manager.recruit_general(general_id):
+		general.queue_free()
+		help_label.text="This general has already been recruited"
+		return
+	units.append(general)
+	population+=int(data.population_cost)
+	update_status()
+	help_label.text=data.display_name+" recruited! (1 population; free during testing)"
+	close_building_action_window()
+	if is_instance_valid(hall):
+		selected_building=hall
+		open_building_action_window()
+
+func populate_generals_hall(hall:Node2D,container:VBoxContainer)->void:
+	var note:=Label.new()
+	note.text="All 8 generals are available during testing. Each uses 1 population; recruitment has no resource cost for now."
+	note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	container.add_child(note)
+	var population_note:=Label.new()
+	population_note.text="Population: %d/%d" % [population,population_cap]
+	population_note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	container.add_child(population_note)
+	var scroll:=ScrollContainer.new()
+	scroll.custom_minimum_size=Vector2(0,250)
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	container.add_child(scroll)
+	var list:=VBoxContainer.new()
+	list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	for general_id in general_manager.get_registered_general_ids():
+		var data:Resource=general_manager.get_general(general_id)
+		if data==null:continue
+		var state:=general_manager.get_general_state(general_id)
+		var button:=Button.new()
+		if state==GeneralManagerScript.STATE_AVAILABLE:
+			button.text="Recruit — "+data.display_name+" (1 Population)"
+		elif state==GeneralManagerScript.STATE_RECRUITED:
+			button.text=data.display_name+" — Recruited"
+		else:
+			button.text=data.display_name+" — Fallen"
+		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size=Vector2(0,40)
+		button.disabled=state!=GeneralManagerScript.STATE_AVAILABLE or not hall.is_complete or hall.health<=0 or population>=population_cap
+		button.pressed.connect(func():recruit_general(general_id,hall))
+		list.add_child(button)
+		var specialization:=Label.new()
+		specialization.text=data.specialization_description
+		specialization.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		list.add_child(specialization)
+
 func recruit_spearman()->void:
 	recruit_data_unit(SPEARMAN_DATA,"Barracks","barracks","Spearman")
 
@@ -2675,6 +2766,8 @@ func assign_builder_to_site(site:Node2D)->void:
 func player_unit_died(unit:Node2D)->void:
 	if unit!=null and unit.team==0:
 		population=max(0,population-int(unit.population_cost))
+		if unit.is_general and unit.general_data!=null:
+			general_manager.mark_general_dead(unit.general_data.general_id)
 		update_status()
 
 func enemy_unit_died(unit:Node2D)->void:
@@ -3574,9 +3667,9 @@ func open_building_action_window()->void:
 	var b:=selected_building
 	building_action_panel=PanelContainer.new()
 	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	building_action_panel.position=Vector2(-190,-145)
-	building_action_panel.size=Vector2(380,290)
-	building_action_panel.custom_minimum_size=Vector2(380,290)
+	building_action_panel.position=Vector2(-190,-220) if b.building_type=="Generals Hall" else Vector2(-190,-145)
+	building_action_panel.size=Vector2(380,440) if b.building_type=="Generals Hall" else Vector2(380,290)
+	building_action_panel.custom_minimum_size=Vector2(380,440) if b.building_type=="Generals Hall" else Vector2(380,290)
 	building_action_panel.z_index=200
 	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
 	hud.add_child(building_action_panel)
@@ -3588,11 +3681,7 @@ func open_building_action_window()->void:
 	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(title)
 	if b.building_type=="Generals Hall":
-		var future_recruitment_info:=Label.new()
-		future_recruitment_info.text="General recruitment will be added in a future phase."
-		future_recruitment_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		future_recruitment_info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-		v.add_child(future_recruitment_info)
+		populate_generals_hall(b,v)
 	if b.building_type=="Keep":
 		var garrison_button:=Button.new()
 		garrison_button.text="Garrison Selected Soldiers (8 max)"
