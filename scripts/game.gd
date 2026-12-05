@@ -683,7 +683,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
 	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button]:
-		if is_instance_valid(button) and Rect2(button.position,button.size).has_point(screen_pos):return true
+		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
 	return false
 
 func is_point_on_preview(pos:Vector2)->bool:
