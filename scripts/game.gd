@@ -771,6 +771,141 @@ func toggle_selected_shield_wall()->void:
 	refresh_shield_wall_button()
 	help_label.text="Shield Wall activated" if activate else "Shield Wall cancelled"
 
+func get_selected_siege_tower()->Node2D:
+	var found:Node2D=null
+	for unit in selected:
+		if not is_instance_valid(unit) or unit.soldier_data==null or unit.soldier_data.unit_id!="siege_tower":continue
+		if found!=null:return null
+		found=unit
+	return found
+
+func refresh_siege_tower_buttons()->void:
+	if not is_instance_valid(siege_tower_load_button) or not is_instance_valid(siege_tower_unload_button):return
+	var tower:=get_selected_siege_tower()
+	var selected_infantry:=0
+	if tower!=null:
+		for unit in selected:
+			if unit==tower or not is_instance_valid(unit) or unit.soldier_data==null:continue
+			if unit.soldier_data.role_ids.has("infantry") and unit.team==0 and not unit.sheltered and not unit.shelter_pending:
+				selected_infantry+=1
+	siege_tower_load_button.visible=tower!=null and selected_infantry>0 and tower.transported_units.size()<SIEGE_TOWER_CAPACITY
+	siege_tower_unload_button.visible=tower!=null and not tower.transported_units.is_empty()
+	if tower!=null:
+		siege_tower_unload_button.text="Choose Landing Point (%d)" % tower.transported_units.size()
+
+func load_selected_soldiers_into_siege_tower()->void:
+	var tower:=get_selected_siege_tower()
+	if not is_instance_valid(tower) or tower.team!=0:return
+	var loaded:=0
+	for unit in selected.duplicate():
+		if unit==tower or not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null:continue
+		if not unit.soldier_data.role_ids.has("infantry"):continue
+		if unit.sheltered or unit.shelter_pending or unit.position.distance_to(tower.position)>80.0:continue
+		if tower.transported_units.size()>=SIEGE_TOWER_CAPACITY:break
+		unit.clear_production_assignment()
+		unit.target=null
+		unit.harvest_target_node=null
+		unit.resume_harvest_node=null
+		unit.storage_target=null
+		unit.build_target_site=null
+		unit.upgrade_target_building=null
+		unit.moving=false
+		unit.path_pending=false
+		unit.route=PackedVector2Array()
+		unit.route_index=0
+		unit.sheltered=true
+		unit.shelter_pending=false
+		unit.shelter_tc=tower
+		unit.visible=false
+		tower.transported_units.append(unit)
+		loaded+=1
+	clear_selection()
+	help_label.text="Loaded %d infantry into Siege Tower (%d/%d)." % [loaded,tower.transported_units.size(),SIEGE_TOWER_CAPACITY] if loaded>0 else "Move eligible infantry within 80 of the Siege Tower first."
+	refresh_siege_tower_buttons()
+	update_status()
+
+func begin_siege_tower_unload()->void:
+	var tower:=get_selected_siege_tower()
+	if not is_instance_valid(tower) or tower.transported_units.is_empty():return
+	active_siege_tower=tower
+	siege_tower_unload_mode=true
+	help_label.text="Tap a landing point across an enemy wall (within 260). Press Escape to cancel."
+
+func siege_tower_crosses_enemy_wall(start_pos:Vector2,end_pos:Vector2)->bool:
+	for structure in enemy_buildings:
+		if not is_instance_valid(structure) or structure.health<=0:continue
+		if structure.building_type!="Wall" and not structure.is_gate:continue
+		if structure.is_gate and structure.gate_is_open:continue
+		var closest:=Geometry2D.get_closest_point_to_segment(structure.position,start_pos,end_pos)
+		if closest.distance_to(structure.position)<38.0:return true
+	return false
+
+func unload_siege_tower_at(landing_pos:Vector2)->void:
+	var tower:=active_siege_tower
+	if not is_instance_valid(tower) or tower.health<=0 or tower.transported_units.is_empty():
+		siege_tower_unload_mode=false
+		active_siege_tower=null
+		return
+	if not is_position_inside_map(landing_pos) or tower.position.distance_to(landing_pos)>SIEGE_TOWER_MAX_UNLOAD_DISTANCE:
+		help_label.text="Landing point must be on the map and within 260 of the Siege Tower."
+		return
+	if not siege_tower_crosses_enemy_wall(tower.position,landing_pos):
+		help_label.text="Choose a landing point on the other side of an enemy wall or closed gate."
+		return
+	var offsets:Array[Vector2]=[Vector2(42,0),Vector2(-42,0),Vector2(0,42),Vector2(0,-42),Vector2(30,30),Vector2(-30,-30),Vector2(30,-30),Vector2(-30,30)]
+	var unloaded:=0
+	for passenger in tower.transported_units.duplicate():
+		if not is_instance_valid(passenger):
+			tower.transported_units.erase(passenger)
+			continue
+		for offset in offsets:
+			var candidate:=landing_pos+offset
+			if not is_position_inside_map(candidate) or is_unit_position_blocked(candidate,passenger):continue
+			passenger.position=candidate
+			passenger.sheltered=false
+			passenger.shelter_pending=false
+			passenger.shelter_tc=null
+			passenger.visible=true
+			passenger.destination=candidate
+			passenger.moving=false
+			passenger.path_pending=false
+			passenger.route=PackedVector2Array()
+			passenger.route_index=0
+			passenger.target=null
+			tower.transported_units.erase(passenger)
+			unloaded+=1
+			break
+	siege_tower_unload_mode=false
+	active_siege_tower=null
+	help_label.text="Unloaded %d soldier(s) beyond the wall. %d remain aboard." % [unloaded,tower.transported_units.size()]
+	refresh_siege_tower_buttons()
+	update_status()
+
+func release_siege_tower_passengers(tower:Node2D)->void:
+	if not is_instance_valid(tower) or tower.transported_units.is_empty():return
+	var offsets:Array[Vector2]=[Vector2(48,0),Vector2(-48,0),Vector2(0,48),Vector2(0,-48),Vector2(48,48),Vector2(-48,-48),Vector2(48,-48),Vector2(-48,48)]
+	var index:=0
+	for passenger in tower.transported_units.duplicate():
+		if not is_instance_valid(passenger):continue
+		var candidate:=tower.position+offsets[index%offsets.size()]
+		if not is_position_inside_map(candidate) or is_unit_position_blocked(candidate,passenger):
+			candidate=snap_to_map_cell(tower.position+offsets[(index+1)%offsets.size()])
+		passenger.sheltered=false
+		passenger.shelter_pending=false
+		passenger.shelter_tc=null
+		passenger.visible=true
+		passenger.position=candidate
+		passenger.destination=candidate
+		passenger.moving=false
+		passenger.path_pending=false
+		passenger.route=PackedVector2Array()
+		passenger.route_index=0
+		tower.transported_units.erase(passenger)
+		index+=1
+	if active_siege_tower==tower:
+		active_siege_tower=null
+		siege_tower_unload_mode=false
+
 func assign_worker_to_resource_production(worker:Node2D,resource_type:String)->void:
 	if not is_instance_valid(worker) or worker.team!=0:return
 	var building_type={"wood":"Lumber Mill","food":"Mill","gold":"Gold Mine","stone":"Quarry"}.get(resource_type,"")
@@ -1547,6 +1682,15 @@ func recruit_heavy_infantry() -> void:
 	help_label.text="Heavy Infantry recruited!"
 
 func recruit_catapult() -> void:
+	recruit_siege_unit(CATAPULT_DATA,200,100,150,"Catapult")
+
+func recruit_battering_ram() -> void:
+	recruit_siege_unit(BATTERING_RAM_DATA,180,100,100,"Battering Ram")
+
+func recruit_siege_tower() -> void:
+	recruit_siege_unit(SIEGE_TOWER_DATA,250,150,200,"Siege Tower")
+
+func recruit_siege_unit(data:Resource,wood_cost:int,gold_cost:int,stone_cost:int,unit_name:String)->void:
 	var workshop:Node2D=null
 	for b in buildings:
 		if is_instance_valid(b) and b.team==0 and b.building_type=="Siege Workshop" and b.is_complete and b.health>0:
@@ -1555,24 +1699,24 @@ func recruit_catapult() -> void:
 	if workshop==null:
 		help_label.text="Build and complete a Siege Workshop first"
 		return
-	if population+CATAPULT_DATA.population_cost>population_cap:
+	if population+data.population_cost>population_cap:
 		help_label.text="Population limit reached"
 		return
-	if resources.wood<200 or resources.gold<100 or resources.stone<150:
-		help_label.text="Catapult costs 200 wood, 100 gold and 150 stone"
+	if int(resources.get("wood",0))<wood_cost or int(resources.get("gold",0))<gold_cost or int(resources.get("stone",0))<stone_cost:
+		help_label.text="%s costs %d Wood, %d Gold and %d Stone" % [unit_name,wood_cost,gold_cost,stone_cost]
 		return
-	resources.wood-=200
-	resources.gold-=100
-	resources.stone-=150
-	population+=CATAPULT_DATA.population_cost
-	var catapult:Node2D=UnitScene.instantiate()
-	add_child(catapult)
-	catapult.set_team(0)
-	catapult.apply_soldier_data(CATAPULT_DATA)
-	catapult.position=find_spawn_position(workshop.position)
-	units.append(catapult)
+	resources.wood-=wood_cost
+	resources.gold-=gold_cost
+	resources.stone-=stone_cost
+	population+=data.population_cost
+	var siege_unit:Node2D=UnitScene.instantiate()
+	add_child(siege_unit)
+	siege_unit.set_team(0)
+	siege_unit.apply_soldier_data(data)
+	siege_unit.position=find_spawn_position(workshop.position)
+	units.append(siege_unit)
 	update_status()
-	help_label.text="Catapult recruited!"
+	help_label.text=unit_name+" recruited!"
 
 func find_spawn_position(origin:Vector2)->Vector2:
 	var offsets=[Vector2(48,0),Vector2(-48,0),Vector2(0,48),Vector2(0,-48),Vector2(48,48),Vector2(-48,-48),Vector2(48,-48),Vector2(-48,48)]
@@ -3319,7 +3463,7 @@ func recall_injured_to_center(center:Node2D)->void:
 	if not is_instance_valid(center) or not center.is_complete:return
 	var recalled:=0
 	for unit in units:
-		if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null or unit.soldier_data.unit_id=="catapult" or unit.sheltered or unit.shelter_pending or unit.health>=unit.max_health:continue
+		if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null or unit.soldier_data.unit_id in ["catapult","battering_ram","siege_tower"] or unit.sheltered or unit.shelter_pending or unit.health>=unit.max_health:continue
 		if unit.position.distance_to(center.position)>180.0:continue
 		unit.target=null;unit.harvest_target_node=null;unit.resume_harvest_node=null;unit.storage_target=null;unit.build_target_site=null;unit.upgrade_target_building=null
 		unit.moving=false;unit.path_pending=false;unit.route=PackedVector2Array();unit.route_index=0
@@ -3350,7 +3494,7 @@ func garrison_selected_units(keep:Node2D)->void:
 	for unit in selected:
 		if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.sheltered or unit.shelter_pending or unit.soldier_data==null:
 			continue
-		if unit.soldier_data.unit_id=="catapult":continue
+		if unit.soldier_data.unit_id in ["catapult","battering_ram","siege_tower"]:continue
 		if unit.position.distance_to(keep.position)>180.0:continue
 		candidates.append(unit)
 	var added_count:=0
@@ -3505,8 +3649,19 @@ func open_building_action_window()->void:
 		var siege:=Button.new()
 		siege.text="Recruit Catapult"
 		siege.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		siege.text="Recruit Catapult (200 Wood, 100 Gold, 150 Stone)"
 		siege.pressed.connect(recruit_catapult)
 		v.add_child(siege)
+		var ram:=Button.new()
+		ram.text="Recruit Battering Ram (180 Wood, 100 Gold, 100 Stone)"
+		ram.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ram.pressed.connect(recruit_battering_ram)
+		v.add_child(ram)
+		var tower:=Button.new()
+		tower.text="Recruit Siege Tower (250 Wood, 150 Gold, 200 Stone)"
+		tower.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		tower.pressed.connect(recruit_siege_tower)
+		v.add_child(tower)
 	var upgrade:=Button.new()
 	upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
 	upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
