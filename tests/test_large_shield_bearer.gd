@@ -9,13 +9,19 @@ const ProjectileScript = preload("res://scripts/projectile.gd")
 class TestBattlefield extends Node2D:
 	var units:Array[Node2D]=[]
 
+func expect(condition:bool,message:String)->bool:
+	if condition:return true
+	push_error("Large Shield Bearer test failed: "+message)
+	quit(1)
+	return false
+
 func _initialize()->void:
-	assert(LargeShieldBearerData!=null)
-	assert(LargeShieldBearerData.unit_id=="large_shield_bearer")
-	assert(LargeShieldBearerData.max_health>HeavyInfantryData.max_health)
-	assert(LargeShieldBearerData.attack_damage<HeavyInfantryData.attack_damage)
-	assert(LargeShieldBearerData.movement_speed<HeavyInfantryData.movement_speed)
-	assert(LargeShieldBearerData.role_ids.has("large_shield_bearer"))
+	if not expect(LargeShieldBearerData!=null,"resource loads"):return
+	if not expect(LargeShieldBearerData.unit_id=="large_shield_bearer","distinct unit id"):return
+	if not expect(LargeShieldBearerData.max_health>HeavyInfantryData.max_health,"higher defensive health"):return
+	if not expect(LargeShieldBearerData.attack_damage<HeavyInfantryData.attack_damage,"lower attack damage"):return
+	if not expect(LargeShieldBearerData.movement_speed<HeavyInfantryData.movement_speed,"lower movement speed"):return
+	if not expect(LargeShieldBearerData.role_ids.has("large_shield_bearer"),"explicit role id"):return
 
 	var battlefield:=TestBattlefield.new()
 	root.add_child(battlefield)
@@ -40,23 +46,24 @@ func _initialize()->void:
 
 	shield.facing_direction=Vector2.RIGHT
 	shield.set_shield_wall_active(true)
-	assert(shield.shield_wall_active)
+	if not expect(shield.shield_wall_active,"manual Shield Wall activation"):return
 	var projectile:=ProjectileScript.new()
 	projectile.attacker_team=1
 	projectile.position=Vector2(100,0)
 	battlefield.add_child(projectile)
-	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==shield)
-	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),shield)==shield)
-	assert(projectile.find_shield_interceptor(Vector2(70,0),Vector2(60,0),shield)==shield)
+	projectile.source_position=Vector2(100,0)
+	if not expect(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==shield,"blocks an arrow aimed at an ally behind it"):return
+	if not expect(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),shield)==shield,"blocks an arrow aimed directly at the shield bearer"):return
+	if not expect(projectile.find_shield_interceptor(Vector2(70,0),Vector2(60,0),shield)==shield,"blocks only when a direct arrow reaches its shield radius"):return
 
 	shield.facing_direction=Vector2.LEFT
-	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==null)
+	if not expect(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==null,"does not block from the unprotected rear"):return
 	shield.facing_direction=Vector2.RIGHT
 	shield.set_shield_wall_active(false)
-	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==null)
+	if not expect(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==null,"inactive Shield Wall does not intercept"):return
 	shield.set_shield_wall_active(true)
 	shield.position=Vector2(50,30)
-	assert(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==null)
+	if not expect(projectile.find_shield_interceptor(Vector2(55,0),Vector2(45,0),archer)==null,"does not intercept arrows outside the shield line"):return
 
 	projectile.queue_free()
 	battlefield.queue_free()
