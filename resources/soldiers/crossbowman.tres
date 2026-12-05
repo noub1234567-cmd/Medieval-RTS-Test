@@ -19,6 +19,7 @@ food_cost = 55
 gold_cost = 55
 population_cost = 1
 attack_type = "ranged"
+role_ids = Array[String](["crossbowman", "infantry", "ranged", "armor_piercing"])
 unit_class = "ranged"
 role_ids = Array[String](["crossbowman", "ranged", "armor_piercing"])
 bonus_damage_vs_unit_classes = {"heavy_infantry": 1.25, "cavalry": 1.25}
