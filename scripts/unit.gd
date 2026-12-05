@@ -46,6 +46,7 @@ var target:Node2D=null
 var facing_direction:=Vector2.RIGHT
 var has_facing_order:=false
 var shield_wall_active:=false
+var shield_visual:Polygon2D
 var body:Polygon2D
 var archer_sprite:Sprite2D
 var archer_walk_frame:=0
@@ -197,6 +198,7 @@ func apply_soldier_data(data:Resource)->void:
 	detection_range=data.detection_range
 	attack_cooldown=data.attack_cooldown
 	if is_instance_valid(body):body.color=team_color()
+	if data.unit_id=="large_shield_bearer":create_shield_visual()
 	if data.unit_id=="archer":create_archer_walk_sprite()
 	if data.unit_id=="medic" and not is_instance_valid(medic_range_indicator):
 		create_medic_range_indicator()
@@ -231,6 +233,22 @@ func update_archer_walk_animation(delta:float)->void:
 		archer_walk_frame=0
 		archer_sprite.frame=0
 
+func create_shield_visual()->void:
+	if is_instance_valid(shield_visual):return
+	shield_visual=Polygon2D.new()
+	shield_visual.name="ShieldWallVisual"
+	shield_visual.polygon=PackedVector2Array([Vector2(8,-10),Vector2(17,-8),Vector2(17,8),Vector2(8,10)])
+	shield_visual.color=Color(0.68,0.78,0.88,0.95)
+	shield_visual.z_index=2
+	shield_visual.visible=shield_wall_active
+	add_child(shield_visual)
+	update_shield_visual()
+
+func update_shield_visual()->void:
+	if not is_instance_valid(shield_visual):return
+	shield_visual.visible=shield_wall_active
+	shield_visual.rotation=facing_direction.angle()
+
 func is_large_shield_bearer()->bool:
 	return soldier_data!=null and soldier_data.unit_id=="large_shield_bearer"
 
@@ -239,6 +257,7 @@ func set_shield_wall_active(active:bool)->void:
 	shield_wall_active=active
 	if active and not has_facing_order:
 		face_nearest_enemy()
+	update_shield_visual()
 
 func face_nearest_enemy()->void:
 	var parent=get_parent()
@@ -316,6 +335,7 @@ func move_to(p:Vector2,snap_to_cell:bool=true)->void:
 	if order_direction.length()>0.1:
 		facing_direction=order_direction
 		has_facing_order=true
+		update_shield_visual()
 	destination=p
 	moving=true
 	set_route(p)
@@ -499,6 +519,7 @@ func attack_target(enemy:Node2D)->void:
 	if attack_direction.length()>0.1:
 		facing_direction=attack_direction
 		has_facing_order=true
+		update_shield_visual()
 	target_path_timer=0.0
 	moving=false
 
