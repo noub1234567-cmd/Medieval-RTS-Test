@@ -17,6 +17,9 @@ on:
       - "tests/test_general_foundation.gd"
       - "resources/soldiers/spearman.tres"
       - "resources/soldiers/crossbowman.tres"
+      - "resources/soldiers/catapult.tres"
+      - "resources/soldiers/cavalry.tres"
+      - "tests/test_soldier_role_ids.gd"
       - "tests/test_soldier_expansion_batch_1.gd"
       - "resources/soldiers/large_shield_bearer.tres"
       - "resources/soldiers/light_cavalry.tres"
@@ -78,4 +81,7 @@ jobs:
       - name: Run Siege Engine Expansion tests
         run: godot --headless --path . --script tests/test_siege_engine_expansion.gd
 
-# This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, and isolated General foundation.
+      - name: Run Soldier Role IDs tests
+        run: godot --headless --path . --script tests/test_soldier_role_ids.gd
+
+# This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, isolated General foundation, and explicit soldier role IDs.
