@@ -2,6 +2,8 @@ extends Node2D
 
 var target:Node2D=null
 var damage:int=20
+var attacker_team:int=-1
+var source_position:=Vector2.ZERO
 var speed:float=520.0
 var direction:=Vector2.RIGHT
 var trail:Line2D
@@ -13,6 +15,7 @@ var arc_start:Vector2=Vector2.ZERO
 
 func _ready()->void:
 	arc_start=position
+	source_position=position
 	if arc_height>0.0 and is_instance_valid(target):
 		arc_duration=maxf(arc_start.distance_to(target.position)/maxf(speed,1.0),0.05)
 	z_index=30
@@ -28,6 +31,9 @@ func _ready()->void:
 
 func _process(delta:float)->void:
 	if not is_instance_valid(target) or target.health<=0:
+		queue_free()
+		return
+	if arc_height<=0.0 and find_shield_interceptor(position,target.position,target)!=null:
 		queue_free()
 		return
 	if arc_height>0.0:
@@ -49,3 +55,26 @@ func _process(delta:float)->void:
 	direction=offset.normalized()
 	position+=direction*speed*delta
 	rotation=direction.angle()
+
+func find_shield_interceptor(from_position:Vector2,to_position:Vector2,target_unit:Node2D)->Node2D:
+	if target_unit==null or not is_instance_valid(target_unit):return null
+	var parent:=get_parent()
+	if parent==null:return null
+	var all_units=parent.get("units")
+	if all_units==null:return null
+	var segment:Vector2=to_position-from_position
+	var segment_length_squared:=segment.length_squared()
+	if segment_length_squared<0.001:return null
+	for candidate in all_units:
+		if not is_instance_valid(candidate) or candidate==target_unit or candidate.health<=0:continue
+		if candidate.team!=target_unit.team or candidate.team==attacker_team:continue
+		if candidate.soldier_data==null or candidate.soldier_data.unit_id!="large_shield_bearer":continue
+		if not candidate.shield_wall_active:continue
+		var projection:=clampf((candidate.position-from_position).dot(segment)/segment_length_squared,0.0,1.0)
+		if projection<=0.0 or projection>=1.0:continue
+		var closest_point:=from_position+segment*projection
+		if candidate.position.distance_to(closest_point)>20.0:continue
+		var toward_source:Vector2=(source_position-candidate.position).normalized()
+		if toward_source.length()<0.1 or candidate.facing_direction.dot(toward_source)<0.45:continue
+		return candidate
+	return null
