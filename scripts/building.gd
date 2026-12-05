@@ -456,6 +456,7 @@ func _process(delta:float)->void:
 		projectile.set_script(ProjectileScript)
 		projectile.target=target
 		projectile.damage=attack_damage
+		projectile.attacker_team=team
 		projectile.position=position+Vector2(0,-24)
 		parent.add_child(projectile)
 		attack_timer=attack_cooldown
@@ -482,6 +483,7 @@ func process_keep_stone_attack(delta:float,parent:Node)->void:
 	var stone_projectile:=Node2D.new()
 	stone_projectile.set_script(ProjectileScript)
 	stone_projectile.target=stone_target
+	stone_projectile.attacker_team=team
 	stone_projectile.damage=180 if stone_target in parent.enemy_buildings else 80
 	stone_projectile.speed=320.0
 	stone_projectile.arc_height=90.0

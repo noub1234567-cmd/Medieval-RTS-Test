@@ -15,6 +15,7 @@ var pathfinding_queue:Array[Node2D]=[]
 var pathfinding_budget:=2
 var selected: Array[Node2D] = []
 var selected_building:Node2D=null
+var shield_wall_button:Button=null
 var drag_start := Vector2.ZERO
 var dragging := false
 var camera_offset := Vector2(0, -640)
@@ -658,6 +659,7 @@ func clear_selection() -> void:
 		if is_instance_valid(u) and u.team==0 and u.has_method("set_selected"):
 			u.set_selected(false)
 	selected.clear()
+	refresh_shield_wall_button()
 	if is_instance_valid(selected_building):
 		selected_building.set_range_visible(false)
 	selected_building=null
@@ -680,8 +682,8 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 	frame.position=target.position;frame.z_index=15;add_child(frame);selected_frame=frame
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
-	for button in [preview_confirm_button,preview_cancel_button]:
-		if is_instance_valid(button) and Rect2(button.position,button.size).has_point(screen_pos):return true
+	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button]:
+		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
 	return false
 
 func is_point_on_preview(pos:Vector2)->bool:
@@ -717,6 +719,38 @@ func add_selection(u:Node2D) -> void:
 	if not selected.has(u):
 		selected.append(u)
 		u.set_selected(true)
+	refresh_shield_wall_button()
+
+func refresh_shield_wall_button()->void:
+	if not is_instance_valid(shield_wall_button):return
+	var shield_units:Array[Node2D]=[]
+	for unit in selected:
+		if is_instance_valid(unit) and unit.team==0 and unit.health>0 and unit.has_method("is_large_shield_bearer") and unit.is_large_shield_bearer():
+			shield_units.append(unit)
+	shield_wall_button.visible=not shield_units.is_empty()
+	if shield_units.is_empty():return
+	var all_active:=true
+	for unit in shield_units:
+		if not unit.shield_wall_active:
+			all_active=false
+			break
+	shield_wall_button.text="Cancel Shield Wall" if all_active else "Activate Shield Wall"
+
+func toggle_selected_shield_wall()->void:
+	var shield_units:Array[Node2D]=[]
+	for unit in selected:
+		if is_instance_valid(unit) and unit.team==0 and unit.health>0 and unit.has_method("is_large_shield_bearer") and unit.is_large_shield_bearer():
+			shield_units.append(unit)
+	if shield_units.is_empty():return
+	var activate:=false
+	for unit in shield_units:
+		if not unit.shield_wall_active:
+			activate=true
+			break
+	for unit in shield_units:
+		unit.set_shield_wall_active(activate)
+	refresh_shield_wall_button()
+	help_label.text="Shield Wall activated" if activate else "Shield Wall cancelled"
 
 func assign_worker_to_resource_production(worker:Node2D,resource_type:String)->void:
 	if not is_instance_valid(worker) or worker.team!=0:return
@@ -904,7 +938,7 @@ func create_hud() -> void:
 	idle_unit_menu.visible=false
 	idle_unit_menu.add_theme_constant_override("separation",2)
 	v.add_child(idle_unit_menu)
-	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Medics","medic"],["Catapults","catapult"],["Idle Workers","workers"]]:
+	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Medics","medic"],["Catapults","catapult"],["Idle Workers","workers"]]:
 		var idle_type_button:=Button.new()
 		idle_type_button.text=entry[0]
 		idle_type_button.custom_minimum_size=Vector2(180,34)
@@ -980,6 +1014,21 @@ func create_hud() -> void:
 	recall_workers_button.z_index=100
 	recall_workers_button.pressed.connect(toggle_recall_workers)
 	hud.add_child(recall_workers_button)
+	shield_wall_button=Button.new()
+	shield_wall_button.text="Activate Shield Wall"
+	shield_wall_button.custom_minimum_size=Vector2(176,44)
+	shield_wall_button.anchor_left=1.0
+	shield_wall_button.anchor_right=1.0
+	shield_wall_button.anchor_top=1.0
+	shield_wall_button.anchor_bottom=1.0
+	shield_wall_button.offset_left=-184.0
+	shield_wall_button.offset_right=-8.0
+	shield_wall_button.offset_top=-58.0
+	shield_wall_button.offset_bottom=-8.0
+	shield_wall_button.z_index=100
+	shield_wall_button.visible=false
+	shield_wall_button.pressed.connect(toggle_selected_shield_wall)
+	hud.add_child(shield_wall_button)
 	var zoom_row:=HBoxContainer.new()
 	v.add_child(zoom_row)
 	var zoom_in:=Button.new()
@@ -1129,6 +1178,7 @@ const CATAPULT_DATA:Resource=preload("res://resources/soldiers/catapult.tres")
 const MEDIC_DATA:Resource=preload("res://resources/soldiers/medic.tres")
 const SPEARMAN_DATA:Resource=preload("res://resources/soldiers/spearman.tres")
 const CROSSBOWMAN_DATA:Resource=preload("res://resources/soldiers/crossbowman.tres")
+const LARGE_SHIELD_BEARER_DATA:Resource=preload("res://resources/soldiers/large_shield_bearer.tres")
 
 func apply_blacksmith_bonuses(unit:Node2D, group:String)->void:
 	if not is_instance_valid(unit) or unit.soldier_data==null:return
@@ -1288,6 +1338,9 @@ func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_
 
 func recruit_spearman()->void:
 	recruit_data_unit(SPEARMAN_DATA,"Barracks","barracks","Spearman")
+
+func recruit_large_shield_bearer()->void:
+	recruit_data_unit(LARGE_SHIELD_BEARER_DATA,"Barracks","barracks","Large Shield Bearer")
 
 func recruit_crossbowman()->void:
 	recruit_data_unit(CROSSBOWMAN_DATA,"Archery Range","archery","Crossbowman")
@@ -2690,6 +2743,7 @@ func _process(delta:float) -> void:
 	buildings=buildings.filter(func(b): return is_instance_valid(b) and b.health>0)
 	enemy_buildings=enemy_buildings.filter(func(b): return is_instance_valid(b) and b.health>0)
 	selected=selected.filter(func(u): return is_instance_valid(u) and u.health>0)
+	refresh_shield_wall_button()
 	if enemy_enabled:
 		enemy_ai_timer += delta
 		if enemy_ai_timer >= 8.0:
@@ -3354,6 +3408,11 @@ func open_building_action_window()->void:
 		heavy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		heavy.pressed.connect(recruit_heavy_infantry)
 		v.add_child(heavy)
+		var shield_bearer:=Button.new()
+		shield_bearer.text="Recruit Large Shield Bearer (100 Food, 60 Gold)"
+		shield_bearer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		shield_bearer.pressed.connect(recruit_large_shield_bearer)
+		v.add_child(shield_bearer)
 		var spear:=Button.new()
 		spear.text="Recruit Spearman"
 		spear.size_flags_horizontal=Control.SIZE_EXPAND_FILL
