@@ -43,7 +43,7 @@ func _initialize()->void:
 	assert(shield.shield_wall_active)
 	var projectile:=ProjectileScript.new()
 	projectile.attacker_team=1
-	projectile.source_position=Vector2(100,0)
+	projectile.position=Vector2(100,0)
 	battlefield.add_child(projectile)
 	assert(projectile.find_shield_interceptor(Vector2(100,0),Vector2(0,0),archer)==shield)
 
