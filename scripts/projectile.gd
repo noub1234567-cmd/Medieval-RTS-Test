@@ -75,7 +75,6 @@ func find_shield_interceptor(from_position:Vector2,to_position:Vector2,target_un
 		if candidate.soldier_data==null or candidate.soldier_data.unit_id!="large_shield_bearer":continue
 		if not candidate.shield_wall_active:continue
 		var projection:=clampf((candidate.position-from_position).dot(segment)/segment_length_squared,0.0,1.0)
-		if projection<=0.0 or projection>=1.0:continue
 		var closest_point:=from_position+segment*projection
 		if candidate.position.distance_to(closest_point)>20.0:continue
 		var toward_source:Vector2=(source_position-candidate.position).normalized()
