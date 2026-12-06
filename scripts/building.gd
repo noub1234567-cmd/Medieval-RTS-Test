@@ -34,6 +34,25 @@ var death_notified:bool=false
 var population_bonus:int=0
 var storage_bonus:int=0
 var is_gate:bool=false
+# Terrain fortifications: Trench slows (and hurts enemies of its owner); Bridge spans a trench.
+var bridge_extended:bool=true
+
+func is_terrain_work()->bool:
+	return building_type=="Trench" or building_type=="Bridge"
+
+# Passable structures never block movement or pathfinding.
+func is_passable()->bool:
+	return is_terrain_work() or (is_gate and gate_is_open)
+
+func set_bridge_extended(extended:bool)->void:
+	if building_type!="Bridge" or bridge_extended==extended:return
+	bridge_extended=extended
+	var shape:=get_node_or_null("Polygon2D") as Polygon2D
+	if shape!=null:
+		shape.color=Color(0.62,0.45,0.25) if extended else Color(0.3,0.2,0.12,0.45)
+	var label:=get_node_or_null("BuildingNameLabel") as Label
+	if label!=null:
+		label.text="Bridge" if extended else "Bridge (Raised)"
 var gate_mode:String="automatic"
 var gate_is_open:bool=false
 var gate_close_pending:bool=false

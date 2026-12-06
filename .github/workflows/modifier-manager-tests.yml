@@ -89,4 +89,7 @@ jobs:
       - name: Run Soldier Role IDs tests
         run: godot --headless --path . --script tests/test_soldier_role_ids.gd
 
+      - name: Run Trench tests
+        run: godot --headless --path . --script tests/test_trench.gd
+
 # This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, isolated General foundation, and explicit soldier role IDs.

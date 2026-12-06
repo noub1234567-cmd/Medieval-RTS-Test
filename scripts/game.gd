@@ -151,7 +151,7 @@ var resource_nodes: Array[Node2D] = []
 var storage_points: Array[Node2D] = []
 var storage_capacity := 4000
 const ResourceNodeScript := preload("res://scripts/resource_node.gd")
-var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "University": {"wood": 250, "gold": 150, "stone": 150}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}}
+var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "University": {"wood": 250, "gold": 150, "stone": 150}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}, "Trench": {"wood": 20, "gold": 5}, "Bridge": {"wood": 40, "gold": 10}}
 
 func _ready() -> void:
 	register_general_definitions()
@@ -1272,7 +1272,7 @@ func show_building_category(category:String)->void:
 	if category=="economy":
 		names=["Farm","House","Wall","Store","Lumber","Quarry","Gold","Mill","Market","Motivation"]
 	elif category=="military":
-		names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith","Keep","Generals Hall"]
+		names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith","Keep","Generals Hall","Trench","Bridge"]
 	else:
 		names=["Healing Center","University"]
 	for i in range(0,names.size(),2):
@@ -1868,8 +1868,22 @@ func is_building_placement_valid(pos:Vector2)->bool:
 	var cell=world_to_grid(pos)
 	if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return false
 	# Keep existing building spacing rules.
+	var placing_terrain_work:=pending_building=="Trench" or pending_building=="Bridge"
 	for existing in buildings+enemy_buildings:
-		if is_instance_valid(existing) and existing.health>0 and pos.distance_to(existing.position)<54.0:return false
+		if not is_instance_valid(existing) or existing.health<=0:continue
+		if placing_terrain_work:
+			# Terrain works only conflict with solid buildings and with their own kind.
+			var min_gap:=54.0 if not existing.is_passable() and not existing.is_terrain_work() else 28.0 if existing.building_type==pending_building else 0.0
+			if pos.distance_to(existing.position)<min_gap:return false
+		elif pos.distance_to(existing.position)<54.0 and not existing.is_terrain_work():return false
+		elif existing.is_terrain_work() and pos.distance_to(existing.position)<30.0:return false
+	if pending_building=="Bridge":
+		var spans_trench:=false
+		for existing in buildings:
+			if is_instance_valid(existing) and existing.health>0 and existing.building_type=="Trench" and pos.distance_to(existing.position)<=30.0:
+				spans_trench=true
+				break
+		if not spans_trench:return false
 	# Avoid woodland and all live resource deposits.
 	for tree_pos in tree_positions:
 		if pos.distance_to(tree_pos)<48.0:return false
@@ -2586,7 +2600,7 @@ func place_building(pos:Vector2) -> void:
 	var structure:=Node2D.new()
 	structure.set_script(BuildingScript)
 	structure.team=0
-	structure.max_health=1200 if pending_building=="Keep" else 500 if pending_building=="Guard Tower" else 200 if pending_building=="Wall" else 300
+	structure.max_health=150 if pending_building in ["Trench","Bridge"] else 1200 if pending_building=="Keep" else 500 if pending_building=="Guard Tower" else 200 if pending_building=="Wall" else 300
 	structure.health=structure.max_health
 	structure.building_type=pending_building
 	structure.building_upgrade_level=int(building_upgrade_levels.get(pending_building,1))
@@ -2595,9 +2609,10 @@ func place_building(pos:Vector2) -> void:
 	structure.position=pos
 	var shape:=Polygon2D.new()
 	shape.name="Polygon2D"
-	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if pending_building=="Wall" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
-	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36),"Generals Hall":Color(0.62,0.48,0.72),"University":Color(0.38,0.58,0.72)}.get(pending_building,Color(0.5,0.5,0.5))
+	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if pending_building=="Wall" else PackedVector2Array([Vector2(0,-15),Vector2(30,0),Vector2(0,15),Vector2(-30,0)]) if pending_building=="Trench" else PackedVector2Array([Vector2(-26,-10),Vector2(26,-10),Vector2(26,10),Vector2(-26,10)]) if pending_building=="Bridge" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
+	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36),"Generals Hall":Color(0.62,0.48,0.72),"University":Color(0.38,0.58,0.72),"Trench":Color(0.22,0.15,0.09),"Bridge":Color(0.62,0.45,0.25)}.get(pending_building,Color(0.5,0.5,0.5))
 	structure.add_child(shape)
+	if pending_building=="Trench":structure.z_index=-1
 	var label:=Label.new()
 	label.name="BuildingNameLabel"
 	label.text=pending_building
@@ -3257,9 +3272,9 @@ func refresh_blocked_cell_cache()->void:
 	blocked_cell_cache_frame=frame
 	blocked_cell_cache.clear()
 	for b in buildings:
-		if is_instance_valid(b) and b.health>0 and not (b.is_gate and b.gate_is_open):stamp_blocked_cells(b.position,42.0)
+		if is_instance_valid(b) and b.health>0 and not b.is_passable():stamp_blocked_cells(b.position,42.0)
 	for b in enemy_buildings:
-		if is_instance_valid(b) and b.health>0 and not (b.is_gate and b.gate_is_open):stamp_blocked_cells(b.position,42.0)
+		if is_instance_valid(b) and b.health>0 and not b.is_passable():stamp_blocked_cells(b.position,42.0)
 	for t in tree_positions:
 		stamp_blocked_cells(t,30.0)
 
@@ -3396,12 +3411,48 @@ func is_route_clear(start_pos:Vector2,points:PackedVector2Array,mover:Node2D)->b
 		previous=waypoint
 	return true
 
+const TRENCH_RADIUS:=30.0
+const TRENCH_SPEED_MULTIPLIER:=0.5
+const TRENCH_DAMAGE_PER_SECOND:=4.0
+
+# Returns {"slow":float,"harm_team":int}. A trench slows everyone; only enemies of its owner are hurt.
+# A trench covered by an extended, completed Bridge has no effect.
+func get_terrain_effect(pos:Vector2,unit_team:int)->Dictionary:
+	var effect:={"slow":1.0,"harm":false}
+	for trench in buildings+enemy_buildings:
+		if not is_instance_valid(trench) or trench.health<=0 or trench.building_type!="Trench" or not trench.is_complete:continue
+		if pos.distance_to(trench.position)>=TRENCH_RADIUS:continue
+		var bridged:=false
+		for bridge in buildings+enemy_buildings:
+			if is_instance_valid(bridge) and bridge.health>0 and bridge.building_type=="Bridge" and bridge.is_complete and bridge.bridge_extended and bridge.team==trench.team and pos.distance_to(bridge.position)<TRENCH_RADIUS+4.0:
+				bridged=true
+				break
+		if bridged:continue
+		effect["slow"]=TRENCH_SPEED_MULTIPLIER
+		if trench.team!=unit_team:effect["harm"]=true
+		return effect
+	return effect
+
+var trench_presence_frame:=-1
+var trench_presence:=false
+
+func has_trenches()->bool:
+	var frame:=Engine.get_process_frames()
+	if trench_presence_frame!=frame:
+		trench_presence_frame=frame
+		trench_presence=false
+		for b in buildings+enemy_buildings:
+			if is_instance_valid(b) and b.building_type=="Trench":
+				trench_presence=true
+				break
+	return trench_presence
+
 func is_route_point_blocked(pos:Vector2)->bool:
 	for structure in buildings:
-		if is_instance_valid(structure) and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
+		if is_instance_valid(structure) and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
 			return true
 	for structure in enemy_buildings:
-		if is_instance_valid(structure) and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
+		if is_instance_valid(structure) and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
 			return true
 	for tree_pos in tree_positions:
 		if pos.distance_to(tree_pos)<26.0:
@@ -3435,10 +3486,10 @@ func find_gate_crossed_by_route(start_pos:Vector2,points:PackedVector2Array)->No
 func is_unit_position_blocked(pos:Vector2, mover:Node2D, attack_target:Node2D=null) -> bool:
 	# Buildings block movement; the active target is exempt so units can approach it.
 	for structure in buildings:
-		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
+		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
 			return true
 	for structure in enemy_buildings:
-		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
+		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
 			return true
 	# Trees are solid obstacles for movement.
 	for tree_pos in tree_positions:
@@ -3745,6 +3796,26 @@ func open_building_action_window()->void:
 	upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
 	upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	upgrade.visible=b.is_complete and not b.is_upgrading and b.building_upgrade_level<2 and find_town_center_level()>=2
+	if b.is_terrain_work():
+		upgrade.visible=false
+		var terrain_info:=Label.new()
+		terrain_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		if b.building_type=="Trench":
+			terrain_info.text="Trench — slows units 50%% and hurts enemies (%d dmg/s)" % int(TRENCH_DAMAGE_PER_SECOND)
+		else:
+			terrain_info.text="Bridge — %s" % ("Extended: safe crossing for everyone" if b.bridge_extended else "Raised: trench is active")
+		v.add_child(terrain_info)
+		if b.building_type=="Bridge":
+			var bridge_button:=Button.new()
+			bridge_button.text="Raise Bridge" if b.bridge_extended else "Extend Bridge"
+			bridge_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			bridge_button.disabled=not b.is_complete
+			bridge_button.pressed.connect(func():
+				b.set_bridge_extended(not b.bridge_extended)
+				close_building_action_window()
+				open_building_action_window()
+			)
+			v.add_child(bridge_button)
 	if b.building_type=="Wall":
 		var wall_info:=Label.new()
 		wall_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER

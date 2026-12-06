@@ -640,8 +640,31 @@ func update_health_bar()->void:
 	health_bar.color=Color(0.2,0.9,0.25) if ratio>0.5 else Color(1,0.65,0.1) if ratio>0.25 else Color(0.95,0.2,0.15)
 
 var shield_refacing_timer:=0.0
+var terrain_check_timer:=0.0
+var terrain_speed_multiplier:=1.0
+var terrain_harmed:=false
+var terrain_damage_accumulator:=0.0
+
+func update_terrain_effect(delta:float)->void:
+	var parent=get_parent()
+	if parent==null or not parent.has_method("get_terrain_effect"):return
+	terrain_check_timer-=delta
+	if terrain_check_timer<=0.0:
+		terrain_check_timer=0.1
+		var effect:Dictionary=parent.get_terrain_effect(position,team) if parent.has_trenches() else {"slow":1.0,"harm":false}
+		terrain_speed_multiplier=float(effect["slow"])
+		terrain_harmed=bool(effect["harm"])
+	if terrain_harmed and not sheltered and health>0:
+		terrain_damage_accumulator+=parent.TRENCH_DAMAGE_PER_SECOND*delta
+		if terrain_damage_accumulator>=1.0:
+			var whole:=int(terrain_damage_accumulator)
+			terrain_damage_accumulator-=float(whole)
+			take_damage(whole)
+	else:
+		terrain_damage_accumulator=0.0
 
 func _process(delta:float)->void:
+	update_terrain_effect(delta)
 	# An idle Shield Wall unit keeps turning toward the nearest enemy in range.
 	if shield_wall_active and not moving and not path_pending and not is_instance_valid(target):
 		shield_refacing_timer-=delta
@@ -921,7 +944,7 @@ func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
 	if steer.length()>0.01:
 		move_direction=(move_direction+steer*0.5).normalized()
 	var distance_before_move:=position.distance_to(waypoint)
-	var step_length:=minf(speed*delta,direction.length())
+	var step_length:=minf(speed*terrain_speed_multiplier*delta,direction.length())
 	position+=move_direction*step_length
 	push_out_of_obstacles(parent,move_direction,step_length)
 	if position.distance_to(waypoint)<distance_before_move-0.5:
@@ -973,7 +996,7 @@ func push_out_of_obstacles(parent:Node,move_direction:Vector2,step_length:float)
 		if list==null:continue
 		for structure in list:
 			if is_instance_valid(structure) and structure.health>0:
-				if structure.get("is_gate") and structure.get("gate_is_open"):
+				if structure.has_method("is_passable") and structure.is_passable():
 					continue
 				var structure_offset:Vector2=position-structure.position
 				if absf(structure_offset.x)>=BUILDING_COLLISION_RADIUS or absf(structure_offset.y)>=BUILDING_COLLISION_RADIUS:continue
@@ -1015,7 +1038,7 @@ func get_free_destination(p:Vector2)->Vector2:
 			if list==null:continue
 			for structure in list:
 				if not is_instance_valid(structure) or structure.health<=0:continue
-				if structure.get("is_gate") and structure.get("gate_is_open"):
+				if structure.has_method("is_passable") and structure.is_passable():
 					continue
 				var offset:Vector2=p-structure.position
 				var dist:=offset.length()
