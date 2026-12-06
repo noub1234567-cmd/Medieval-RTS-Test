@@ -820,10 +820,6 @@ func refresh_shielded_advance_button()->void:
 	var shields:Array=composition["shields"]
 	var ranged:Array=composition["ranged"]
 	var has_valid_selection:=shields.size()>=2 and ranged.size()>=2
-	var selected_has_active_member:=false
-	for unit in selected:
-		if active_shielded_formation.get("participants",[]).has(unit):
-			selected_has_active_member=true
 	shielded_advance_button.visible=has_valid_selection or shielded_advance_enabled
 	if shielded_advance_target_mode:
 		shielded_advance_button.text="Shielded Advance: SELECT POINT"
