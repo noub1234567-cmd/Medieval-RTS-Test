@@ -9,6 +9,9 @@ const OverlayScene := preload("res://scenes/selection_overlay.tscn")
 const BuildingScript := preload("res://scripts/building.gd")
 const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
 const GeneralManagerScript := preload("res://scripts/general_manager.gd")
+const TacticManagerScript := preload("res://scripts/tactic_manager.gd")
+const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
+const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
 const GENERAL_DATA_PATHS: Array[String] = [
 	"res://resources/generals/ironclad_vanguard.tres",
 	"res://resources/generals/storm_marshal.tres",
@@ -23,11 +26,15 @@ const TERRAIN_CHUNK_SIZE := 8
 
 var units: Array[Node2D] = []
 var general_manager = GeneralManagerScript.new()
+var tactic_manager = TacticManagerScript.new()
 var pathfinding_queue:Array[Node2D]=[]
 var pathfinding_budget:=2
 var selected: Array[Node2D] = []
 var selected_building:Node2D=null
 var shield_wall_button:Button=null
+var shielded_advance_button:Button=null
+var shielded_advance_target_mode:=false
+var pending_shielded_advance:Dictionary={}
 var active_shield_units:Array[Node2D]=[]
 var siege_tower_load_button:Button=null
 var siege_tower_unload_button:Button=null
@@ -328,6 +335,11 @@ func screen_to_world(p:Vector2) -> Vector2:
 func _input(event:InputEvent) -> void:
 	if is_instance_valid(motivation_panel) or is_instance_valid(archery_panel) or is_instance_valid(building_action_panel) or market_window_open:return
 	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+		if shielded_advance_target_mode:
+			shielded_advance_target_mode=false
+			refresh_shielded_advance_button()
+			help_label.text="Shielded Advance destination selection cancelled."
+			return
 		if siege_tower_unload_mode:
 			siege_tower_unload_mode=false
 			active_siege_tower=null
@@ -430,6 +442,9 @@ func find_resource_node_at(pos:Vector2)->Node2D:
 	return null
 
 func touch_tap(pos:Vector2)->void:
+	if shielded_advance_target_mode:
+		issue_shielded_advance(pos)
+		return
 	if siege_tower_unload_mode:
 		unload_siege_tower_at(pos)
 		return
@@ -702,6 +717,7 @@ func clear_selection() -> void:
 	siege_tower_unload_mode=false
 	active_siege_tower=null
 	refresh_shield_wall_button()
+	refresh_shielded_advance_button()
 	refresh_siege_tower_buttons()
 	if is_instance_valid(selected_building):
 		selected_building.set_range_visible(false)
@@ -725,7 +741,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 	frame.position=target.position;frame.z_index=15;add_child(frame);selected_frame=frame
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
-	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,siege_tower_load_button,siege_tower_unload_button]:
+	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,siege_tower_load_button,siege_tower_unload_button]:
 		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
 	return false
 
@@ -763,7 +779,124 @@ func add_selection(u:Node2D) -> void:
 		selected.append(u)
 		u.set_selected(true)
 	refresh_shield_wall_button()
+	refresh_shielded_advance_button()
 	refresh_siege_tower_buttons()
+
+func get_selected_shielded_advance_units()->Dictionary:
+	var shields:Array[Node2D]=[]
+	var ranged:Array[Node2D]=[]
+	for unit in selected:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null:
+			continue
+		if unit.soldier_data.unit_id=="large_shield_bearer":
+			shields.append(unit)
+		elif unit.soldier_data.unit_id in ["archer","crossbowman"]:
+			ranged.append(unit)
+	return {"shields":shields,"ranged":ranged}
+
+func refresh_shielded_advance_button()->void:
+	if not is_instance_valid(shielded_advance_button):return
+	var composition:=get_selected_shielded_advance_units()
+	var shields:Array=composition["shields"]
+	var ranged:Array=composition["ranged"]
+	shielded_advance_button.visible=shields.size()>=2 and ranged.size()>=2
+	if shielded_advance_target_mode:
+		shielded_advance_button.text="Tap Advance Point"
+	else:
+		shielded_advance_button.text="Shielded Advance (2+2)"
+
+func begin_shielded_advance_targeting()->void:
+	var composition:=get_selected_shielded_advance_units()
+	var shields:Array=composition["shields"]
+	var ranged:Array=composition["ranged"]
+	if shields.size()<2 or ranged.size()<2:
+		help_label.text="Select at least 2 Large Shield Bearers and 2 Archers/Crossbowmen"
+		return
+	for unit in shields+ranged:
+		if tactic_manager.is_unit_reserved(unit):
+			help_label.text="A selected unit is already committed to another tactic"
+			return
+	shielded_advance_target_mode=true
+	refresh_shielded_advance_button()
+	help_label.text="Shielded Advance: tap the destination on the map. Shields will lead; ranged units will follow."
+
+func issue_shielded_advance(target_pos:Vector2)->void:
+	shielded_advance_target_mode=false
+	var composition:=get_selected_shielded_advance_units()
+	var shields:Array=composition["shields"]
+	var ranged:Array=composition["ranged"]
+	if shields.size()<2 or ranged.size()<2:
+		help_label.text="Shielded Advance cancelled: the required 2+2 formation is no longer selected"
+		refresh_shielded_advance_button()
+		return
+	var all_units:Array=[]
+	all_units.append_array(shields)
+	all_units.append_array(ranged)
+	var center:=Vector2.ZERO
+	for unit in all_units:
+		center+=unit.position
+	center/=float(all_units.size())
+	var forward:Vector2=(target_pos-center).normalized()
+	if forward.length()<0.1:forward=Vector2.RIGHT
+	var shield_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,shields.size(),22.0)
+	var ranged_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,ranged.size(),62.0)
+	var destinations:Dictionary={}
+	for index in range(shields.size()):
+		shields[index].set_shield_wall_active(true)
+		shields[index].move_to(shield_slots[index],false)
+		destinations[shields[index]]=shields[index].destination
+	for index in range(ranged.size()):
+		ranged[index].move_to(ranged_slots[index],false)
+		destinations[ranged[index]]=ranged[index].destination
+	pending_shielded_advance={
+		"shields":shields.duplicate(),
+		"ranged":ranged.duplicate(),
+		"participants":all_units.duplicate(),
+		"destinations":destinations,
+		"forward":forward,
+		"elapsed":0.0
+	}
+	help_label.text="Shielded Advance order issued: shield bearers leading, ranged units behind."
+	refresh_shielded_advance_button()
+
+func process_pending_shielded_advance(delta:float)->void:
+	if pending_shielded_advance.is_empty():return
+	pending_shielded_advance["elapsed"]=float(pending_shielded_advance.get("elapsed",0.0))+delta
+	var shields:Array=pending_shielded_advance.get("shields",[])
+	var ranged:Array=pending_shielded_advance.get("ranged",[])
+	var participants:Array=pending_shielded_advance.get("participants",[])
+	var destinations:Dictionary=pending_shielded_advance.get("destinations",{})
+	var forward:Vector2=pending_shielded_advance.get("forward",Vector2.RIGHT)
+	for unit in participants:
+		if not is_instance_valid(unit) or unit.health<=0 or not destinations.has(unit) or unit.destination.distance_to(destinations[unit])>1.0:
+			for shield in shields:
+				if is_instance_valid(shield):shield.set_shield_wall_active(false)
+			pending_shielded_advance.clear()
+			help_label.text="Shielded Advance cancelled because a participant was lost or received another order."
+			return
+	if ShieldedAdvanceFormationScript.row_has_arrived(shields,destinations) and ShieldedAdvanceFormationScript.row_has_arrived(ranged,destinations) and ShieldedAdvanceFormationScript.shield_row_is_forward(shields,ranged,forward):
+		var definition:Dictionary=TacticDefinitionsScript.get_definition("shielded_advance")
+		var modifiers_by_unit:Dictionary={}
+		var ranged_bonus:Dictionary={
+			"projectile_damage_taken_multiplier":{"mode":"multiplicative","value":0.35},
+			"attack_cooldown":{"mode":"multiplicative","value":1.0/1.15}
+		}
+		for unit in ranged:
+			modifiers_by_unit[unit]=ranged_bonus
+		var activated:=tactic_manager.start_tactic_with_requirements("shielded_advance",definition,0,participants,float(definition.get("duration",10.0)),modifiers_by_unit)
+		if activated:
+			help_label.text="Shielded Advance active: ranged units gain projectile protection and 15% faster attacks for 10 seconds."
+		else:
+			help_label.text="Formation reached, but the tactic could not activate. Check unit availability."
+		pending_shielded_advance.clear()
+		refresh_shielded_advance_button()
+		return
+	if float(pending_shielded_advance["elapsed"])>=30.0:
+		for shield in shields:
+			if is_instance_valid(shield):shield.set_shield_wall_active(false)
+		pending_shielded_advance.clear()
+		help_label.text="Shielded Advance cancelled: the formation did not assemble within 30 seconds."
+		refresh_shielded_advance_button()
 
 func refresh_shield_wall_button()->void:
 	if not is_instance_valid(shield_wall_button):return
@@ -1194,6 +1327,21 @@ func create_hud() -> void:
 	recall_workers_button.z_index=100
 	recall_workers_button.pressed.connect(toggle_recall_workers)
 	hud.add_child(recall_workers_button)
+	shielded_advance_button=Button.new()
+	shielded_advance_button.text="Shielded Advance (2+2)"
+	shielded_advance_button.custom_minimum_size=Vector2(176,44)
+	shielded_advance_button.anchor_left=1.0
+	shielded_advance_button.anchor_right=1.0
+	shielded_advance_button.anchor_top=1.0
+	shielded_advance_button.anchor_bottom=1.0
+	shielded_advance_button.offset_left=-184.0
+	shielded_advance_button.offset_right=-8.0
+	shielded_advance_button.offset_top=-58.0
+	shielded_advance_button.offset_bottom=-8.0
+	shielded_advance_button.z_index=100
+	shielded_advance_button.visible=false
+	shielded_advance_button.pressed.connect(begin_shielded_advance_targeting)
+	hud.add_child(shielded_advance_button)
 	shield_wall_button=Button.new()
 	shield_wall_button.text="Activate Shield Wall"
 	shield_wall_button.custom_minimum_size=Vector2(176,44)
@@ -1203,8 +1351,8 @@ func create_hud() -> void:
 	shield_wall_button.anchor_bottom=1.0
 	shield_wall_button.offset_left=-184.0
 	shield_wall_button.offset_right=-8.0
-	shield_wall_button.offset_top=-58.0
-	shield_wall_button.offset_bottom=-8.0
+	shield_wall_button.offset_top=-108.0
+	shield_wall_button.offset_bottom=-64.0
 	shield_wall_button.z_index=100
 	shield_wall_button.visible=false
 	shield_wall_button.pressed.connect(toggle_selected_shield_wall)
@@ -1218,8 +1366,8 @@ func create_hud() -> void:
 	siege_tower_load_button.anchor_bottom=1.0
 	siege_tower_load_button.offset_left=-184.0
 	siege_tower_load_button.offset_right=-8.0
-	siege_tower_load_button.offset_top=-158.0
-	siege_tower_load_button.offset_bottom=-114.0
+	siege_tower_load_button.offset_top=-208.0
+	siege_tower_load_button.offset_bottom=-164.0
 	siege_tower_load_button.z_index=100
 	siege_tower_load_button.visible=false
 	siege_tower_load_button.pressed.connect(load_selected_soldiers_into_siege_tower)
@@ -1233,8 +1381,8 @@ func create_hud() -> void:
 	siege_tower_unload_button.anchor_bottom=1.0
 	siege_tower_unload_button.offset_left=-184.0
 	siege_tower_unload_button.offset_right=-8.0
-	siege_tower_unload_button.offset_top=-108.0
-	siege_tower_unload_button.offset_bottom=-64.0
+	siege_tower_unload_button.offset_top=-158.0
+	siege_tower_unload_button.offset_bottom=-114.0
 	siege_tower_unload_button.z_index=100
 	siege_tower_unload_button.visible=false
 	siege_tower_unload_button.pressed.connect(begin_siege_tower_unload)
@@ -3016,6 +3164,8 @@ func update_status() -> void:
 		status_label.text="Wood: %d  Food: %d  Gold: %d  Stone: %d\nPopulation: %d/%d  Selected: %d  Enemies: %d\nBuildings: %d  Enemy base: %d  Storage: %d" % [resources.wood,resources.food,resources.gold,resources.stone,population,population_cap,selected.size(),enemy_count(),buildings.size(),enemy_buildings.size(),storage_capacity]
 
 func _process(delta:float) -> void:
+	tactic_manager.process(delta)
+	process_pending_shielded_advance(delta)
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:
 		worker_training_remaining=max(0.0,worker_training_remaining-delta)
