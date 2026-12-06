@@ -47,18 +47,27 @@ func _process(delta:float)->void:
 		direction=(target.position-position).normalized()
 		rotation=direction.angle()
 		if arc_progress>=1.0:
-			target.take_damage(damage)
+			apply_projectile_damage()
 			queue_free()
 		return
 	var offset=target.position-position
 	if offset.length()<=speed*delta+8.0:
 		position=target.position
-		target.take_damage(damage)
+		apply_projectile_damage()
 		queue_free()
 		return
 	direction=offset.normalized()
 	position+=direction*speed*delta
 	rotation=direction.angle()
+
+func apply_projectile_damage()->void:
+	if not is_instance_valid(target):
+		return
+	if target.has_method("is_large_shield_bearer"):
+		target.take_damage(damage, "projectile")
+	else:
+		target.take_damage(damage)
+
 
 func find_shield_interceptor(from_position:Vector2,to_position:Vector2,target_unit:Node2D)->Node2D:
 	if target_unit==null or not is_instance_valid(target_unit):return null
