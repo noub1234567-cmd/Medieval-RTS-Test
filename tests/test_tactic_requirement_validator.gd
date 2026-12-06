@@ -69,9 +69,12 @@ func _run_tests() -> void:
 	_check(Validator.validate(phalanx, [spearman, shield], 0).valid, "validate spear and shield composition")
 
 	var pincer = Definitions.get_definition("pincer_flank")
-	result = Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry], 0)
+	result = Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, heavy_cavalry, second_light_cavalry, second_heavy_cavalry], 0)
 	_check(result.valid and result.participants.size() == 6, "accept two center infantry and four mixed cavalry for both wings")
 	_check(result.group_matches["left_cavalry_wing"].size() == 2 and result.group_matches["right_cavalry_wing"].size() == 2, "split the shared cavalry pool evenly between left and right wings")
+	_check(result.group_matches["left_cavalry_wing"].has(cavalry) and result.group_matches["left_cavalry_wing"].has(heavy_cavalry) and result.group_matches["right_cavalry_wing"].has(second_light_cavalry) and result.group_matches["right_cavalry_wing"].has(second_heavy_cavalry), "allow both cavalry types to mix within each wing")
+	result = Validator.validate(pincer, [light_infantry, spearman, cavalry, heavy_cavalry, second_light_cavalry, second_heavy_cavalry], 0)
+	_check(result.valid and result.group_matches["infantry_center"].has(spearman), "accept Spearman as a center infantry type")
 	_check(not Validator.validate(pincer, [light_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry], 0).valid, "reject Pincer Flank with fewer than two center infantry")
 	_check(not Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry], 0).valid, "reject Pincer Flank with fewer than four cavalry across its two wings")
 	result = Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry, shield], 0)
