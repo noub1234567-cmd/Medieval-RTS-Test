@@ -63,6 +63,8 @@ func _run_tests() -> void:
 	_check(not manager.start_tactic_with_requirements("shielded_advance_incomplete", shielded_definition, 0, [incomplete_archer], 10.0, {
 		incomplete_archer: attack_bonus
 	}), "reject tactic activation when required composition is incomplete")
+	_check(manager.cancel_tactic("shielded_advance", 0), "clean up validated tactic after activation test")
+	_check(not manager.is_unit_reserved(shield) and not manager.is_unit_reserved(composition_archer), "release validated tactic participants after cleanup")
 
 	_check(manager.is_unit_reserved(first), "reserve participating unit")
 	_check(manager.get_active_tactic_for_unit(first) == "test_alpha", "report unit's active tactic")
