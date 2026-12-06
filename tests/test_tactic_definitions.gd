@@ -116,7 +116,8 @@ func _run_tests() -> void:
 	# The four additional units remain outside the tactic requirements.
 	for tactic_id in tactics:
 		for group in tactics[tactic_id]["required_groups"]:
-			for unit_id in group["any_unit_ids"]:
+			var required_ids: Array = group.get("any_unit_ids", []) + group.get("any_role_ids", [])
+			for unit_id in required_ids:
 				assert(not ["medic", "siege_tower", "cavalry"].has(str(unit_id)))
 
 	# Definitions are returned as copies so callers cannot mutate the registry.
