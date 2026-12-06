@@ -33,6 +33,8 @@ var selected: Array[Node2D] = []
 var selected_building:Node2D=null
 var shield_wall_button:Button=null
 var shielded_advance_button:Button=null
+var add_selection_mode_button:Button=null
+var add_selection_mode:=false
 var shielded_advance_target_mode:=false
 var pending_shielded_advance:Dictionary={}
 var active_shield_units:Array[Node2D]=[]
@@ -581,7 +583,13 @@ func touch_tap(pos:Vector2)->void:
 		help_label.text="Building selected — demolish or upgrade (Town Center Level 2 unlocks upgrades)";return
 	var unit=find_player_unit_at(pos)
 	if unit!=null:
-		clear_selection();add_selection(unit);return
+		if add_selection_mode:
+			add_selection(unit)
+			help_label.text="Added unit to selection — %d selected" % selected.size()
+		else:
+			clear_selection()
+			add_selection(unit)
+		return
 	if not selected.is_empty():attack_or_move(pos)
 	else:clear_selection()
 
@@ -714,6 +722,8 @@ func clear_selection() -> void:
 		if is_instance_valid(u) and u.team==0 and u.has_method("set_selected"):
 			u.set_selected(false)
 	selected.clear()
+	add_selection_mode=false
+	if is_instance_valid(add_selection_mode_button):add_selection_mode_button.text="Add Units: OFF"
 	siege_tower_unload_mode=false
 	active_siege_tower=null
 	refresh_shield_wall_button()
@@ -741,7 +751,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 	frame.position=target.position;frame.z_index=15;add_child(frame);selected_frame=frame
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
-	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,siege_tower_load_button,siege_tower_unload_button]:
+	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button]:
 		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
 	return false
 
@@ -773,6 +783,13 @@ func select_idle_units(unit_type:String)->void:
 	help_label.text="Selected %d %s" % [selected.size(),label_text]
 	var menu=hud.get_child(0).get_child(0).get_node_or_null("IdleUnitMenu")
 	if is_instance_valid(menu):menu.visible=false
+
+func toggle_add_selection_mode()->void:
+	add_selection_mode=not add_selection_mode
+	if is_instance_valid(add_selection_mode_button):
+		add_selection_mode_button.text="Add Units: ON" if add_selection_mode else "Add Units: OFF"
+	help_label.text="Add Units mode: tap soldiers one by one to combine them." if add_selection_mode else "Add Units mode disabled."
+	refresh_shielded_advance_button()
 
 func add_selection(u:Node2D) -> void:
 	if not selected.has(u):
@@ -1336,6 +1353,20 @@ func create_hud() -> void:
 	recall_workers_button.z_index=100
 	recall_workers_button.pressed.connect(toggle_recall_workers)
 	hud.add_child(recall_workers_button)
+	add_selection_mode_button=Button.new()
+	add_selection_mode_button.text="Add Units: OFF"
+	add_selection_mode_button.custom_minimum_size=Vector2(176,44)
+	add_selection_mode_button.anchor_left=1.0
+	add_selection_mode_button.anchor_right=1.0
+	add_selection_mode_button.anchor_top=1.0
+	add_selection_mode_button.anchor_bottom=1.0
+	add_selection_mode_button.offset_left=-184.0
+	add_selection_mode_button.offset_right=-8.0
+	add_selection_mode_button.offset_top=-108.0
+	add_selection_mode_button.offset_bottom=-64.0
+	add_selection_mode_button.z_index=100
+	add_selection_mode_button.pressed.connect(toggle_add_selection_mode)
+	hud.add_child(add_selection_mode_button)
 	shielded_advance_button=Button.new()
 	shielded_advance_button.text="Shielded Advance (2+2)"
 	shielded_advance_button.custom_minimum_size=Vector2(176,44)
@@ -1360,8 +1391,8 @@ func create_hud() -> void:
 	shield_wall_button.anchor_bottom=1.0
 	shield_wall_button.offset_left=-184.0
 	shield_wall_button.offset_right=-8.0
-	shield_wall_button.offset_top=-108.0
-	shield_wall_button.offset_bottom=-64.0
+	shield_wall_button.offset_top=-158.0
+	shield_wall_button.offset_bottom=-114.0
 	shield_wall_button.z_index=100
 	shield_wall_button.visible=false
 	shield_wall_button.pressed.connect(toggle_selected_shield_wall)
@@ -1375,8 +1406,8 @@ func create_hud() -> void:
 	siege_tower_load_button.anchor_bottom=1.0
 	siege_tower_load_button.offset_left=-184.0
 	siege_tower_load_button.offset_right=-8.0
-	siege_tower_load_button.offset_top=-208.0
-	siege_tower_load_button.offset_bottom=-164.0
+	siege_tower_load_button.offset_top=-258.0
+	siege_tower_load_button.offset_bottom=-214.0
 	siege_tower_load_button.z_index=100
 	siege_tower_load_button.visible=false
 	siege_tower_load_button.pressed.connect(load_selected_soldiers_into_siege_tower)
@@ -1390,8 +1421,8 @@ func create_hud() -> void:
 	siege_tower_unload_button.anchor_bottom=1.0
 	siege_tower_unload_button.offset_left=-184.0
 	siege_tower_unload_button.offset_right=-8.0
-	siege_tower_unload_button.offset_top=-158.0
-	siege_tower_unload_button.offset_bottom=-114.0
+	siege_tower_unload_button.offset_top=-208.0
+	siege_tower_unload_button.offset_bottom=-164.0
 	siege_tower_unload_button.z_index=100
 	siege_tower_unload_button.visible=false
 	siege_tower_unload_button.pressed.connect(begin_siege_tower_unload)
