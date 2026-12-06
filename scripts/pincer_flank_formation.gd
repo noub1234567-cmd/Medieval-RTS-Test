@@ -36,7 +36,7 @@ static func build_layout(
 		ordered.sort_custom(func(a, b): return a.position.dot(direction) < b.position.dot(direction))
 		for index in range(ordered.size()):
 			var rank := index / 2
-			var inner_offset := (float(index % 2) - 0.5) * spacing * 0.55
+			var inner_offset := (float(index % 2) - 0.5) * spacing * 0.70
 			positions[ordered[index]] = anchor - direction * (48.0 + float(rank) * spacing) + lateral * (float(wing_data["side"]) * wing_offset + inner_offset)
 			wing_by_unit[ordered[index]] = str(wing_data["wing"])
 	return {
