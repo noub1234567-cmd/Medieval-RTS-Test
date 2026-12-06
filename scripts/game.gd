@@ -982,9 +982,14 @@ func process_pending_pincer_flank(delta:float)->void:
 	if not active_pincer_flank.is_empty():
 		pincer_flank_monitor.process(delta)
 		var active_target:Node2D=active_pincer_flank.get("target")
-		if not is_instance_valid(active_target) or active_target.health<=0:
+		var active_group_id:=int(active_pincer_flank.get("group_id",-1))
+		var active_invalid:=not is_instance_valid(active_target) or active_target.health<=0
+		for participant in active_pincer_flank.get("participants",[]):
+			if not is_instance_valid(participant) or participant.health<=0 or participant.formation_group_id!=active_group_id:
+				active_invalid=true
+		if active_invalid:
 			cancel_pincer_flank()
-			help_label.text="Pincer Flank ended: the target is no longer available."
+			help_label.text="Pincer Flank ended: a participant or the target is no longer available."
 			refresh_pincer_flank_button()
 	if pincer_tactic_group_id>=0 and not tactic_manager.is_tactic_active("pincer_flank",0):
 		for unit in pincer_tactic_group_units:
