@@ -37,7 +37,7 @@ func _run_tests() -> void:
 		second: attack_bonus
 	}))
 	assert(first.attack_damage == 18)
-	assert(second.attack_damage == 18)
+	assert(second.attack_damage == roundi(float(ARCHER_DATA.attack_damage) * 1.20))
 	assert(manager.is_unit_reserved(first))
 	assert(manager.get_active_tactic_for_unit(first) == "test_alpha")
 	assert(manager.get_remaining_time("test_alpha", 0) == 5.0)
@@ -88,7 +88,7 @@ func _run_tests() -> void:
 	manager.process(0.2)
 	assert(not manager.is_tactic_active("test_alpha", 0))
 	assert(first.attack_damage == 15)
-	assert(second.attack_damage == 15)
+	assert(second.attack_damage == ARCHER_DATA.attack_damage)
 	assert(not manager.is_unit_reserved(first))
 	assert(manager.is_tactic_active("test_beta", 0))
 	assert(manager.is_tactic_active("test_alpha", 1))
