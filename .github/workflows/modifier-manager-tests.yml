@@ -9,6 +9,7 @@ on:
   push:
     branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation]
     paths:
+      - ".github/workflows/modifier-manager-tests.yml"
       - "scripts/modifier_manager.gd"
       - "scripts/tactic_manager.gd"
       - "scripts/shielded_advance_formation.gd"
