@@ -49,8 +49,8 @@ static func validate(
 			missing_groups.append(group_index)
 			continue
 
-		for index in range(minimum_total):
-			var selected: Node = matches[index]
+		# The minimum gates activation; every matching selected unit joins the tactic.
+		for selected in matches:
 			used[selected] = true
 			participants.append(selected)
 
