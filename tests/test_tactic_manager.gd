@@ -138,6 +138,21 @@ func _run_tests() -> void:
 	manager.clear()
 	_check(manager.get_active_tactic_count() == 0, "clear all remaining tactics")
 
+	var pincer_participant = _make_unit(0, LIGHT_INFANTRY_DATA)
+	var pincer_effect_target = _make_unit(1, ARCHER_DATA)
+	var vulnerability := {
+		"incoming_damage_multiplier": {"mode": "multiplicative", "value": 1.15}
+	}
+	_check(manager.start_tactic("pincer_effect_target_test", 0, [pincer_participant], 5.0, {}, {
+		pincer_effect_target: vulnerability
+	}), "apply a tactic modifier to an enemy effect target")
+	_check(manager.is_unit_reserved(pincer_participant) and not manager.is_unit_reserved(pincer_effect_target), "reserve participants without reserving the enemy effect target")
+	pincer_effect_target.take_damage(20)
+	_check(pincer_effect_target.health == ARCHER_DATA.max_health - 23, "apply 15 percent incoming damage vulnerability to the separate target")
+	_check(manager.cancel_tactic("pincer_effect_target_test", 0), "cancel tactic with a separate effect target")
+	pincer_effect_target.take_damage(20)
+	_check(pincer_effect_target.health == ARCHER_DATA.max_health - 43, "remove the enemy vulnerability when the tactic ends")
+
 	if _failed:
 		print("Tactic Manager Foundation tests: FAIL")
 		quit(1)
