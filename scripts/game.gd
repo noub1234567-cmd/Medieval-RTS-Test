@@ -1033,7 +1033,6 @@ func notify_tactical_attack_hit(attacker:Node,target:Node)->void:
 
 func cancel_pincer_flank()->void:
 	var affected:Array=[]
-	var old_target:Node=pending_pincer_flank.get("target",active_pincer_flank.get("target"))
 	affected.append_array(pending_pincer_flank.get("participants",[]))
 	affected.append_array(active_pincer_flank.get("participants",[]))
 	for unit in affected:
