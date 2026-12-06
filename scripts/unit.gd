@@ -114,6 +114,7 @@ func initialize_modifier_manager()->void:
 		"attack_range": float(attack_range),
 		"detection_range": float(detection_range),
 		"attack_cooldown": float(attack_cooldown),
+		"incoming_damage_multiplier": 1.0,
 		"damage_reduction": 0.0,
 		"projectile_damage_taken_multiplier": 1.0
 	})
@@ -629,11 +630,13 @@ func take_damage(amount:int, damage_type:String="melee")->void:
 	if is_instance_valid(field_healer) and field_healer.field_heal_target==self:field_healer.field_heal_target=null
 	var damage_reduction:=0.0
 	var damage_multiplier:=1.0
+	var incoming_damage_multiplier:=1.0
 	if modifier_manager!=null:
 		damage_reduction=clampf(modifier_manager.get_final_stat("damage_reduction",0.0),0.0,0.9)
+		incoming_damage_multiplier=clampf(modifier_manager.get_final_stat("incoming_damage_multiplier",1.0),0.1,3.0)
 		if damage_type=="projectile":
 			damage_multiplier=clampf(modifier_manager.get_final_stat("projectile_damage_taken_multiplier",1.0),0.0,1.0)
-	health=max(0,health-int(round(float(amount)*damage_multiplier*(1.0-damage_reduction))))
+	health=max(0,health-int(round(float(amount)*incoming_damage_multiplier*damage_multiplier*(1.0-damage_reduction))))
 	update_health_bar()
 	if health<=0 and not death_notified:
 		death_notified=true
