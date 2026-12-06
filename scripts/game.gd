@@ -893,7 +893,7 @@ func issue_pincer_flank_at(pos:Vector2)->void:
 	var enemy:Node2D=null
 	var best_distance:=70.0
 	for candidate in units:
-		if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and candidate.soldier_data!=null:
+		if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0:
 			var distance:=candidate.position.distance_to(pos)
 			if distance<best_distance:
 				best_distance=distance
@@ -915,8 +915,12 @@ func issue_pincer_flank_at(pos:Vector2)->void:
 	for unit in center:
 		center_position+=unit.position
 	center_position/=float(center.size())
-	if not enemy.has_facing_order or enemy.facing_direction.dot((center_position-enemy.position).normalized())<0.5:
-		help_label.text="Choose an enemy facing the central infantry; the opening attack must meet its front."
+	var direction_to_center:Vector2=(center_position-enemy.position).normalized()
+	if not enemy.has_facing_order and direction_to_center.length()>0.1:
+		enemy.facing_direction=direction_to_center
+		enemy.has_facing_order=true
+	if not enemy.has_facing_order or enemy.facing_direction.dot(direction_to_center)<0.5:
+		help_label.text="Choose an enemy whose front faces the central infantry."
 		refresh_pincer_flank_button()
 		return
 	var forward:Vector2=(enemy.position-center_position).normalized()
