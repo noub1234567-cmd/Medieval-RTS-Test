@@ -11,8 +11,8 @@ const TACTICS: Dictionary = {
 		"name": "Shielded Advance",
 		"type": "offensive",
 		"required_groups": [
-			{"any_unit_ids": ["large_shield_bearer"]},
-			{"any_unit_ids": ["archer", "crossbowman"]}
+			{"any_unit_ids": ["large_shield_bearer"], "minimum_total": 2},
+			{"any_unit_ids": ["archer", "crossbowman"], "minimum_total": 2}
 		],
 		"trigger": "shield_wall_active_archers_behind_shields_advancing_toward_target",
 		"duration": 10.0,
