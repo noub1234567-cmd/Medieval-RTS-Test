@@ -806,6 +806,9 @@ func refresh_shielded_advance_button()->void:
 		shielded_advance_button.text="Shielded Advance (2+2)"
 
 func begin_shielded_advance_targeting()->void:
+	if tactic_manager.is_tactic_active("shielded_advance",0):
+		help_label.text="Shielded Advance is already active."
+		return
 	var composition:=get_selected_shielded_advance_units()
 	var shields:Array=composition["shields"]
 	var ranged:Array=composition["ranged"]
@@ -822,6 +825,12 @@ func begin_shielded_advance_targeting()->void:
 
 func issue_shielded_advance(target_pos:Vector2)->void:
 	shielded_advance_target_mode=false
+	var target_cell:=world_to_grid(target_pos)
+	if target_cell.x<0 or target_cell.y<0 or target_cell.x>=GRID.x or target_cell.y>=GRID.y:
+		help_label.text="Shielded Advance destination is outside the map."
+		refresh_shielded_advance_button()
+		return
+	target_pos=grid_to_screen(target_cell)
 	var composition:=get_selected_shielded_advance_units()
 	var shields:Array=composition["shields"]
 	var ranged:Array=composition["ranged"]
