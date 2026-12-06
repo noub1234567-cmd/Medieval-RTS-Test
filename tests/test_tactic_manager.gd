@@ -63,7 +63,7 @@ func _run_tests() -> void:
 	}), "allow separate group to run concurrently")
 	_check(manager.get_active_tactic_count() == 2, "track two concurrent tactics")
 
-	_check(manager.start_tactic("test_alpha", 1, [enemy], 3.0, {
+	_check(manager.start_tactic("test_alpha", 1, [enemy], 8.0, {
 		enemy: attack_bonus
 	}), "allow same tactic for another team")
 
