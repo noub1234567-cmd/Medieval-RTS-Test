@@ -845,7 +845,13 @@ func _process(delta:float)->void:
 					if projectile_parent!=null:projectile_parent.add_child(projectile)
 					else:target.take_damage(get_damage_for_target(target))
 				else:
-					target.take_damage(get_damage_for_target(target))
+					var melee_damage:=get_damage_for_target(target)
+					var tactical_parent:=get_parent()
+					if tactical_parent!=null and tactical_parent.has_method("get_tactical_attack_damage_multiplier"):
+						melee_damage=roundi(float(melee_damage)*float(tactical_parent.call("get_tactical_attack_damage_multiplier",self,target)))
+					if tactical_parent!=null and tactical_parent.has_method("notify_tactical_attack_hit"):
+						tactical_parent.call("notify_tactical_attack_hit",self,target)
+					target.take_damage(melee_damage)
 				attack_timer=attack_cooldown
 				if is_instance_valid(target) and target.health>0 and target.has_method("attack_target") and target.team!=team:target.attack_target(self)
 	if moving and target==null:
