@@ -873,7 +873,7 @@ func refresh_pincer_flank_button()->void:
 	elif not active_pincer_flank.is_empty():
 		pincer_flank_button.text="Pincer Flank: ACTIVE"
 	else:
-		pincer_flank_button.text="Pincer Flank (2+4+)"
+		pincer_flank_button.text="Pincer Flank (2+2+2)"
 
 func begin_pincer_flank_targeting()->void:
 	if not active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty():
