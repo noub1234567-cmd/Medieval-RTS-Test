@@ -58,6 +58,9 @@ jobs:
           sudo chmod +x /usr/local/bin/godot
           godot --version
 
+      - name: Import Godot project resources
+        run: godot --headless --editor --path . --quit
+
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd
 
