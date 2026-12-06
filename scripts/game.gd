@@ -12,6 +12,9 @@ const GeneralManagerScript := preload("res://scripts/general_manager.gd")
 const TacticManagerScript := preload("res://scripts/tactic_manager.gd")
 const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
 const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
+const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
+const PincerFlankMonitorScript := preload("res://scripts/pincer_flank_monitor.gd")
+const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
 const GENERAL_DATA_PATHS: Array[String] = [
 	"res://resources/generals/ironclad_vanguard.tres",
 	"res://resources/generals/storm_marshal.tres",
@@ -41,6 +44,13 @@ var next_formation_group_id:=1
 var shielded_advance_enabled:=false
 var active_shielded_formation:Dictionary={}
 var active_shield_units:Array[Node2D]=[]
+var pincer_flank_button:Button=null
+var pincer_flank_target_mode:=false
+var pending_pincer_flank:Dictionary={}
+var active_pincer_flank:Dictionary={}
+var pincer_flank_monitor = PincerFlankMonitorScript.new()
+var pincer_tactic_group_id:=-1
+var pincer_tactic_group_units:Array[Node2D]=[]
 var siege_tower_load_button:Button=null
 var siege_tower_unload_button:Button=null
 var active_siege_tower:Node2D=null
@@ -340,6 +350,11 @@ func screen_to_world(p:Vector2) -> Vector2:
 func _input(event:InputEvent) -> void:
 	if is_instance_valid(motivation_panel) or is_instance_valid(archery_panel) or is_instance_valid(building_action_panel) or market_window_open:return
 	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+		if pincer_flank_target_mode:
+			pincer_flank_target_mode=false
+			refresh_pincer_flank_button()
+			help_label.text="Pincer Flank target selection cancelled."
+			return
 		if shielded_advance_target_mode:
 			shielded_advance_target_mode=false
 			refresh_shielded_advance_button()
@@ -447,6 +462,9 @@ func find_resource_node_at(pos:Vector2)->Node2D:
 	return null
 
 func touch_tap(pos:Vector2)->void:
+	if pincer_flank_target_mode:
+		issue_pincer_flank_at(pos)
+		return
 	if shielded_advance_target_mode:
 		issue_shielded_advance(pos)
 		return
@@ -754,7 +772,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 	frame.position=target.position;frame.z_index=15;add_child(frame);selected_frame=frame
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
-	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button]:
+	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button]:
 		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
 	return false
 
@@ -825,6 +843,201 @@ func refresh_shielded_advance_button()->void:
 		shielded_advance_button.text="Shielded Advance: SELECT POINT"
 	else:
 		shielded_advance_button.text="Shielded Advance: ON" if shielded_advance_enabled else "Shielded Advance: OFF"
+	refresh_pincer_flank_button()
+
+func get_selected_pincer_flank_composition()->Dictionary:
+	var definition:Dictionary=TacticDefinitionsScript.get_definition("pincer_flank")
+	var validation:Dictionary=TacticRequirementValidatorScript.validate(definition,selected,0)
+	if not bool(validation.get("valid",false)):
+		return {}
+	var groups:Dictionary=validation.get("group_matches",{})
+	var center:Array=groups.get("infantry_center",[])
+	var left:Array=groups.get("left_cavalry_wing",[])
+	var right:Array=groups.get("right_cavalry_wing",[])
+	if center.size()<2 or left.size()<2 or right.size()<2:
+		return {}
+	var participants:Array=validation.get("participants",[])
+	for unit in participants:
+		if tactic_manager.is_unit_reserved(unit):
+			return {}
+	return {"center":center,"left":left,"right":right,"participants":participants}
+
+func refresh_pincer_flank_button()->void:
+	if not is_instance_valid(pincer_flank_button):return
+	var composition:=get_selected_pincer_flank_composition()
+	pincer_flank_button.visible=not composition.is_empty() or pincer_flank_target_mode or not pending_pincer_flank.is_empty() or not active_pincer_flank.is_empty()
+	if pincer_flank_target_mode:
+		pincer_flank_button.text="Pincer Flank: SELECT ENEMY"
+	elif not pending_pincer_flank.is_empty():
+		pincer_flank_button.text="Pincer Flank: FORMING"
+	elif not active_pincer_flank.is_empty():
+		pincer_flank_button.text="Pincer Flank: ACTIVE"
+	else:
+		pincer_flank_button.text="Pincer Flank (2+4+)"
+
+func begin_pincer_flank_targeting()->void:
+	if not active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty():
+		cancel_pincer_flank()
+		help_label.text="Pincer Flank cancelled."
+		return
+	var composition:=get_selected_pincer_flank_composition()
+	if composition.is_empty():
+		help_label.text="Select at least 2 infantry and 2 cavalry for each wing."
+		return
+	pincer_flank_target_mode=true
+	refresh_pincer_flank_button()
+	help_label.text="Pincer Flank: tap an enemy soldier that is facing your central infantry."
+
+func issue_pincer_flank_at(pos:Vector2)->void:
+	pincer_flank_target_mode=false
+	var enemy:Node2D=null
+	var best_distance:=70.0
+	for candidate in units:
+		if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and candidate.soldier_data!=null:
+			var distance:=candidate.position.distance_to(pos)
+			if distance<best_distance:
+				best_distance=distance
+				enemy=candidate
+	if enemy==null:
+		help_label.text="Tap directly on an enemy soldier to begin Pincer Flank."
+		refresh_pincer_flank_button()
+		return
+	var composition:=get_selected_pincer_flank_composition()
+	if composition.is_empty():
+		help_label.text="Pincer Flank cancelled: the selected formation is incomplete or reserved."
+		refresh_pincer_flank_button()
+		return
+	var center:Array=composition["center"]
+	var left:Array=composition["left"]
+	var right:Array=composition["right"]
+	var participants:Array=composition["participants"]
+	var center_position:=Vector2.ZERO
+	for unit in center:
+		center_position+=unit.position
+	center_position/=float(center.size())
+	if not enemy.has_facing_order or enemy.facing_direction.dot((center_position-enemy.position).normalized())<0.5:
+		help_label.text="Choose an enemy facing the central infantry; the opening attack must meet its front."
+		refresh_pincer_flank_button()
+		return
+	var forward:Vector2=(enemy.position-center_position).normalized()
+	if forward.length()<0.1:forward=Vector2.RIGHT
+	var layout:Dictionary=PincerFlankFormationScript.build_layout(center,left,right,enemy.position,forward)
+	if layout.is_empty() or not PincerFlankFormationScript.slots_are_separated(layout):
+		help_label.text="Pincer Flank could not create safe, separated formation slots."
+		refresh_pincer_flank_button()
+		return
+	var destinations:Dictionary={}
+	var group_id:=next_formation_group_id
+	next_formation_group_id+=1
+	var positions:Dictionary=layout["positions"]
+	for unit in participants:
+		unit.move_to_formation(positions[unit],group_id)
+		destinations[unit]=unit.destination
+	pending_pincer_flank={
+		"target":enemy,
+		"center":center.duplicate(),
+		"left":left.duplicate(),
+		"right":right.duplicate(),
+		"participants":participants.duplicate(),
+		"destinations":destinations,
+		"forward":forward,
+		"group_id":group_id,
+		"elapsed":0.0
+	}
+	help_label.text="Pincer Flank forming: infantry in the center, cavalry on both wings."
+	refresh_pincer_flank_button()
+
+func process_pending_pincer_flank(delta:float)->void:
+	if not pending_pincer_flank.is_empty():
+		pending_pincer_flank["elapsed"]=float(pending_pincer_flank.get("elapsed",0.0))+delta
+		var target:Node2D=pending_pincer_flank.get("target")
+		var participants:Array=pending_pincer_flank.get("participants",[])
+		var destinations:Dictionary=pending_pincer_flank.get("destinations",{})
+		var invalid:=not is_instance_valid(target) or target.health<=0
+		for unit in participants:
+			if not is_instance_valid(unit) or unit.health<=0 or not destinations.has(unit) or unit.destination.distance_to(destinations[unit])>1.0:
+				invalid=true
+		if invalid or float(pending_pincer_flank["elapsed"])>=30.0:
+			cancel_pincer_flank()
+			help_label.text="Pincer Flank cancelled: a participant or target was lost, or the formation failed to assemble."
+		elif PincerFlankFormationScript.all_units_arrived(participants,destinations):
+			var center:Array=pending_pincer_flank["center"]
+			var left:Array=pending_pincer_flank["left"]
+			var right:Array=pending_pincer_flank["right"]
+			if not pincer_flank_monitor.begin_formation(0,center,left,right):
+				cancel_pincer_flank()
+				help_label.text="Pincer Flank could not initialize its battlefield monitor."
+			else:
+				active_pincer_flank=pending_pincer_flank.duplicate(true)
+				active_pincer_flank["cavalry_order_issued"]=false
+				pending_pincer_flank.clear()
+				for infantry in center:
+					if is_instance_valid(infantry):infantry.attack_target(target)
+				help_label.text="Central infantry attacking first. Cavalry will strike the same enemy from both wings."
+		refresh_pincer_flank_button()
+	if not active_pincer_flank.is_empty():
+		pincer_flank_monitor.process(delta)
+		var active_target:Node2D=active_pincer_flank.get("target")
+		if not is_instance_valid(active_target) or active_target.health<=0:
+			cancel_pincer_flank()
+			help_label.text="Pincer Flank ended: the target is no longer available."
+			refresh_pincer_flank_button()
+	if pincer_tactic_group_id>=0 and not tactic_manager.is_tactic_active("pincer_flank",0):
+		for unit in pincer_tactic_group_units:
+			if is_instance_valid(unit) and unit.formation_group_id==pincer_tactic_group_id:
+				unit.formation_group_id=-1
+		pincer_tactic_group_id=-1
+		pincer_tactic_group_units.clear()
+
+func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
+	if active_pincer_flank.is_empty():return 1.0
+	return pincer_flank_monitor.get_attack_damage_multiplier(attacker,target)
+
+func notify_tactical_attack_hit(attacker:Node,target:Node)->void:
+	if active_pincer_flank.is_empty():return
+	if target!=active_pincer_flank.get("target"):return
+	var result:Dictionary=pincer_flank_monitor.record_hit(attacker,target)
+	if not bool(result.get("accepted",false)):return
+	if active_pincer_flank.get("center",[]).has(attacker) and not bool(active_pincer_flank.get("cavalry_order_issued",false)):
+		active_pincer_flank["cavalry_order_issued"]=true
+		for cavalry in active_pincer_flank.get("left",[])+active_pincer_flank.get("right",[]):
+			if is_instance_valid(cavalry) and cavalry.health>0:cavalry.attack_target(target)
+		help_label.text="Infantry engaged the target; both cavalry wings are attacking."
+	if bool(result.get("completed",false)):
+		var effect_target:Node=result.get("effect_target")
+		var target_modifiers:Dictionary={
+			"incoming_damage_multiplier":{"mode":"multiplicative","value":1.15}
+		}
+		var definition:Dictionary=TacticDefinitionsScript.get_definition("pincer_flank")
+		var activated:=tactic_manager.start_tactic(
+			"pincer_flank",0,result.get("participants",[]),
+			float(definition.get("duration",8.0)),
+			{}, {effect_target:target_modifiers}
+		)
+		if activated:
+			pincer_tactic_group_id=int(active_pincer_flank.get("group_id",-1))
+			pincer_tactic_group_units=[]
+			for unit in active_pincer_flank.get("participants",[]):
+				if is_instance_valid(unit):pincer_tactic_group_units.append(unit)
+			active_pincer_flank.clear()
+			pincer_flank_monitor.clear()
+			help_label.text="Pincer Flank successful: cavalry first strikes gain 35% damage and the target takes 15% more damage for 8 seconds."
+		else:
+			cancel_pincer_flank()
+			help_label.text="Pincer Flank conditions met, but the tactic could not activate."
+		refresh_pincer_flank_button()
+
+func cancel_pincer_flank()->void:
+	var affected:Array=[]
+	affected.append_array(pending_pincer_flank.get("participants",[]))
+	affected.append_array(active_pincer_flank.get("participants",[]))
+	for unit in affected:
+		if is_instance_valid(unit):unit.formation_group_id=-1
+	pending_pincer_flank.clear()
+	active_pincer_flank.clear()
+	pincer_flank_target_mode=false
+	pincer_flank_monitor.clear()
+	refresh_pincer_flank_button()
 
 func begin_shielded_advance_targeting()->void:
 	if shielded_advance_enabled:
@@ -1243,12 +1456,26 @@ func attack_or_move(target_pos:Vector2) -> void:
 				soldier.attack_target(enemy)
 				attackable=true
 		if attackable:
+			if not active_pincer_flank.is_empty() and enemy!=active_pincer_flank.get("target"):
+				cancel_pincer_flank()
 			help_label.text="Attack order issued!"
 		else:
 			for medic in selected:
 				if is_instance_valid(medic):medic.move_to(target_pos,false)
 			help_label.text="Move order issued."
 	else:
+		if not pending_pincer_flank.is_empty():
+			var pending_members:Array=pending_pincer_flank.get("participants",[])
+			for unit in selected:
+				if pending_members.has(unit):
+					cancel_pincer_flank()
+					break
+		if not active_pincer_flank.is_empty():
+			var active_members:Array=active_pincer_flank.get("participants",[])
+			for unit in selected:
+				if active_members.has(unit):
+					cancel_pincer_flank()
+					break
 		if shielded_advance_enabled and not active_shielded_formation.is_empty():
 			var active_members:Array=active_shielded_formation.get("participants",[])
 			var selected_active_count:=0
@@ -1452,6 +1679,21 @@ func create_hud() -> void:
 	add_selection_mode_button.z_index=100
 	add_selection_mode_button.pressed.connect(toggle_add_selection_mode)
 	hud.add_child(add_selection_mode_button)
+	pincer_flank_button=Button.new()
+	pincer_flank_button.text="Pincer Flank (2+4+4)"
+	pincer_flank_button.custom_minimum_size=Vector2(176,44)
+	pincer_flank_button.anchor_left=1.0
+	pincer_flank_button.anchor_right=1.0
+	pincer_flank_button.anchor_top=1.0
+	pincer_flank_button.anchor_bottom=1.0
+	pincer_flank_button.offset_left=-368.0
+	pincer_flank_button.offset_right=-192.0
+	pincer_flank_button.offset_top=-58.0
+	pincer_flank_button.offset_bottom=-8.0
+	pincer_flank_button.z_index=100
+	pincer_flank_button.visible=false
+	pincer_flank_button.pressed.connect(begin_pincer_flank_targeting)
+	hud.add_child(pincer_flank_button)
 	shielded_advance_button=Button.new()
 	shielded_advance_button.text="Shielded Advance (2+2)"
 	shielded_advance_button.custom_minimum_size=Vector2(176,44)
@@ -3291,6 +3533,7 @@ func update_status() -> void:
 func _process(delta:float) -> void:
 	tactic_manager.process(delta)
 	process_pending_shielded_advance(delta)
+	process_pending_pincer_flank(delta)
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:
 		worker_training_remaining=max(0.0,worker_training_remaining-delta)
