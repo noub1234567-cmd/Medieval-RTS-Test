@@ -45,6 +45,7 @@ func _run_tests() -> void:
 	_check(monitor.get_attack_damage_multiplier(left[0], enemy) == 1.35, "prepare the first cavalry strike bonus on the same target's flank")
 	_check(monitor.record_hit(left[0], other_enemy).accepted == false, "reject cavalry attacks against a different target")
 	var left_first := monitor.record_hit(left[0], enemy)
+	enemy.facing_direction = Vector2.UP
 	var left_second := monitor.record_hit(left[1], enemy)
 	var right_first := monitor.record_hit(right[0], enemy)
 	var right_second := monitor.record_hit(right[1], enemy)
