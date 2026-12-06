@@ -37,8 +37,18 @@ var is_gate:bool=false
 # Terrain fortifications: Trench slows (and hurts enemies of its owner); Bridge spans a trench.
 var bridge_extended:bool=true
 
+var trap_revealed:bool=false
+
+func is_trap()->bool:
+	return building_type=="Spike Trap" or building_type=="Pit Trap"
+
 func is_terrain_work()->bool:
-	return building_type=="Trench" or building_type=="Bridge"
+	return building_type=="Trench" or building_type=="Bridge" or is_trap()
+
+# Traps are camouflaged: only their owner sees them until an enemy detector reveals them.
+func update_trap_visibility()->void:
+	if is_trap():
+		visible=team==0 or trap_revealed
 
 # Passable structures never block movement or pathfinding.
 func is_passable()->bool:

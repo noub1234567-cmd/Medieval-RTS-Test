@@ -641,6 +641,7 @@ func update_health_bar()->void:
 
 var shield_refacing_timer:=0.0
 var terrain_check_timer:=0.0
+var stunned_timer:=0.0
 var terrain_speed_multiplier:=1.0
 var terrain_harmed:=false
 var terrain_damage_accumulator:=0.0
@@ -665,6 +666,10 @@ func update_terrain_effect(delta:float)->void:
 
 func _process(delta:float)->void:
 	update_terrain_effect(delta)
+	if stunned_timer>0.0:
+		stunned_timer=maxf(0.0,stunned_timer-delta)
+		modulate=Color(1.0,1.0,0.45) if stunned_timer>0.0 else Color.WHITE
+		if stunned_timer>0.0:return
 	# An idle Shield Wall unit keeps turning toward the nearest enemy in range.
 	if shield_wall_active and not moving and not path_pending and not is_instance_valid(target):
 		shield_refacing_timer-=delta

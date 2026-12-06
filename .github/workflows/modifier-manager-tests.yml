@@ -92,4 +92,7 @@ jobs:
       - name: Run Trench tests
         run: godot --headless --path . --script tests/test_trench.gd
 
+      - name: Run Trap tests
+        run: godot --headless --path . --script tests/test_traps.gd
+
 # This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, isolated General foundation, and explicit soldier role IDs.
