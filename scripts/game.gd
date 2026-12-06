@@ -1038,9 +1038,12 @@ func cancel_pincer_flank()->void:
 	affected.append_array(active_pincer_flank.get("participants",[]))
 	for unit in affected:
 		if is_instance_valid(unit):
-			if unit.target==old_target:
-				unit.target=null
-				unit.moving=false
+			unit.target=null
+			unit.moving=false
+			unit.path_pending=false
+			unit.route=PackedVector2Array()
+			unit.route_index=0
+			unit.destination=unit.position
 			unit.formation_group_id=-1
 	pending_pincer_flank.clear()
 	active_pincer_flank.clear()
