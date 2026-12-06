@@ -71,6 +71,7 @@ var field_healer:Node2D=null
 var field_heal_accumulator:=0.0
 var population_cost:=1
 var planned_gate:Node2D=null
+var formation_group_id:int=-1
 var transported_units:Array[Node2D]=[]
 var siege_visual:Polygon2D=null
 
@@ -391,7 +392,15 @@ func is_working_for_production(site:Node2D)->bool:
 	if is_instance_valid(harvest_target_node) and harvest_target_node.resource_type==expected_type:return true
 	return carried_amount>0 and carried_type==expected_type
 
+func move_to_formation(p:Vector2,group_id:int)->void:
+	move_to(p,false)
+	formation_group_id=group_id
+
+func is_same_formation_unit(other:Node)->bool:
+	return is_instance_valid(other) and formation_group_id>=0 and int(other.get("formation_group_id"))==formation_group_id
+
 func move_to(p:Vector2,snap_to_cell:bool=true)->void:
+	formation_group_id=-1
 	var movement_parent=get_parent()
 	if movement_parent!=null and movement_parent.has_method("notify_wall_batch_manual_order"):
 		movement_parent.notify_wall_batch_manual_order(self)
@@ -913,7 +922,7 @@ func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
 	var lateral:=Vector2(-move_direction.y,move_direction.x)
 	var steer:=Vector2.ZERO
 	for other in parent.units:
-		if is_instance_valid(other) and other!=self and other.health>0 and not other.sheltered:
+		if is_instance_valid(other) and other!=self and other.health>0 and not other.sheltered and not is_same_formation_unit(other):
 			var separation:Vector2=position-other.position
 			var distance:=separation.length()
 			if distance>0.0 and distance<30.0:
@@ -994,7 +1003,7 @@ func separate_from_units(parent:Node,delta:float)->void:
 	var my_push:=collision_pushability()
 	var total:=Vector2.ZERO
 	for other in all_units:
-		if not is_instance_valid(other) or other==self or other.health<=0 or other.sheltered:continue
+		if not is_instance_valid(other) or other==self or other.health<=0 or other.sheltered or is_same_formation_unit(other):continue
 		var offset:Vector2=position-other.position
 		var dist:=offset.length()
 		if dist>=UNIT_SEPARATION:continue
