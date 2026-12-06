@@ -101,7 +101,7 @@ jobs:
         run: godot --headless --path . --script tests/test_unit_modifier_integration.gd
 
       - name: Run Blacksmith Modifier Integration tests
-        run: godot --headless --path . --script tests/test_blacksmith_modifier_integration.gd
+        run: timeout 60s godot --headless --path . --script tests/test_blacksmith_modifier_integration.gd
 
       - name: Run General Foundation tests
         run: godot --headless --path . --script tests/test_general_foundation.gd
