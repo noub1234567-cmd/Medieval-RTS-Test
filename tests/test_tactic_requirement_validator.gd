@@ -1,0 +1,74 @@
+extends SceneTree
+
+const UnitScript = preload("res://scripts/unit.gd")
+const Validator = preload("res://scripts/tactic_requirement_validator.gd")
+const Definitions = preload("res://scripts/tactic_definitions.gd")
+const SHIELD_DATA = preload("res://resources/soldiers/large_shield_bearer.tres")
+const ARCHER_DATA = preload("res://resources/soldiers/archer.tres")
+const SPEARMAN_DATA = preload("res://resources/soldiers/spearman.tres")
+const LIGHT_INFANTRY_DATA = preload("res://resources/soldiers/light_infantry.tres")
+const HEAVY_INFANTRY_DATA = preload("res://resources/soldiers/heavy_infantry.tres")
+const LIGHT_CAVALRY_DATA = preload("res://resources/soldiers/light_cavalry.tres")
+
+var failed := false
+
+
+func _initialize() -> void:
+	call_deferred("_run_tests")
+
+
+func _check(condition: bool, message: String) -> void:
+	if condition:
+		print("PASS: ", message)
+	else:
+		failed = true
+		push_error("FAIL: " + message)
+
+
+func _make_unit(team_id: int, data: Resource) -> Node:
+	var unit = UnitScript.new()
+	root.add_child(unit)
+	unit.call("set_team", team_id)
+	unit.call("apply_soldier_data", data)
+	return unit
+
+
+func _run_tests() -> void:
+	var shield = _make_unit(0, SHIELD_DATA)
+	var archer = _make_unit(0, ARCHER_DATA)
+	var spearman = _make_unit(0, SPEARMAN_DATA)
+	var light_infantry = _make_unit(0, LIGHT_INFANTRY_DATA)
+	var heavy_infantry = _make_unit(0, HEAVY_INFANTRY_DATA)
+	var cavalry = _make_unit(0, LIGHT_CAVALRY_DATA)
+	var enemy_archer = _make_unit(1, ARCHER_DATA)
+	await process_frame
+
+	var shielded = Definitions.get_definition("shielded_advance")
+	var result = Validator.validate(shielded, [shield, archer], 0)
+	_check(result.valid and result.participants.size() == 2, "match all required groups")
+	_check(not Validator.validate(shielded, [archer], 0).valid, "reject missing shield bearer group")
+	_check(not Validator.validate(shielded, [shield, enemy_archer], 0).valid, "reject enemy-team units")
+
+	var ambush = Definitions.get_definition("ambush_cover")
+	result = Validator.validate(ambush, [archer, light_infantry], 0)
+	_check(result.valid, "retain Light Infantry as valid tactic 11 participant")
+	_check(not Validator.validate(ambush, [archer], 0).valid, "reject incomplete tactic 11 composition")
+
+	var phalanx = Definitions.get_definition("unbreakable_phalanx")
+	_check(Validator.validate(phalanx, [spearman, shield], 0).valid, "validate spear and shield composition")
+
+	var flank = Definitions.get_definition("bait_and_flank_hammer")
+	_check(Validator.validate(flank, [shield, heavy_infantry, cavalry], 0).valid, "validate three distinct required groups")
+
+	heavy_infantry.health = 0
+	_check(not Validator.validate(flank, [shield, heavy_infantry, cavalry], 0).valid, "ignore dead units")
+
+	var duplicated = Validator.validate(shielded, [shield, archer, archer], 0)
+	_check(duplicated.valid and duplicated.participants.size() == 2, "deduplicate repeated unit references")
+
+	if failed:
+		print("Tactic Requirement Validator tests: FAIL")
+		quit(1)
+	else:
+		print("Tactic Requirement Validator tests: PASS")
+		quit(0)
