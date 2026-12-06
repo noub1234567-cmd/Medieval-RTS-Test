@@ -4,6 +4,8 @@ const UnitScript = preload("res://scripts/unit.gd")
 const TacticManagerScript = preload("res://scripts/tactic_manager.gd")
 const LIGHT_INFANTRY_DATA = preload("res://resources/soldiers/light_infantry.tres")
 const ARCHER_DATA = preload("res://resources/soldiers/archer.tres")
+const SHIELD_DATA = preload("res://resources/soldiers/large_shield_bearer.tres")
+const TacticDefinitionsScript = preload("res://scripts/tactic_definitions.gd")
 
 var _failed := false
 
@@ -38,6 +40,9 @@ func _run_tests() -> void:
 	var rollback_first = _make_unit(0, LIGHT_INFANTRY_DATA)
 	var rollback_second = _make_unit(0, ARCHER_DATA)
 	var worker = _make_unit(0)
+	var shield = _make_unit(0, SHIELD_DATA)
+	var composition_archer = _make_unit(0, ARCHER_DATA)
+	var incomplete_archer = _make_unit(0, ARCHER_DATA)
 
 	await process_frame
 
@@ -50,6 +55,15 @@ func _run_tests() -> void:
 	}), "start tactic with two valid units")
 	_check(first.attack_damage == roundi(float(LIGHT_INFANTRY_DATA.attack_damage) * 1.20), "apply bonus to light infantry")
 	_check(second.attack_damage == roundi(float(ARCHER_DATA.attack_damage) * 1.20), "apply bonus to archer using its own base damage")
+	var shielded_definition = TacticDefinitionsScript.get_definition("shielded_advance")
+	_check(manager.start_tactic_with_requirements("shielded_advance", shielded_definition, 0, [shield, composition_archer], 10.0, {
+		shield: attack_bonus,
+		composition_archer: attack_bonus
+	}), "validate composition before activating tactic")
+	_check(not manager.start_tactic_with_requirements("shielded_advance_incomplete", shielded_definition, 0, [incomplete_archer], 10.0, {
+		incomplete_archer: attack_bonus
+	}), "reject tactic activation when required composition is incomplete")
+
 	_check(manager.is_unit_reserved(first), "reserve participating unit")
 	_check(manager.get_active_tactic_for_unit(first) == "test_alpha", "report unit's active tactic")
 	_check(is_equal_approx(manager.get_remaining_time("test_alpha", 0), 5.0), "report tactic duration")

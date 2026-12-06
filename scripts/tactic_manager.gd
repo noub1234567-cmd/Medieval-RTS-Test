@@ -6,6 +6,8 @@ extends RefCounted
 # A unit can belong to only one active tactic at a time; separate tactics may run
 # concurrently when their participant sets do not overlap.
 
+const RequirementValidatorScript = preload("res://scripts/tactic_requirement_validator.gd")
+
 var _active_tactics: Dictionary = {}
 var _unit_reservations: Dictionary = {}
 
@@ -68,6 +70,29 @@ func start_tactic(
 	for unit in participants:
 		_unit_reservations[unit] = active_key
 	return true
+
+
+# Entry point for event handlers: validate the required composition before applying effects.
+func start_tactic_with_requirements(
+	tactic_id: String,
+	definition: Dictionary,
+	team_id: int,
+	candidate_units: Array,
+	duration: float,
+	modifiers_by_unit: Dictionary
+) -> bool:
+	var validation: Dictionary = RequirementValidatorScript.validate(definition, candidate_units, team_id)
+	if not bool(validation.get("valid", false)):
+		return false
+
+	var participants: Array = validation.get("participants", [])
+	var participant_modifiers: Dictionary = {}
+	for unit in participants:
+		if not modifiers_by_unit.has(unit):
+			return false
+		participant_modifiers[unit] = modifiers_by_unit[unit]
+
+	return start_tactic(tactic_id, team_id, participants, duration, participant_modifiers)
 
 
 func process(delta: float) -> void:

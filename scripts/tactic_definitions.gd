@@ -148,7 +148,7 @@ const TACTICS: Dictionary = {
 			{"any_unit_ids": ["spearman"]},
 			{"any_unit_ids": ["archer", "heavy_infantry"]}
 		],
-		"trigger": "defensive_engagement_with_enemy_army_inside_friendly_watchtower_vision_and_attack_range",
+		"trigger": "defensive_engagement_with_enemy_army_inside_friendly_guard_tower_attack_range",
 		"duration": 10.0,
 		"immediate_effects": [
 			{"scope": "defending_units_in_tower_coverage", "effect": "damage_reduction", "value": 0.15},

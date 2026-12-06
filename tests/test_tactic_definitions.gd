@@ -89,6 +89,11 @@ func _run_tests() -> void:
 			assert(effect.has("value"))
 			assert(bool(effect.get("permanent", false)))
 
+	# Tactic 8 uses the attacking Guard Tower, not the non-attacking Watchtower.
+	var tower_defense := Definitions.get_definition("tower_support_defense")
+	assert(str(tower_defense["trigger"]).contains("friendly_guard_tower_attack_range"))
+	assert(not str(tower_defense["trigger"]).contains("watchtower"))
+
 	# Light Infantry is explicitly retained in tactic 11 (Ambush Cover).
 	var ambush := Definitions.get_definition("ambush_cover")
 	assert(ambush["required_groups"][1]["any_unit_ids"].has("light_infantry"))
