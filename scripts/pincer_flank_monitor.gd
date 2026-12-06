@@ -62,7 +62,7 @@ func record_hit(attacker: Node, target: Node) -> Dictionary:
 		if not _pending_by_target.has(target):
 			_pending_by_target[target] = {
 				"elapsed": 0.0,
-				"target_facing": (target.get("facing_direction") as Vector2).normalized(),
+				"target_facing": target.get("facing_direction"),
 				"infantry_hits": [],
 				"left_hits": [],
 				"right_hits": [],
