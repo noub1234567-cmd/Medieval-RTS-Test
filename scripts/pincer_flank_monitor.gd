@@ -45,7 +45,8 @@ func get_attack_damage_multiplier(attacker: Node, target: Node) -> float:
 		return 1.0
 	if record.get("boosted_cavalry", {}).has(attacker):
 		return 1.0
-	if not _is_flank_or_rear_hit(attacker, target):
+	var reference_facing:Vector2=record.get("target_facing",Vector2.ZERO)
+	if not _is_flank_or_rear_hit(attacker, target, reference_facing):
 		return 1.0
 	return 1.35
 
@@ -61,6 +62,7 @@ func record_hit(attacker: Node, target: Node) -> Dictionary:
 		if not _pending_by_target.has(target):
 			_pending_by_target[target] = {
 				"elapsed": 0.0,
+				"target_facing": (target.get("facing_direction") as Vector2).normalized(),
 				"infantry_hits": [],
 				"left_hits": [],
 				"right_hits": [],
@@ -74,7 +76,8 @@ func record_hit(attacker: Node, target: Node) -> Dictionary:
 	if not _wing_by_unit.has(attacker) or not _pending_by_target.has(target):
 		return _empty_result()
 	var record: Dictionary = _pending_by_target[target]
-	if float(record.get("elapsed", TRIGGER_WINDOW + 1.0)) > TRIGGER_WINDOW or not _is_flank_or_rear_hit(attacker, target):
+	var reference_facing:Vector2=record.get("target_facing",Vector2.ZERO)
+	if float(record.get("elapsed", TRIGGER_WINDOW + 1.0)) > TRIGGER_WINDOW or not _is_flank_or_rear_hit(attacker, target, reference_facing):
 		return _empty_result()
 	var wing := str(_wing_by_unit[attacker])
 	var hit_key := "left_hits" if wing == "left" else "right_hits"
@@ -135,10 +138,12 @@ func _is_front_hit(attacker: Node2D, target: Node2D) -> bool:
 	return facing.normalized().dot(direction_to_attacker) >= FRONT_DOT_MINIMUM
 
 
-func _is_flank_or_rear_hit(attacker: Node2D, target: Node2D) -> bool:
-	if not bool(target.get("has_facing_order")):
-		return false
-	var facing: Vector2 = target.get("facing_direction")
+func _is_flank_or_rear_hit(attacker: Node2D, target: Node2D, reference_facing:Vector2=Vector2.ZERO) -> bool:
+	var facing:=reference_facing
+	if facing.length()<0.1:
+		if not bool(target.get("has_facing_order")):
+			return false
+		facing=target.get("facing_direction")
 	if facing.length() < 0.1:
 		return false
 	var direction_to_attacker := (attacker.position - target.position).normalized()
