@@ -7,6 +7,8 @@ on:
     paths:
       - "scripts/modifier_manager.gd"
       - "scripts/tactic_manager.gd"
+      - "scripts/shielded_advance_formation.gd"
+      - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
       - "scripts/tactic_definitions.gd"
@@ -68,6 +70,9 @@ jobs:
       - name: Run Tactic Definitions tests
         run: godot --headless --path . --script tests/test_tactic_definitions.gd
 
+      - name: Run Shielded Advance Formation tests
+        run: godot --headless --path . --script tests/test_shielded_advance_formation.gd
+
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd
 
@@ -107,4 +112,4 @@ jobs:
       - name: Run Soldier Role IDs tests
         run: godot --headless --path . --script tests/test_soldier_role_ids.gd
 
-# This workflow validates all 16 tactic definitions, the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith integration, General foundation, and explicit soldier role IDs.
+# This workflow validates all 16 tactic definitions, Shielded Advance formation assembly and effects, the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith integration, General foundation, and explicit soldier role IDs.
