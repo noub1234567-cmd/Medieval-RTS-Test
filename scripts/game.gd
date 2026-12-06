@@ -37,6 +37,7 @@ var add_selection_mode_button:Button=null
 var add_selection_mode:=false
 var shielded_advance_target_mode:=false
 var pending_shielded_advance:Dictionary={}
+var next_formation_group_id:=1
 var active_shield_units:Array[Node2D]=[]
 var siege_tower_load_button:Button=null
 var siege_tower_unload_button:Button=null
@@ -864,15 +865,20 @@ func issue_shielded_advance(target_pos:Vector2)->void:
 	center/=float(all_units.size())
 	var forward:Vector2=(target_pos-center).normalized()
 	if forward.length()<0.1:forward=Vector2.RIGHT
-	var shield_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,shields.size(),22.0)
-	var ranged_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,ranged.size(),62.0)
+	# Match each soldier to the nearest lateral slot order so paths do not cross unnecessarily.
+	shields=ShieldedAdvanceFormationScript.sort_units_for_row(shields,forward)
+	ranged=ShieldedAdvanceFormationScript.sort_units_for_row(ranged,forward)
+	var shield_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,shields.size(),24.0)
+	var ranged_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,ranged.size(),66.0)
 	var destinations:Dictionary={}
+	var formation_group_id:=next_formation_group_id
+	next_formation_group_id+=1
 	for index in range(shields.size()):
 		shields[index].set_shield_wall_active(true)
-		shields[index].move_to(shield_slots[index],false)
+		shields[index].move_to_formation(shield_slots[index],formation_group_id)
 		destinations[shields[index]]=shields[index].destination
 	for index in range(ranged.size()):
-		ranged[index].move_to(ranged_slots[index],false)
+		ranged[index].move_to_formation(ranged_slots[index],formation_group_id)
 		destinations[ranged[index]]=ranged[index].destination
 	pending_shielded_advance={
 		"shields":shields.duplicate(),
@@ -895,12 +901,14 @@ func process_pending_shielded_advance(delta:float)->void:
 	var forward:Vector2=pending_shielded_advance.get("forward",Vector2.RIGHT)
 	for unit in participants:
 		if not is_instance_valid(unit) or unit.health<=0 or not destinations.has(unit) or unit.destination.distance_to(destinations[unit])>1.0:
+			for participant in participants:
+				if is_instance_valid(participant):participant.formation_group_id=-1
 			for shield in shields:
 				if is_instance_valid(shield):shield.set_shield_wall_active(false)
 			pending_shielded_advance.clear()
 			help_label.text="Shielded Advance cancelled because a participant was lost or received another order."
 			return
-	if ShieldedAdvanceFormationScript.row_has_arrived(shields,destinations) and ShieldedAdvanceFormationScript.row_has_arrived(ranged,destinations) and ShieldedAdvanceFormationScript.shield_row_is_forward(shields,ranged,forward):
+	if ShieldedAdvanceFormationScript.row_is_organized(shields,destinations,forward) and ShieldedAdvanceFormationScript.row_is_organized(ranged,destinations,forward) and ShieldedAdvanceFormationScript.shield_row_is_forward(shields,ranged,forward):
 		var definition:Dictionary=TacticDefinitionsScript.get_definition("shielded_advance")
 		var modifiers_by_unit:Dictionary={}
 		var ranged_bonus:Dictionary={
@@ -918,6 +926,8 @@ func process_pending_shielded_advance(delta:float)->void:
 		refresh_shielded_advance_button()
 		return
 	if float(pending_shielded_advance["elapsed"])>=30.0:
+		for participant in participants:
+			if is_instance_valid(participant):participant.formation_group_id=-1
 		for shield in shields:
 			if is_instance_valid(shield):shield.set_shield_wall_active(false)
 		pending_shielded_advance.clear()
