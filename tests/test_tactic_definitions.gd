@@ -89,6 +89,11 @@ func _run_tests() -> void:
 			assert(effect.has("value"))
 			assert(bool(effect.get("permanent", false)))
 
+	# Shielded Advance starts with two large shield bearers and two ranged units.
+	var shielded := Definitions.get_definition("shielded_advance")
+	assert(int(shielded["required_groups"][0].get("minimum_total", 1)) == 2)
+	assert(int(shielded["required_groups"][1].get("minimum_total", 1)) == 2)
+
 	# Tactic 8 uses the attacking Guard Tower, not the non-attacking Watchtower.
 	var tower_defense := Definitions.get_definition("tower_support_defense")
 	assert(str(tower_defense["trigger"]).contains("friendly_guard_tower_attack_range"))
