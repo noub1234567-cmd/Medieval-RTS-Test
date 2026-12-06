@@ -1450,14 +1450,27 @@ func attack_or_move(target_pos:Vector2) -> void:
 					best_distance=d
 					enemy=structure
 	if enemy!=null:
+		if not pending_pincer_flank.is_empty():
+			var pending_members:Array=pending_pincer_flank.get("participants",[])
+			for selected_unit in selected:
+				if pending_members.has(selected_unit):
+					cancel_pincer_flank()
+					break
+		if not active_pincer_flank.is_empty():
+			if enemy==active_pincer_flank.get("target"):
+				var central_units:Array=active_pincer_flank.get("center",[])
+				for central_unit in selected:
+					if central_units.has(central_unit) and is_instance_valid(central_unit):
+						central_unit.attack_target(enemy)
+				help_label.text="Central infantry are assigned first; the cavalry wings will follow after the opening hit."
+				return
+			cancel_pincer_flank()
 		var attackable:=false
 		for soldier in selected:
 			if is_instance_valid(soldier) and soldier.soldier_data!=null and soldier.soldier_data.unit_id!="medic":
 				soldier.attack_target(enemy)
 				attackable=true
 		if attackable:
-			if not active_pincer_flank.is_empty() and enemy!=active_pincer_flank.get("target"):
-				cancel_pincer_flank()
 			help_label.text="Attack order issued!"
 		else:
 			for medic in selected:
