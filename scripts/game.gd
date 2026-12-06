@@ -2942,6 +2942,15 @@ func beacon_ignited(_beacon:Node2D,enemy_count_detected:int)->void:
 	if is_instance_valid(help_label):
 		help_label.text="BEACON LIT: %d enemy unit(s) near — nearby towers and wall weapons fire faster!" % enemy_count_detected
 
+func pour_boiling_oil(wall:Node2D)->void:
+	if not is_instance_valid(wall):return
+	if wall.pour_oil():
+		help_label.text="Boiling oil poured!"
+	else:
+		help_label.text="Boiling oil is recharging"
+	close_building_action_window()
+	open_building_action_window()
+
 func install_wall_attachment(wall:Node2D,kind:String)->void:
 	if not is_instance_valid(wall) or wall.building_type!="Wall" or not wall.is_complete or wall.wall_attachment!="":return
 	var cost:Dictionary=WALL_ATTACHMENT_COSTS.get(kind,{})
@@ -2959,7 +2968,8 @@ func install_wall_attachment(wall:Node2D,kind:String)->void:
 const WALL_ATTACHMENT_COSTS:={
 	"arrow_slit":{"wood":30,"gold":15},
 	"ballista":{"wood":80,"gold":50,"stone":30},
-	"walkway":{"wood":40,"gold":10}
+	"walkway":{"wood":40,"gold":10},
+	"boiling_oil":{"wood":60,"gold":40,"stone":20}
 }
 
 func watchtower_alert(tower:Node2D, enemy_count_detected:int)->void:
@@ -3899,8 +3909,15 @@ func open_building_action_window()->void:
 				attachment_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 				attachment_label.text="Fitted: %s" % b.WALL_ATTACHMENTS[b.wall_attachment]["label"]
 				v.add_child(attachment_label)
+				if b.wall_attachment=="boiling_oil":
+					var oil_button:=Button.new()
+					oil_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+					oil_button.disabled=b.oil_cooldown>0.0
+					oil_button.text="Pour Boiling Oil" if b.oil_cooldown<=0.0 else "Recharging: %ds" % int(ceil(b.oil_cooldown))
+					oil_button.pressed.connect(pour_boiling_oil.bind(b))
+					v.add_child(oil_button)
 			elif not b.is_gate:
-				for kind in ["arrow_slit","ballista","walkway"]:
+				for kind in ["arrow_slit","ballista","walkway","boiling_oil"]:
 					var cost_text:=""
 					for key in WALL_ATTACHMENT_COSTS[kind]:cost_text+="%d %s, " % [WALL_ATTACHMENT_COSTS[kind][key],str(key).capitalize()]
 					var attach_button:=Button.new()

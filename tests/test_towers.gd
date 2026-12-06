@@ -92,5 +92,20 @@ func _initialize()->void:
 	var victim:Node2D=make_enemy(game,slit_wall.position+Vector2(120,0))
 	await create_timer(1.8).timeout
 	if victim.health>=victim.max_health:return fail("Arrow Slit must shoot enemies")
+	# Boiling oil: manual, short range, then recharges.
+	var oil_wall:Node2D=place(game,"Wall",base+Vector2(-400,-500))
+	if oil_wall==null:return fail("oil wall placement")
+	game.install_wall_attachment(oil_wall,"boiling_oil")
+	if oil_wall.wall_attachment!="boiling_oil":return fail("Boiling Oil installs")
+	var near_foe:Node2D=make_enemy(game,oil_wall.position+Vector2(40,0))
+	var far_foe:Node2D=make_enemy(game,oil_wall.position+Vector2(300,0))
+	if not oil_wall.pour_oil():return fail("pouring oil")
+	if near_foe.health>=near_foe.max_health:return fail("oil must scald nearby enemies")
+	if far_foe.health<far_foe.max_health:return fail("oil must not reach distant enemies")
+	if near_foe.slow_timer<=0.0:return fail("oil must slow")
+	if oil_wall.pour_oil():return fail("oil must need recharging")
+	var hp_after_pour:int=near_foe.health
+	await create_timer(1.2).timeout
+	if near_foe.health>=hp_after_pour:return fail("oil pool must keep burning")
 	print("Tower tests: PASS")
 	quit(0)

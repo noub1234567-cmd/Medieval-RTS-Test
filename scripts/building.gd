@@ -79,8 +79,15 @@ const BEACON_COOLDOWN:=45.0
 const WALL_ATTACHMENTS:={
 	"arrow_slit":{"label":"Arrow Slit","range":200.0,"damage":8,"cooldown":1.2},
 	"ballista":{"label":"Wall Ballista","range":320.0,"damage":45,"cooldown":3.0},
-	"walkway":{"label":"Guard Walkway"}
+	"walkway":{"label":"Guard Walkway"},
+	"boiling_oil":{"label":"Boiling Oil"}
 }
+const OilPoolScript:=preload("res://scripts/oil_pool.gd")
+const OIL_RADIUS:=70.0
+const OIL_INITIAL_DAMAGE:=40
+const OIL_SIEGE_MULTIPLIER:=2.0
+const OIL_RECHARGE:=25.0
+var oil_cooldown:float=0.0
 var alarm_timer:float=0.0
 var beacon_cooldown:float=0.0
 var beacon_active_timer:float=0.0
@@ -477,6 +484,7 @@ var watchtower_alert_timer:=0.0
 func _process(delta:float)->void:
 	process_gate(delta)
 	alarm_timer=maxf(0.0,alarm_timer-delta)
+	oil_cooldown=maxf(0.0,oil_cooldown-delta)
 	if is_instance_valid(production_worker) and (production_worker.health<=0 or production_worker.production_target_building!=self):
 		production_worker=null
 	if not is_complete or team!=0:return
@@ -600,6 +608,26 @@ func process_wall_defense(delta:float,parent:Node)->void:
 			break
 	attack_timer=cooldown
 
+# Manual defense: scalds everything hostile at the foot of the wall, then leaves a burning pool.
+func pour_oil()->bool:
+	if building_type!="Wall" or wall_attachment!="boiling_oil" or not is_complete or health<=0 or oil_cooldown>0.0:return false
+	var parent:=get_parent()
+	if parent==null or parent.get("units")==null:return false
+	for unit in parent.units:
+		if is_instance_valid(unit) and unit.team!=team and unit.health>0 and not unit.sheltered and position.distance_to(unit.position)<=OIL_RADIUS:
+			var multiplier:=OIL_SIEGE_MULTIPLIER if unit.soldier_data!=null and unit.soldier_data.unit_class=="siege" else 1.0
+			unit.take_damage(roundi(float(OIL_INITIAL_DAMAGE)*multiplier))
+			unit.slow_timer=0.8
+			unit.slow_factor=0.6
+	var pool:=Node2D.new()
+	pool.set_script(OilPoolScript)
+	pool.team=team
+	pool.radius=OIL_RADIUS
+	pool.position=position
+	parent.add_child(pool)
+	oil_cooldown=OIL_RECHARGE
+	return true
+
 func set_wall_attachment(kind:String)->void:
 	if building_type!="Wall" or not WALL_ATTACHMENTS.has(kind) or wall_attachment!="":return
 	wall_attachment=kind
@@ -609,6 +637,9 @@ func set_wall_attachment(kind:String)->void:
 	if kind=="arrow_slit":
 		marker.polygon=PackedVector2Array([Vector2(-3,-12),Vector2(3,-12),Vector2(3,-2),Vector2(-3,-2)])
 		marker.color=Color(0.1,0.1,0.1,0.95)
+	elif kind=="boiling_oil":
+		marker.polygon=PackedVector2Array([Vector2(-7,-14),Vector2(0,-17),Vector2(7,-14),Vector2(7,-6),Vector2(0,-3),Vector2(-7,-6)])
+		marker.color=Color(0.85,0.4,0.1,0.98)
 	elif kind=="ballista":
 		marker.polygon=PackedVector2Array([Vector2(0,-16),Vector2(8,-4),Vector2(-8,-4)])
 		marker.color=Color(0.65,0.45,0.2,0.98)

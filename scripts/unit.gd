@@ -642,11 +642,14 @@ func update_health_bar()->void:
 var shield_refacing_timer:=0.0
 var terrain_check_timer:=0.0
 var stunned_timer:=0.0
+var slow_timer:=0.0
+var slow_factor:=1.0
 var terrain_speed_multiplier:=1.0
 var terrain_harmed:=false
 var terrain_damage_accumulator:=0.0
 
 func update_terrain_effect(delta:float)->void:
+	slow_timer=maxf(0.0,slow_timer-delta)
 	var parent=get_parent()
 	if parent==null or not parent.has_method("get_terrain_effect"):return
 	terrain_check_timer-=delta
@@ -949,7 +952,7 @@ func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
 	if steer.length()>0.01:
 		move_direction=(move_direction+steer*0.5).normalized()
 	var distance_before_move:=position.distance_to(waypoint)
-	var step_length:=minf(speed*terrain_speed_multiplier*delta,direction.length())
+	var step_length:=minf(speed*terrain_speed_multiplier*(slow_factor if slow_timer>0.0 else 1.0)*delta,direction.length())
 	position+=move_direction*step_length
 	push_out_of_obstacles(parent,move_direction,step_length)
 	if position.distance_to(waypoint)<distance_before_move-0.5:
