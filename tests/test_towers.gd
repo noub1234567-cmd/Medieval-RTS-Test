@@ -38,6 +38,7 @@ func _initialize()->void:
 	root.add_child(game)
 	await process_frame
 	game.enemy_enabled=false
+	game.player_auto_attack=false
 	# Remove the scenario's own enemy units so only the test units are targets.
 	for existing in game.units.duplicate():
 		if is_instance_valid(existing) and existing.team==1:

@@ -35,6 +35,7 @@ func _initialize()->void:
 	root.add_child(game)
 	await process_frame
 	game.enemy_enabled=false
+	game.player_auto_attack=false
 	var base:Vector2=game.grid_to_screen(Vector2i(20,20))
 	var spike:Node2D=place(game,"Spike Trap",base)
 	var pit:Node2D=place(game,"Pit Trap",base+Vector2(200,0))

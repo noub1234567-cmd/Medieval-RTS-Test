@@ -625,7 +625,7 @@ func return_from_auto_engagement()->void:
 
 func auto_acquire_enemy()->void:
 	var parent=get_parent()
-	if parent==null or not bool(parent.get("player_auto_attack")):return
+	if parent==null or parent.get("player_auto_attack")!=true:return
 	if auto_engaged and target==null:
 		return_from_auto_engagement()
 		return
