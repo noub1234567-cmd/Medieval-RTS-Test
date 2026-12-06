@@ -3,9 +3,11 @@ name: Modifier Manager Tests
 on:
   workflow_dispatch:
   push:
-    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1]
+    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation]
     paths:
       - "scripts/modifier_manager.gd"
+      - "scripts/tactic_manager.gd"
+      - "tests/test_tactic_manager.gd"
       - "scripts/unit.gd"
       - "scripts/soldier_data.gd"
       - "tests/test_modifier_manager.gd"
@@ -56,6 +58,9 @@ jobs:
           sudo chmod +x /usr/local/bin/godot
           godot --version
 
+      - name: Run Tactic Manager Foundation tests
+        run: godot --headless --path . --script tests/test_tactic_manager.gd
+
       - name: Run Modifier Manager tests
         run: godot --headless --path . --script tests/test_modifier_manager.gd
 
@@ -89,4 +94,4 @@ jobs:
       - name: Run Soldier Role IDs tests
         run: godot --headless --path . --script tests/test_soldier_role_ids.gd
 
-# This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, isolated General foundation, and explicit soldier role IDs.
+# This workflow validates the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith integration, General foundation, and explicit soldier role IDs.
