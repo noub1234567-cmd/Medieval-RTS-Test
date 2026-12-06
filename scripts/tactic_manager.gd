@@ -38,18 +38,19 @@ func start_tactic(
 			return false
 		if unit.get("soldier_data") == null:
 			return false
-		if not unit.has_method("add_unit_modifier") or not unit.has_method("remove_unit_modifier"):
-			return false
-		if not modifiers_by_unit.has(unit):
-			return false
-		var unit_modifiers: Variant = modifiers_by_unit[unit]
-		if not (unit_modifiers is Dictionary) or unit_modifiers.is_empty():
-			return false
+		if modifiers_by_unit.has(unit):
+			if not unit.has_method("add_unit_modifier") or not unit.has_method("remove_unit_modifier"):
+				return false
+			var unit_modifiers: Variant = modifiers_by_unit[unit]
+			if not (unit_modifiers is Dictionary) or unit_modifiers.is_empty():
+				return false
 
 	var source_id := "tactic:%s:%d" % [normalized_id, team_id]
 	var applied: Array[Node] = []
 	var modifier_ids: Dictionary = {}
 	for unit in participants:
+		if not modifiers_by_unit.has(unit):
+			continue
 		var modifier_id := "%s:%d" % [source_id, unit.get_instance_id()]
 		if not bool(unit.call("add_unit_modifier", modifier_id, source_id, modifiers_by_unit[unit])):
 			for applied_unit in applied:
@@ -88,9 +89,8 @@ func start_tactic_with_requirements(
 	var participants: Array = validation.get("participants", [])
 	var participant_modifiers: Dictionary = {}
 	for unit in participants:
-		if not modifiers_by_unit.has(unit):
-			return false
-		participant_modifiers[unit] = modifiers_by_unit[unit]
+		if modifiers_by_unit.has(unit):
+			participant_modifiers[unit] = modifiers_by_unit[unit]
 
 	return start_tactic(tactic_id, team_id, participants, duration, participant_modifiers)
 
