@@ -487,7 +487,10 @@ func _process(delta:float)->void:
 	oil_cooldown=maxf(0.0,oil_cooldown-delta)
 	if is_instance_valid(production_worker) and (production_worker.health<=0 or production_worker.production_target_building!=self):
 		production_worker=null
-	if not is_complete or team!=0:return
+	if not is_complete:return
+	if team!=0:
+		process_enemy_tower(delta)
+		return
 	var parent=get_parent()
 	if building_type=="Watchtower":
 		watchtower_alert_timer=max(0.0,watchtower_alert_timer-delta)
@@ -544,6 +547,31 @@ func _process(delta:float)->void:
 			projectile.splash_radius=60.0
 		parent.add_child(projectile)
 		attack_timer=get_effective_cooldown(attack_cooldown)
+
+# The AI's Guard Towers shoot the player's units like the player's own Guard Tower does.
+func process_enemy_tower(delta:float)->void:
+	if building_type!="Enemy Guard Tower":return
+	attack_timer=maxf(0.0,attack_timer-delta)
+	if attack_timer>0.0:return
+	var parent:=get_parent()
+	if parent==null or parent.get("units")==null:return
+	var target:Node2D=null
+	var nearest:=attack_range
+	for u in parent.units:
+		if is_instance_valid(u) and u.team==0 and u.health>0 and not u.sheltered:
+			var d:=position.distance_to(u.position)
+			if d<nearest:
+				nearest=d
+				target=u
+	if target==null:return
+	var projectile:=Node2D.new()
+	projectile.set_script(ProjectileScript)
+	projectile.target=target
+	projectile.damage=attack_damage
+	projectile.attacker_team=team
+	projectile.position=position+Vector2(0,-24)
+	parent.add_child(projectile)
+	attack_timer=attack_cooldown
 
 func process_beacon(delta:float,parent:Node)->void:
 	beacon_cooldown=maxf(0.0,beacon_cooldown-delta)

@@ -5,6 +5,7 @@ const GRID := Vector2i(40, 40)
 const TILE_W := 64.0
 const TILE_H := 32.0
 const UnitScene := preload("res://scenes/unit.tscn")
+const EnemyAIScript := preload("res://scripts/enemy_ai.gd")
 const OverlayScene := preload("res://scenes/selection_overlay.tscn")
 const BuildingScript := preload("res://scripts/building.gd")
 const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
@@ -2781,7 +2782,7 @@ func player_unit_died(unit:Node2D)->void:
 
 func enemy_unit_died(unit:Node2D)->void:
 	if unit!=null and unit.team==1:
-		enemy_population=max(0,enemy_population-1)
+		enemy_population=max(0,enemy_population-maxi(1,unit.population_cost))
 
 func player_building_destroyed(b:Node2D)->void:
 	# Buildings destroyed in combat must give back the capacity they provided.
@@ -3145,14 +3146,14 @@ func create_enemy_building(building_name:String, pos:Vector2) -> void:
 	structure.set_script(BuildingScript)
 	structure.team=1
 	structure.building_type=building_name
-	structure.max_health=500 if building_name=="Enemy Town Center" else 300
+	structure.max_health=int(EnemyAIScript.CATALOG[building_name]["hp"]) if EnemyAIScript.CATALOG.has(building_name) else 500 if building_name=="Enemy Town Center" else 300
 	structure.health=structure.max_health
 	structure.name=building_name
 	structure.position=pos
 	var shape:=Polygon2D.new()
 	shape.name="Polygon2D"
 	shape.polygon=PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
-	shape.color=Color(0.72,0.24,0.18)
+	shape.color=EnemyAIScript.COLORS.get(building_name,Color(0.72,0.24,0.18))
 	structure.add_child(shape)
 	var label:=Label.new()
 	label.text=building_name
@@ -3162,34 +3163,11 @@ func create_enemy_building(building_name:String, pos:Vector2) -> void:
 	add_child(structure)
 	enemy_buildings.append(structure)
 
+var enemy_ai:=EnemyAIScript.new()
+
 func enemy_ai_step() -> void:
 	if not enemy_enabled:return
-	# Basic resource gathering, expansion, and periodic recruitment.
-	enemy_resources.food+=18
-	enemy_resources.gold+=8
-	enemy_resources.wood+=12
-	if enemy_buildings.size()<5 and enemy_resources.wood>=100 and enemy_resources.gold>=40:
-		enemy_resources.wood-=100
-		enemy_resources.gold-=40
-		create_enemy_building("Enemy Farm", grid_to_screen(Vector2i(27+enemy_buildings.size()%3,30+enemy_buildings.size()/3)))
-	if enemy_population_cap<14 and enemy_resources.wood>=100 and enemy_resources.gold>=50:
-		enemy_resources.wood-=100
-		enemy_resources.gold-=50
-		enemy_population_cap+=4
-		create_enemy_building("Enemy House",grid_to_screen(Vector2i(30,26+enemy_buildings.size()%4)))
-	if enemy_population<enemy_population_cap and enemy_resources.food>=45 and enemy_resources.gold>=20 and enemy_has_barracks():
-		enemy_resources.food-=45
-		enemy_resources.gold-=20
-		enemy_population+=1
-		var soldier:Node2D=UnitScene.instantiate()
-		add_child(soldier)
-		soldier.set_team(1)
-		soldier.position=grid_to_screen(Vector2i(25,27))+Vector2(20*enemy_population%60,16)
-		units.append(soldier)
-		if enemy_population>=10 and enemy_buildings.size()<7 and enemy_resources.wood>=150 and enemy_resources.gold>=70:
-			enemy_resources.wood-=150
-			enemy_resources.gold-=70
-			create_enemy_building("Enemy Barracks",grid_to_screen(Vector2i(30,29)))
+	enemy_ai.step(self)
 	update_status()
 
 func enemy_has_barracks() -> bool:
@@ -3203,7 +3181,7 @@ func begin_enemy_attack() -> void:
 	for u in units:
 		if is_instance_valid(u) and u.team==1 and u.health>0:
 			squad.append(u)
-	var required:int = min(3+enemy_attack_level,6)
+	var required:int=EnemyAIScript.squad_size_for(enemy_attack_level)
 	if squad.size()<required: return
 	enemy_attack_group=squad
 	enemy_attack_active=true
@@ -3213,10 +3191,7 @@ func begin_enemy_attack() -> void:
 	for i in range(squad.size()): squad[i].move_to(muster+Vector2((i%3)*22,(i/3)*20))
 	await get_tree().create_timer(3.0).timeout
 	if not is_inside_tree() or not enemy_attack_active: return
-	var target_structure:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.health>0:
-			if target_structure==null or b.building_type=="Barracks": target_structure=b
+	var target_structure:Node2D=EnemyAIScript.pick_attack_target(self)
 	if target_structure!=null:
 		for soldier in enemy_attack_group:
 			if is_instance_valid(soldier) and soldier.health>0: soldier.attack_target(target_structure)

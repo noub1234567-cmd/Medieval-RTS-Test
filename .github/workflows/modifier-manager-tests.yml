@@ -101,4 +101,7 @@ jobs:
       - name: Run Scout tests
         run: godot --headless --path . --script tests/test_scout.gd
 
+      - name: Run Enemy AI tests
+        run: godot --headless --path . --script tests/test_enemy_ai.gd
+
 # This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, isolated General foundation, and explicit soldier role IDs.
