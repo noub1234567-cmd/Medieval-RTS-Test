@@ -32,8 +32,8 @@ const TACTICS: Dictionary = {
 		"type": "offensive",
 		"required_groups": [
 			{"group_id": "infantry_center", "any_role_ids": ["light_infantry", "heavy_infantry", "spearman"], "minimum_total": 2},
-			{"group_id": "left_cavalry_wing", "any_role_ids": ["light_cavalry", "heavy_cavalry"], "minimum_total": 2},
-			{"group_id": "right_cavalry_wing", "any_role_ids": ["light_cavalry", "heavy_cavalry"], "minimum_total": 2}
+			{"group_id": "left_cavalry_wing", "shared_pool_id": "pincer_cavalry", "any_role_ids": ["light_cavalry", "heavy_cavalry"], "minimum_total": 2},
+			{"group_id": "right_cavalry_wing", "shared_pool_id": "pincer_cavalry", "any_role_ids": ["light_cavalry", "heavy_cavalry"], "minimum_total": 2}
 		],
 		"trigger": "at_least_two_center_infantry_units_engage_one_enemy_then_at_least_two_cavalry_from_each_wing_hit_that_same_enemy_from_flank_or_rear_within_4_seconds",
 		"trigger_window": 4.0,
