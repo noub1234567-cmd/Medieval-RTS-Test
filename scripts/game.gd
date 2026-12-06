@@ -824,7 +824,7 @@ func refresh_shielded_advance_button()->void:
 	for unit in selected:
 		if active_shielded_formation.get("participants",[]).has(unit):
 			selected_has_active_member=true
-	shielded_advance_button.visible=has_valid_selection or (shielded_advance_enabled and selected_has_active_member)
+	shielded_advance_button.visible=has_valid_selection or shielded_advance_enabled
 	if shielded_advance_target_mode:
 		shielded_advance_button.text="Shielded Advance: SELECT POINT"
 	else:
@@ -892,10 +892,14 @@ func issue_shielded_advance(target_pos:Vector2)->void:
 	all_units.append_array(ranged)
 	var formation_group_id:=next_formation_group_id
 	next_formation_group_id+=1
+	var formation_center:=Vector2.ZERO
+	for unit in all_units:formation_center+=unit.position
+	formation_center/=float(all_units.size())
+	var initial_forward:Vector2=(target_pos-formation_center).normalized()
+	if initial_forward.length()<0.1:initial_forward=Vector2.RIGHT
 	var destinations:=issue_shielded_formation_move(target_pos,shields,ranged,formation_group_id)
 	if destinations.is_empty():
-		shielded_advance_enabled=false
-		refresh_shielded_advance_button()
+		disable_shielded_advance()
 		return
 	active_shielded_formation={
 		"shields":shields.duplicate(),
@@ -909,7 +913,7 @@ func issue_shielded_advance(target_pos:Vector2)->void:
 		"ranged":ranged.duplicate(),
 		"participants":all_units.duplicate(),
 		"destinations":destinations,
-		"forward":(target_pos-(all_units.reduce(func(sum,u): return sum+u.position,Vector2.ZERO)/float(all_units.size()))).normalized(),
+		"forward":initial_forward,
 		"elapsed":0.0
 	}
 	help_label.text="Shielded Advance order issued: shield bearers leading, ranged units behind."
@@ -966,10 +970,11 @@ func process_pending_shielded_advance(delta:float)->void:
 		if not is_instance_valid(unit) or unit.health<=0 or not destinations.has(unit) or unit.destination.distance_to(destinations[unit])>1.0:
 			for participant in participants:
 				if is_instance_valid(participant):participant.formation_group_id=-1
-			for shield in shields:
-				if is_instance_valid(shield):shield.set_shield_wall_active(false)
 			pending_shielded_advance.clear()
+			active_shielded_formation.clear()
+			shielded_advance_enabled=false
 			help_label.text="Shielded Advance cancelled because a participant was lost or received another order."
+			refresh_shielded_advance_button()
 			return
 	if ShieldedAdvanceFormationScript.row_is_organized(shields,destinations,forward) and ShieldedAdvanceFormationScript.row_is_organized(ranged,destinations,forward) and ShieldedAdvanceFormationScript.shield_row_is_forward(shields,ranged,forward):
 		var definition:Dictionary=TacticDefinitionsScript.get_definition("shielded_advance")
