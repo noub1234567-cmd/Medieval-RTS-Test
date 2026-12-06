@@ -35,7 +35,9 @@ func _make_unit(team_id: int, data: Resource) -> Node:
 
 func _run_tests() -> void:
 	var shield = _make_unit(0, SHIELD_DATA)
+	var second_shield = _make_unit(0, SHIELD_DATA)
 	var archer = _make_unit(0, ARCHER_DATA)
+	var second_archer = _make_unit(0, ARCHER_DATA)
 	var spearman = _make_unit(0, SPEARMAN_DATA)
 	var light_infantry = _make_unit(0, LIGHT_INFANTRY_DATA)
 	var heavy_infantry = _make_unit(0, HEAVY_INFANTRY_DATA)
@@ -44,10 +46,11 @@ func _run_tests() -> void:
 	await process_frame
 
 	var shielded = Definitions.get_definition("shielded_advance")
-	var result = Validator.validate(shielded, [shield, archer], 0)
-	_check(result.valid and result.participants.size() == 2, "match all required groups")
-	_check(not Validator.validate(shielded, [archer], 0).valid, "reject missing shield bearer group")
-	_check(not Validator.validate(shielded, [shield, enemy_archer], 0).valid, "reject enemy-team units")
+	var result = Validator.validate(shielded, [shield, second_shield, archer, second_archer], 0)
+	_check(result.valid and result.participants.size() == 4, "accept minimum two shields and two ranged units")
+	_check(not Validator.validate(shielded, [shield, archer, second_archer], 0).valid, "reject composition with only one shield bearer")
+	_check(not Validator.validate(shielded, [shield, second_shield, archer], 0).valid, "reject composition with only one ranged unit")
+	_check(not Validator.validate(shielded, [shield, second_shield, archer, enemy_archer], 0).valid, "reject enemy-team units")
 
 	var ambush = Definitions.get_definition("ambush_cover")
 	result = Validator.validate(ambush, [archer, light_infantry], 0)
@@ -63,8 +66,8 @@ func _run_tests() -> void:
 	heavy_infantry.health = 0
 	_check(not Validator.validate(flank, [shield, heavy_infantry, cavalry], 0).valid, "ignore dead units")
 
-	var duplicated = Validator.validate(shielded, [shield, archer, archer], 0)
-	_check(duplicated.valid and duplicated.participants.size() == 2, "deduplicate repeated unit references")
+	var duplicated = Validator.validate(shielded, [shield, shield, archer, archer], 0)
+	_check(not duplicated.valid, "duplicate references cannot satisfy minimum unit counts")
 
 	if failed:
 		print("Tactic Requirement Validator tests: FAIL")
