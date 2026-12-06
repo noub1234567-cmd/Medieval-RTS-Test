@@ -46,8 +46,20 @@ func _run_tests() -> void:
 	shield_a.moving = true
 	_check(not Formation.row_has_arrived(shield_units, destinations), "reject a row while a participant is still moving")
 	shield_a.moving = false
+	_check(Formation.row_is_organized(shield_units,destinations,forward), "validate a straight, evenly spaced shield rank")
+	_check(Formation.row_is_organized(ranged_units,destinations,forward), "validate a straight, evenly spaced ranged rank")
 	_check(Formation.shield_row_is_forward(shield_units, ranged_units, forward, 20.0), "recognize shields positioned ahead of ranged units")
 	_check(not Formation.shield_row_is_forward(ranged_units, shield_units, forward, 20.0), "reject reversed formation order")
+	var unordered_units:Array=Formation.sort_units_for_row([shield_b,shield_a],forward)
+	_check(unordered_units[0]==shield_a and unordered_units[1]==shield_b, "sort soldiers into stable lateral slot order")
+	shield_b.position.y+=18.0
+	_check(not Formation.row_is_organized(shield_units,destinations,forward), "reject a scattered shield rank")
+	shield_b.position.y-=18.0
+	shield_a.formation_group_id=7
+	shield_b.formation_group_id=7
+	ranged_a.formation_group_id=8
+	_check(shield_a.is_same_formation_unit(shield_b), "identify members of the same formation")
+	_check(not shield_a.is_same_formation_unit(ranged_a), "keep different formations independent")
 	shield_a.queue_free()
 	shield_b.queue_free()
 	ranged_a.queue_free()
