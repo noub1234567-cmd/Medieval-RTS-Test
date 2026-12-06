@@ -7,6 +7,8 @@ on:
     paths:
       - "scripts/modifier_manager.gd"
       - "scripts/tactic_manager.gd"
+      - "scripts/tactic_requirement_validator.gd"
+      - "tests/test_tactic_requirement_validator.gd"
       - "scripts/tactic_definitions.gd"
       - "tests/test_tactic_definitions.gd"
       - "tests/test_tactic_manager.gd"
@@ -68,6 +70,9 @@ jobs:
 
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd
+
+      - name: Run Tactic Requirement Validator tests
+        run: godot --headless --path . --script tests/test_tactic_requirement_validator.gd
 
       - name: Run Modifier Manager tests
         run: godot --headless --path . --script tests/test_modifier_manager.gd
