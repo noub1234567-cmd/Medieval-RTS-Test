@@ -65,19 +65,19 @@ static func row_is_organized(units: Array, destinations: Dictionary, forward: Ve
 	var min_depth := INF
 	var max_depth := -INF
 	for unit in ordered:
-		var depth := unit.position.dot(direction)
+		var depth: float = unit.position.dot(direction)
 		min_depth = minf(min_depth, depth)
 		max_depth = maxf(max_depth, depth)
 	if max_depth - min_depth > row_depth_tolerance:
 		return false
 	var expected_spacing := 0.0
 	for index in range(ordered.size()):
-		var slot := destinations[ordered[index]]
+		var slot: Vector2 = destinations[ordered[index]]
 		if index == 0:
 			expected_spacing = absf((destinations[ordered[1]] - slot).dot(lateral))
 		else:
-			var previous := destinations[ordered[index - 1]]
-			var actual_spacing := (ordered[index].position - ordered[index - 1].position).dot(lateral)
+			var previous: Vector2 = destinations[ordered[index - 1]]
+			var actual_spacing: float = (ordered[index].position - ordered[index - 1].position).dot(lateral)
 			if actual_spacing <= 0.0 or absf(actual_spacing - expected_spacing) > spacing_tolerance:
 				return false
 	return true
