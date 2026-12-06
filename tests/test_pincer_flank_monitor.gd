@@ -38,10 +38,12 @@ func _run_tests() -> void:
 	_check(monitor.begin_formation(0, center, left, right), "accept minimum center and two-wing formation")
 	var first := monitor.record_hit(center[0], enemy)
 	_check(first.accepted and not first.completed, "start the four-second window after a front infantry hit")
+	var saved_left_position: Vector2 = left[0].position
+	left[0].position = Vector2(80, 0)
+	_check(monitor.get_attack_damage_multiplier(left[0], enemy) == 1.0, "reject a cavalry strike from the enemy front")
+	left[0].position = saved_left_position
 	_check(monitor.get_attack_damage_multiplier(left[0], enemy) == 1.35, "prepare the first cavalry strike bonus on the same target's flank")
 	_check(monitor.record_hit(left[0], other_enemy).accepted == false, "reject cavalry attacks against a different target")
-	var front_cavalry := _make_unit(0, Vector2(80, 0))
-	_check(monitor.get_attack_damage_multiplier(front_cavalry, enemy) == 1.0, "do not boost a cavalry attack from the enemy front")
 	var left_first := monitor.record_hit(left[0], enemy)
 	var left_second := monitor.record_hit(left[1], enemy)
 	var right_first := monitor.record_hit(right[0], enemy)
