@@ -58,20 +58,24 @@ func _run_tests() -> void:
 	_check(first.attack_damage == roundi(float(LIGHT_INFANTRY_DATA.attack_damage) * 1.20), "apply bonus to light infantry")
 	_check(second.attack_damage == roundi(float(ARCHER_DATA.attack_damage) * 1.20), "apply bonus to archer using its own base damage")
 	var shielded_definition = TacticDefinitionsScript.get_definition("shielded_advance")
+	var shielded_archer_bonus := {
+		"projectile_damage_taken_multiplier": {"mode": "multiplicative", "value": 0.35},
+		"attack_cooldown": {"mode": "multiplicative", "value": 1.0 / 1.15}
+	}
 	_check(manager.start_tactic_with_requirements("shielded_advance", shielded_definition, 0, [shield, second_shield, composition_archer, second_composition_archer], 10.0, {
-		shield: attack_bonus,
-		second_shield: attack_bonus,
-		composition_archer: attack_bonus,
-		second_composition_archer: attack_bonus
-	}), "validate composition before activating tactic")
+		composition_archer: shielded_archer_bonus,
+		second_composition_archer: shielded_archer_bonus
+	}), "activate tactic while reserving shield participants without direct stat effects")
+	_check(shield.attack_damage == SHIELD_DATA.attack_damage and second_shield.attack_damage == SHIELD_DATA.attack_damage, "keep shield bearers reserved without changing their attack stats")
+	_check(is_equal_approx(composition_archer.attack_cooldown, ARCHER_DATA.attack_cooldown / 1.15), "apply 15 percent faster ranged attack cadence")
+	composition_archer.take_damage(100, "projectile")
+	_check(composition_archer.health == ARCHER_DATA.max_health - 35, "reduce projectile damage taken by ranged participant to 35 percent")
 	_check(not manager.start_tactic_with_requirements("shielded_advance_incomplete", shielded_definition, 0, [shield, second_shield, composition_archer], 10.0, {
-		shield: attack_bonus,
-		second_shield: attack_bonus,
-		composition_archer: attack_bonus,
-		incomplete_archer: attack_bonus
+		composition_archer: shielded_archer_bonus
 	}), "reject tactic activation when required composition is incomplete")
 	_check(manager.cancel_tactic("shielded_advance", 0), "clean up validated tactic after activation test")
-	_check(not manager.is_unit_reserved(shield) and not manager.is_unit_reserved(second_shield) and not manager.is_unit_reserved(composition_archer) and not manager.is_unit_reserved(second_composition_archer), "release validated tactic participants after cleanup")
+	_check(is_equal_approx(composition_archer.attack_cooldown, ARCHER_DATA.attack_cooldown), "restore ranged attack cadence after tactic ends")
+	_check(not manager.is_unit_reserved(shield) and not manager.is_unit_reserved(second_shield) and not manager.is_unit_reserved(composition_archer) and not manager.is_unit_reserved(second_composition_archer), "release all tactic participants after cleanup")
 
 	_check(manager.is_unit_reserved(first), "reserve participating unit")
 	_check(manager.get_active_tactic_for_unit(first) == "test_alpha", "report unit's active tactic")
