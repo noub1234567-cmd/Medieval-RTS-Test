@@ -31,10 +31,11 @@ const TACTICS: Dictionary = {
 		"name": "Pincer Flank",
 		"type": "offensive",
 		"required_groups": [
-			{"any_unit_ids": ["heavy_infantry", "large_shield_bearer"]},
-			{"any_unit_ids": ["light_cavalry", "heavy_cavalry"]}
+			{"group_id": "infantry_center", "any_role_ids": ["light_infantry", "heavy_infantry", "spearman"], "minimum_total": 2},
+			{"group_id": "left_cavalry_wing", "any_role_ids": ["light_cavalry", "heavy_cavalry"], "minimum_total": 2},
+			{"group_id": "right_cavalry_wing", "any_role_ids": ["light_cavalry", "heavy_cavalry"], "minimum_total": 2}
 		],
-		"trigger": "infantry_engages_enemy_front_and_cavalry_hits_same_enemy_flank_or_rear_within_4_seconds",
+		"trigger": "at_least_two_center_infantry_units_engage_one_enemy_then_at_least_two_cavalry_from_each_wing_hit_that_same_enemy_from_flank_or_rear_within_4_seconds",
 		"trigger_window": 4.0,
 		"duration": 8.0,
 		"immediate_effects": [
