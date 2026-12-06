@@ -73,8 +73,10 @@ func _run_tests() -> void:
 	_check(result.valid and result.participants.size() == 6, "accept two center infantry and four mixed cavalry for both wings")
 	_check(not Validator.validate(pincer, [light_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry], 0).valid, "reject Pincer Flank with fewer than two center infantry")
 	_check(not Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry], 0).valid, "reject Pincer Flank with fewer than four cavalry across its two wings")
-	_check(not Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry, shield], 0).valid == false, "ignore extra shield bearer without allowing it to fill a Pincer Flank role")
-	_check(not Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry, enemy_archer], 0).valid == false, "keep enemy units out of Pincer Flank composition")
+	result = Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry, shield], 0)
+	_check(result.valid and result.participants.size() == 6 and not result.participants.has(shield), "ignore extra shield bearer without allowing it to fill a Pincer Flank role")
+	result = Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry, enemy_archer], 0)
+	_check(result.valid and result.participants.size() == 6 and not result.participants.has(enemy_archer), "exclude enemy units from Pincer Flank participants")
 
 	var flank = Definitions.get_definition("bait_and_flank_hammer")
 	_check(Validator.validate(flank, [shield, heavy_infantry, cavalry], 0).valid, "validate three distinct required groups")
