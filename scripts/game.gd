@@ -1329,6 +1329,19 @@ func make_panel_style() -> StyleBoxFlat:
 	s.content_margin_bottom=4
 	return s
 
+# Production uses the building the player selected when it matches the required type;
+# otherwise it falls back to the first matching player building.
+func find_production_building(building_type:String,require_complete:bool=true)->Node2D:
+	var chosen:=selected_building
+	if is_instance_valid(chosen) and chosen.team==0 and chosen.building_type==building_type and chosen.health>0 and (chosen.is_complete or not require_complete):
+		return chosen
+	for b in buildings:
+		if is_instance_valid(b) and b.team==0 and b.building_type==building_type and b.health>0 and (b.is_complete or not require_complete):
+			return b
+	return null
+
+var worker_training_center:Node2D=null
+
 func start_worker_training()->void:
 	if worker_training_remaining>0.0:
 		return
@@ -1338,14 +1351,11 @@ func start_worker_training()->void:
 	if resources.food<50:
 		help_label.text="Worker recruitment costs 50 Food"
 		return
-	var tc:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Town Center" and b.health>0:
-			tc=b
-			break
+	var tc:Node2D=find_production_building("Town Center",false)
 	if tc==null:
 		help_label.text="Town Center unavailable"
 		return
+	worker_training_center=tc
 	resources.food-=50
 	worker_training_remaining=WORKER_TRAINING_TIME
 	if is_instance_valid(recruit_worker_button):
@@ -1355,11 +1365,10 @@ func start_worker_training()->void:
 	update_status()
 
 func complete_worker_training()->void:
-	var tc:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Town Center" and b.health>0:
-			tc=b
-			break
+	var tc:Node2D=worker_training_center
+	if not is_instance_valid(tc) or tc.health<=0:
+		tc=find_production_building("Town Center",false)
+	worker_training_center=null
 	if tc==null:
 		help_label.text="Worker training cancelled — Town Center destroyed"
 		worker_training_remaining=0.0
@@ -1529,11 +1538,7 @@ func open_blacksmith_window()->void:
 
 func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_group:String, label:String)->void:
 	if data==null:return
-	var source_building:Node2D=null
-	for building in buildings:
-		if is_instance_valid(building) and building.team==0 and building.building_type==required_building_type and building.is_complete and building.health>0:
-			source_building=building
-			break
+	var source_building:Node2D=find_production_building(required_building_type)
 	if source_building==null:
 		help_label.text="Build and complete a %s first" % required_building_type
 		return
@@ -1660,10 +1665,8 @@ func recruit_medic(center:Node2D)->void:
 
 func recruit_soldier() -> void:
 	var data:Resource=LIGHT_INFANTRY_DATA
-	var has_barracks:=false
-	for b in buildings:
-		if b.building_type=="Barracks" and b.is_complete and b.health>0: has_barracks=true
-	if not has_barracks:
+	var barracks:Node2D=find_production_building("Barracks")
+	if barracks==null:
 		help_label.text="Build a Barracks first"
 		return
 	if population>=population_cap:
@@ -1679,7 +1682,6 @@ func recruit_soldier() -> void:
 	add_child(soldier)
 	soldier.set_team(0)
 	soldier.apply_soldier_data(data)
-	var barracks:Node2D=buildings.filter(func(b): return b.building_type=="Barracks" and b.is_complete and b.health>0)[0]
 	soldier.position=find_spawn_position(barracks.position)
 	units.append(soldier)
 	apply_blacksmith_bonuses(soldier,"barracks")
@@ -1687,14 +1689,8 @@ func recruit_soldier() -> void:
 	help_label.text="Soldier recruited!"
 
 func recruit_archer() -> void:
-	var has_archery_range:=false
-	var archery_range:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Archery Range" and b.is_complete and b.health>0:
-			has_archery_range=true
-			archery_range=b
-			break
-	if not has_archery_range:
+	var archery_range:Node2D=find_production_building("Archery Range")
+	if archery_range==null:
 		help_label.text="Build and complete an Archery Range first"
 		return
 	if population+ARCHER_DATA.population_cost>population_cap:
@@ -1717,11 +1713,7 @@ func recruit_archer() -> void:
 	help_label.text="Archer recruited!"
 
 func recruit_cavalry() -> void:
-	var stable:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Stable" and b.is_complete and b.health>0:
-			stable=b
-			break
+	var stable:Node2D=find_production_building("Stable")
 	if stable==null:
 		help_label.text="Build and complete a Stable first"
 		return
@@ -1751,11 +1743,7 @@ func recruit_heavy_cavalry()->void:
 	recruit_data_unit(HEAVY_CAVALRY_DATA,"Stable","stable","Heavy Cavalry")
 
 func recruit_heavy_infantry() -> void:
-	var barracks:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Barracks" and b.is_complete and b.health>0:
-			barracks=b
-			break
+	var barracks:Node2D=find_production_building("Barracks")
 	if barracks==null:
 		help_label.text="Build and complete a Barracks first"
 		return
@@ -1788,11 +1776,7 @@ func recruit_siege_tower() -> void:
 	recruit_siege_unit(SIEGE_TOWER_DATA,250,150,200,"Siege Tower")
 
 func recruit_siege_unit(data:Resource,wood_cost:int,gold_cost:int,stone_cost:int,unit_name:String)->void:
-	var workshop:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Siege Workshop" and b.is_complete and b.health>0:
-			workshop=b
-			break
+	var workshop:Node2D=find_production_building("Siege Workshop")
 	if workshop==null:
 		help_label.text="Build and complete a Siege Workshop first"
 		return
