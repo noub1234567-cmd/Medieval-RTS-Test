@@ -36,6 +36,16 @@ func _run_tests() -> void:
 	ranged_b.position = Vector2(138, 216)
 	var shield_units: Array = [shield_a, shield_b]
 	var ranged_units: Array = [ranged_a, ranged_b]
+	var destinations: Dictionary = {
+		shield_a: shield_a.position,
+		shield_b: shield_b.position,
+		ranged_a: ranged_a.position,
+		ranged_b: ranged_b.position
+	}
+	_check(Formation.row_has_arrived(shield_units, destinations) and Formation.row_has_arrived(ranged_units, destinations), "recognize both rows after all units arrive")
+	shield_a.moving = true
+	_check(not Formation.row_has_arrived(shield_units, destinations), "reject a row while a participant is still moving")
+	shield_a.moving = false
 	_check(Formation.shield_row_is_forward(shield_units, ranged_units, forward, 20.0), "recognize shields positioned ahead of ranged units")
 	_check(not Formation.shield_row_is_forward(ranged_units, shield_units, forward, 20.0), "reject reversed formation order")
 	shield_a.queue_free()
