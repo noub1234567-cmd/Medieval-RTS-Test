@@ -52,7 +52,7 @@ func _run_tests() -> void:
 	}))
 	assert(manager.get_active_tactic_count() == 2)
 
-	# The same tactic may be active for another team when its units are separate.
+	# Team-scoped tactic IDs allow separate teams to use the same tactic independently.
 	assert(manager.start_tactic("test_alpha", 1, [enemy], 3.0, {
 		enemy: attack_bonus
 	}))
