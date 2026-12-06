@@ -38,6 +38,8 @@ var add_selection_mode:=false
 var shielded_advance_target_mode:=false
 var pending_shielded_advance:Dictionary={}
 var next_formation_group_id:=1
+var shielded_advance_enabled:=false
+var active_shielded_formation:Dictionary={}
 var active_shield_units:Array[Node2D]=[]
 var siege_tower_load_button:Button=null
 var siege_tower_unload_button:Button=null
@@ -817,15 +819,20 @@ func refresh_shielded_advance_button()->void:
 	var composition:=get_selected_shielded_advance_units()
 	var shields:Array=composition["shields"]
 	var ranged:Array=composition["ranged"]
-	shielded_advance_button.visible=shields.size()>=2 and ranged.size()>=2
+	var has_valid_selection:=shields.size()>=2 and ranged.size()>=2
+	var selected_has_active_member:=false
+	for unit in selected:
+		if active_shielded_formation.get("participants",[]).has(unit):
+			selected_has_active_member=true
+	shielded_advance_button.visible=has_valid_selection or (shielded_advance_enabled and selected_has_active_member)
 	if shielded_advance_target_mode:
-		shielded_advance_button.text="Tap Advance Point"
+		shielded_advance_button.text="Shielded Advance: SELECT POINT"
 	else:
-		shielded_advance_button.text="Shielded Advance (2+2)"
+		shielded_advance_button.text="Shielded Advance: ON" if shielded_advance_enabled else "Shielded Advance: OFF"
 
 func begin_shielded_advance_targeting()->void:
-	if tactic_manager.is_tactic_active("shielded_advance",0):
-		help_label.text="Shielded Advance is already active."
+	if shielded_advance_enabled:
+		disable_shielded_advance()
 		return
 	var composition:=get_selected_shielded_advance_units()
 	var shields:Array=composition["shields"]
@@ -837,15 +844,39 @@ func begin_shielded_advance_targeting()->void:
 		if tactic_manager.is_unit_reserved(unit):
 			help_label.text="A selected unit is already committed to another tactic"
 			return
+	shielded_advance_enabled=true
 	shielded_advance_target_mode=true
 	refresh_shielded_advance_button()
-	help_label.text="Shielded Advance: tap the destination on the map. Shields will lead; ranged units will follow."
+	help_label.text="Shielded Advance ON: tap the first destination. Later move orders will preserve the ranks."
+
+func disable_shielded_advance()->void:
+	shielded_advance_enabled=false
+	shielded_advance_target_mode=false
+	for unit in active_shielded_formation.get("participants",[]):
+		if is_instance_valid(unit):
+			unit.formation_group_id=-1
+	active_shielded_formation.clear()
+	pending_shielded_advance.clear()
+	refresh_shielded_advance_button()
+	help_label.text="Shielded Advance OFF: normal movement restored."
+
+func get_active_shielded_formation_for_selection()->Dictionary:
+	if not shielded_advance_enabled or active_shielded_formation.is_empty():
+		return {}
+	var participants:Array=active_shielded_formation.get("participants",[])
+	if selected.size()!=participants.size():
+		return {}
+	for unit in participants:
+		if not selected.has(unit):
+			return {}
+	return active_shielded_formation
 
 func issue_shielded_advance(target_pos:Vector2)->void:
 	shielded_advance_target_mode=false
 	var target_cell:=world_to_grid(target_pos)
 	if target_cell.x<0 or target_cell.y<0 or target_cell.x>=GRID.x or target_cell.y>=GRID.y:
 		help_label.text="Shielded Advance destination is outside the map."
+		shielded_advance_enabled=false
 		refresh_shielded_advance_button()
 		return
 	target_pos=grid_to_screen(target_cell)
@@ -859,37 +890,69 @@ func issue_shielded_advance(target_pos:Vector2)->void:
 	var all_units:Array=[]
 	all_units.append_array(shields)
 	all_units.append_array(ranged)
-	var center:=Vector2.ZERO
-	for unit in all_units:
-		center+=unit.position
-	center/=float(all_units.size())
-	var forward:Vector2=(target_pos-center).normalized()
-	if forward.length()<0.1:forward=Vector2.RIGHT
-	# Match each soldier to the nearest lateral slot order so paths do not cross unnecessarily.
-	shields=ShieldedAdvanceFormationScript.sort_units_for_row(shields,forward)
-	ranged=ShieldedAdvanceFormationScript.sort_units_for_row(ranged,forward)
-	var shield_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,shields.size(),24.0)
-	var ranged_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,ranged.size(),66.0)
-	var destinations:Dictionary={}
 	var formation_group_id:=next_formation_group_id
 	next_formation_group_id+=1
-	for index in range(shields.size()):
-		shields[index].set_shield_wall_active(true)
-		shields[index].move_to_formation(shield_slots[index],formation_group_id)
-		destinations[shields[index]]=shields[index].destination
-	for index in range(ranged.size()):
-		ranged[index].move_to_formation(ranged_slots[index],formation_group_id)
-		destinations[ranged[index]]=ranged[index].destination
+	var destinations:=issue_shielded_formation_move(target_pos,shields,ranged,formation_group_id)
+	if destinations.is_empty():
+		shielded_advance_enabled=false
+		refresh_shielded_advance_button()
+		return
+	active_shielded_formation={
+		"shields":shields.duplicate(),
+		"ranged":ranged.duplicate(),
+		"participants":all_units.duplicate(),
+		"group_id":formation_group_id,
+		"destinations":destinations
+	}
 	pending_shielded_advance={
 		"shields":shields.duplicate(),
 		"ranged":ranged.duplicate(),
 		"participants":all_units.duplicate(),
 		"destinations":destinations,
-		"forward":forward,
+		"forward":(target_pos-(all_units.reduce(func(sum,u): return sum+u.position,Vector2.ZERO)/float(all_units.size()))).normalized(),
 		"elapsed":0.0
 	}
 	help_label.text="Shielded Advance order issued: shield bearers leading, ranged units behind."
 	refresh_shielded_advance_button()
+
+func issue_shielded_formation_move(target_pos:Vector2,shields:Array,ranged:Array,group_id:int)->Dictionary:
+	var all_units:Array=[]
+	all_units.append_array(shields)
+	all_units.append_array(ranged)
+	if all_units.is_empty():return {}
+	var center:=Vector2.ZERO
+	for unit in all_units:
+		if not is_instance_valid(unit) or unit.health<=0:return {}
+		center+=unit.position
+	center/=float(all_units.size())
+	var forward:Vector2=(target_pos-center).normalized()
+	if forward.length()<0.1:forward=Vector2.RIGHT
+	shields=ShieldedAdvanceFormationScript.sort_units_for_row(shields,forward)
+	ranged=ShieldedAdvanceFormationScript.sort_units_for_row(ranged,forward)
+	var shield_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,shields.size(),24.0)
+	var ranged_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,ranged.size(),66.0)
+	var destinations:Dictionary={}
+	for index in range(shields.size()):
+		shields[index].set_shield_wall_active(true)
+		shields[index].move_to_formation(shield_slots[index],group_id)
+		destinations[shields[index]]=shields[index].destination
+	for index in range(ranged.size()):
+		ranged[index].move_to_formation(ranged_slots[index],group_id)
+		destinations[ranged[index]]=ranged[index].destination
+	return destinations
+
+func issue_active_shielded_formation_move(target_pos:Vector2)->bool:
+	var formation:=get_active_shielded_formation_for_selection()
+	if formation.is_empty():return false
+	var shields:Array=formation.get("shields",[])
+	var ranged:Array=formation.get("ranged",[])
+	var group_id:int=int(formation.get("group_id",-1))
+	var destinations:=issue_shielded_formation_move(target_pos,shields,ranged,group_id)
+	if destinations.is_empty():return false
+	formation["destinations"]=destinations
+	formation["forward"]=(target_pos-(shields[0].position+ranged[0].position)*0.5).normalized()
+	active_shielded_formation=formation
+	return true
 
 func process_pending_shielded_advance(delta:float)->void:
 	if pending_shielded_advance.is_empty():return
@@ -932,7 +995,7 @@ func process_pending_shielded_advance(delta:float)->void:
 			if is_instance_valid(shield):shield.set_shield_wall_active(false)
 		pending_shielded_advance.clear()
 		help_label.text="Shielded Advance cancelled: the formation did not assemble within 30 seconds."
-		refresh_shielded_advance_button()
+		disable_shielded_advance()
 
 func refresh_shield_wall_button()->void:
 	if not is_instance_valid(shield_wall_button):return
@@ -1185,6 +1248,17 @@ func attack_or_move(target_pos:Vector2) -> void:
 				if is_instance_valid(medic):medic.move_to(target_pos,false)
 			help_label.text="Move order issued."
 	else:
+		if shielded_advance_enabled and not active_shielded_formation.is_empty():
+			var active_members:Array=active_shielded_formation.get("participants",[])
+			var selected_active_count:=0
+			for unit in selected:
+				if active_members.has(unit):selected_active_count+=1
+			if selected_active_count>0 and not issue_active_shielded_formation_move(target_pos):
+				help_label.text="Select all members of the active formation to move it, or switch formation OFF."
+				return
+			if selected_active_count>0:
+				help_label.text="Shielded formation move order issued; ranks preserved."
+				return
 		if selected.size()==1:
 			# A single unit should move to the exact point the player clicked.
 			selected[0].move_to(target_pos,false)
