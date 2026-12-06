@@ -392,6 +392,7 @@ func is_working_for_production(site:Node2D)->bool:
 	return carried_amount>0 and carried_type==expected_type
 
 func move_to(p:Vector2,snap_to_cell:bool=true)->void:
+	auto_engaged=false
 	var movement_parent=get_parent()
 	if movement_parent!=null and movement_parent.has_method("notify_wall_batch_manual_order"):
 		movement_parent.notify_wall_batch_manual_order(self)
@@ -581,6 +582,7 @@ func upgrade_target(site:Node2D)->bool:
 	return true
 
 func attack_target(enemy:Node2D)->void:
+	auto_engaged=false
 	if is_general:return
 	if soldier_data!=null and soldier_data.unit_id in ["medic","siege_tower"]:return
 	if soldier_data!=null and soldier_data.unit_id=="battering_ram":
@@ -601,6 +603,46 @@ func attack_target(enemy:Node2D)->void:
 		update_shield_visual()
 	target_path_timer=0.0
 	moving=false
+
+var auto_engaged:=false
+var auto_origin:=Vector2.ZERO
+const AUTO_ATTACK_EXCLUDED:=["medic","siege_tower","battering_ram","scout"]
+
+# Idle player soldiers engage enemy units that come within their detection range,
+# then return to where they were standing once the fight is over or drifts too far.
+func can_auto_attack()->bool:
+	if team!=0 or soldier_data==null or is_general or sheltered or shelter_pending or health<=0:return false
+	if soldier_data.unit_id in AUTO_ATTACK_EXCLUDED:return false
+	if moving or path_pending or stunned_timer>0.0:return false
+	if harvest_target_node!=null or storage_target!=null or build_target_site!=null or upgrade_target_building!=null:return false
+	return true
+
+func return_from_auto_engagement()->void:
+	var home:=auto_origin
+	auto_engaged=false
+	target=null
+	move_to(home,false)
+
+func auto_acquire_enemy()->void:
+	var parent=get_parent()
+	if parent==null or not bool(parent.get("player_auto_attack")):return
+	if auto_engaged and target==null:
+		return_from_auto_engagement()
+		return
+	if target!=null or not can_auto_attack():return
+	var closest:Node2D=null
+	var nearest:=detection_range
+	for candidate in parent.units:
+		if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and not candidate.sheltered:
+			var d:=position.distance_to(candidate.position)
+			if d<nearest:
+				nearest=d
+				closest=candidate
+	if closest==null:return
+	var origin:=position
+	attack_target(closest)
+	auto_engaged=true
+	auto_origin=origin
 
 func acquire_player_target()->void:
 	if sheltered or (soldier_data!=null and soldier_data.unit_id=="medic"):return
@@ -835,6 +877,11 @@ func _process(delta:float)->void:
 	if team==1 and enemy_active and target==null and acquire_timer<=0.0:
 		acquire_timer=1.5
 		acquire_player_target()
+	elif team==0 and acquire_timer<=0.0:
+		acquire_timer=0.8
+		auto_acquire_enemy()
+	if auto_engaged and target!=null and position.distance_to(auto_origin)>detection_range*1.6:
+		return_from_auto_engagement()
 	if target!=null:
 		if not is_instance_valid(target) or target.health<=0:target=null
 		else:

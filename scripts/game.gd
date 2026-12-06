@@ -134,6 +134,8 @@ var enemy_attack_group: Array[Node2D] = []
 var enemy_attack_active := false
 var enemy_enabled := true
 var enemy_difficulty:="Normal"
+var player_auto_attack:=true
+var auto_attack_button:Button
 var enemy_difficulty_button:Button
 var enemy_toggle_button: Button
 var cancel_build_button: Button
@@ -1167,6 +1169,11 @@ func create_hud() -> void:
 	enemy_difficulty_button.custom_minimum_size=Vector2(150,32)
 	enemy_difficulty_button.pressed.connect(cycle_enemy_difficulty)
 	enemy_row.add_child(enemy_difficulty_button)
+	auto_attack_button=Button.new()
+	auto_attack_button.text="Auto-Attack: ON"
+	auto_attack_button.custom_minimum_size=Vector2(130,32)
+	auto_attack_button.pressed.connect(toggle_player_auto_attack)
+	enemy_row.add_child(auto_attack_button)
 	cancel_build_button=Button.new()
 	cancel_build_button.text="Cancel Build (60%)"
 	cancel_build_button.custom_minimum_size=Vector2(180,44)
@@ -3034,6 +3041,12 @@ func toggle_pause()->void:
 		pause_toggle_button.text="Resume" if game_paused else "Pause"
 	if is_instance_valid(help_label):
 		help_label.text="Game paused — press Resume to continue" if game_paused else "Game resumed"
+
+func toggle_player_auto_attack()->void:
+	player_auto_attack=not player_auto_attack
+	if is_instance_valid(auto_attack_button):
+		auto_attack_button.text="Auto-Attack: ON" if player_auto_attack else "Auto-Attack: OFF"
+	help_label.text="Your idle soldiers will %s enemies in range" % ("attack" if player_auto_attack else "ignore")
 
 func cycle_enemy_difficulty()->void:
 	var order:Array=EnemyAIScript.DIFFICULTY_ORDER
