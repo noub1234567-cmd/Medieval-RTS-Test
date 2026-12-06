@@ -10,6 +10,41 @@ func enemy_pop_sum(game:Node)->int:
 		if is_instance_valid(u) and u.team==1 and u.health>0:total+=u.population_cost
 	return total
 
+func simulate(difficulty:String)->Dictionary:
+	var game:Node=load("res://scenes/main.tscn").instantiate()
+	root.add_child(game)
+	await process_frame
+	game.enemy_enabled=false
+	game.enemy_difficulty=difficulty
+	game.enemy_attack_level=4
+	game.enemy_resources={"wood":9000,"food":9000,"gold":9000}
+	for i in 60:
+		game.enemy_ai.step(game)
+	var ai=game.enemy_ai
+	var result:={
+		"walls":ai.count_type(game,"Enemy Wall"),
+		"traps":ai.count_type(game,"Spike Trap")+ai.count_type(game,"Pit Trap"),
+		"squad":game.EnemyAIScript.squad_size_for(4,difficulty),
+		"cooldown":game.EnemyAIScript.attack_cooldown_for(4,difficulty)
+	}
+	if difficulty=="Hard":
+		# Enemy traps stay hidden from the player and hurt player units that step on them.
+		var trap:Node2D=null
+		for b in game.enemy_buildings:
+			if b.building_type in ["Spike Trap","Pit Trap"]:trap=b
+		result["trap_hidden"]=not trap.visible
+		var victim:Node2D=load("res://scenes/unit.tscn").instantiate()
+		game.add_child(victim)
+		victim.set_team(0)
+		victim.apply_soldier_data(game.SPEARMAN_DATA)
+		game.units.append(victim)
+		victim.position=trap.position
+		await create_timer(0.5).timeout
+		result["trap_hurt_player"]=victim.health<victim.max_health
+	game.queue_free()
+	await process_frame
+	return result
+
 func _initialize()->void:
 	var game:Node=load("res://scenes/main.tscn").instantiate()
 	root.add_child(game)
@@ -55,5 +90,14 @@ func _initialize()->void:
 	victim.position=tower.position+Vector2(120,0)
 	await create_timer(1.8).timeout
 	if victim.health>=victim.max_health:return fail("Enemy Guard Tower must shoot player units")
+	var easy:=await simulate("Easy")
+	var normal:=await simulate("Normal")
+	var hard:=await simulate("Hard")
+	if easy["walls"]!=0 or easy["traps"]!=0:return fail("Easy builds neither walls nor traps")
+	if normal["walls"]<5 or normal["traps"]!=0:return fail("Normal builds walls only: %s" % str(normal))
+	if hard["walls"]<5 or hard["traps"]!=4:return fail("Hard builds walls and 4 traps: %s" % str(hard))
+	if not hard["trap_hidden"] or not hard["trap_hurt_player"]:return fail("enemy traps are hidden and dangerous")
+	if not (easy["squad"]<normal["squad"] and normal["squad"]<hard["squad"]):return fail("squad size scales with difficulty")
+	if not (easy["cooldown"]>normal["cooldown"] and normal["cooldown"]>hard["cooldown"]):return fail("attack tempo scales with difficulty")
 	print("Enemy AI tests: PASS")
 	quit(0)

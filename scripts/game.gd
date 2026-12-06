@@ -133,6 +133,8 @@ var enemy_attack_level := 0
 var enemy_attack_group: Array[Node2D] = []
 var enemy_attack_active := false
 var enemy_enabled := true
+var enemy_difficulty:="Normal"
+var enemy_difficulty_button:Button
 var enemy_toggle_button: Button
 var cancel_build_button: Button
 var demolish_building_button: Button
@@ -861,7 +863,7 @@ func begin_siege_tower_unload()->void:
 func siege_tower_crosses_enemy_wall(start_pos:Vector2,end_pos:Vector2)->bool:
 	for structure in enemy_buildings:
 		if not is_instance_valid(structure) or structure.health<=0:continue
-		if structure.building_type!="Wall" and not structure.is_gate:continue
+		if structure.building_type not in ["Wall","Enemy Wall"] and not structure.is_gate:continue
 		if structure.is_gate and structure.gate_is_open:continue
 		var closest:=Geometry2D.get_closest_point_to_segment(structure.position,start_pos,end_pos)
 		if closest.distance_to(structure.position)<38.0:return true
@@ -1160,6 +1162,11 @@ func create_hud() -> void:
 	enemy_toggle_button.custom_minimum_size=Vector2(110,32)
 	enemy_toggle_button.pressed.connect(toggle_enemy)
 	enemy_row.add_child(enemy_toggle_button)
+	enemy_difficulty_button=Button.new()
+	enemy_difficulty_button.text="Difficulty: "+enemy_difficulty
+	enemy_difficulty_button.custom_minimum_size=Vector2(150,32)
+	enemy_difficulty_button.pressed.connect(cycle_enemy_difficulty)
+	enemy_row.add_child(enemy_difficulty_button)
 	cancel_build_button=Button.new()
 	cancel_build_button.text="Cancel Build (60%)"
 	cancel_build_button.custom_minimum_size=Vector2(180,44)
@@ -3028,6 +3035,13 @@ func toggle_pause()->void:
 	if is_instance_valid(help_label):
 		help_label.text="Game paused — press Resume to continue" if game_paused else "Game resumed"
 
+func cycle_enemy_difficulty()->void:
+	var order:Array=EnemyAIScript.DIFFICULTY_ORDER
+	enemy_difficulty=order[(order.find(enemy_difficulty)+1)%order.size()]
+	if is_instance_valid(enemy_difficulty_button):
+		enemy_difficulty_button.text="Difficulty: "+enemy_difficulty
+	help_label.text="Enemy difficulty: %s (applies to what the enemy builds and sends from now on)" % enemy_difficulty
+
 func toggle_enemy()->void:
 	enemy_enabled=not enemy_enabled
 	if is_instance_valid(enemy_toggle_button):
@@ -3108,7 +3122,7 @@ func _process(delta:float) -> void:
 		if enemy_attack_timer >= enemy_attack_cooldown:
 			enemy_attack_timer = 0.0
 			enemy_attack_level = min(enemy_attack_level + 1, 5)
-			enemy_attack_cooldown = max(20.0, 42.0 - enemy_attack_level * 4.0)
+			enemy_attack_cooldown = EnemyAIScript.attack_cooldown_for(enemy_attack_level,enemy_difficulty)
 			if not enemy_attack_active:
 				begin_enemy_attack()
 	income_timer+=delta
@@ -3152,7 +3166,7 @@ func create_enemy_building(building_name:String, pos:Vector2) -> void:
 	structure.position=pos
 	var shape:=Polygon2D.new()
 	shape.name="Polygon2D"
-	shape.polygon=PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
+	shape.polygon=PackedVector2Array([Vector2(0,-12),Vector2(5,-4),Vector2(13,0),Vector2(5,4),Vector2(0,12),Vector2(-5,4),Vector2(-13,0),Vector2(-5,-4)]) if building_name=="Spike Trap" else PackedVector2Array([Vector2(0,-11),Vector2(20,0),Vector2(0,11),Vector2(-20,0)]) if building_name=="Pit Trap" else PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if building_name=="Enemy Wall" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
 	shape.color=EnemyAIScript.COLORS.get(building_name,Color(0.72,0.24,0.18))
 	structure.add_child(shape)
 	var label:=Label.new()
@@ -3162,6 +3176,7 @@ func create_enemy_building(building_name:String, pos:Vector2) -> void:
 	structure.add_child(label)
 	add_child(structure)
 	enemy_buildings.append(structure)
+	if structure.is_trap():structure.update_trap_visibility()
 
 var enemy_ai:=EnemyAIScript.new()
 
@@ -3181,7 +3196,7 @@ func begin_enemy_attack() -> void:
 	for u in units:
 		if is_instance_valid(u) and u.team==1 and u.health>0:
 			squad.append(u)
-	var required:int=EnemyAIScript.squad_size_for(enemy_attack_level)
+	var required:int=EnemyAIScript.squad_size_for(enemy_attack_level,enemy_difficulty)
 	if squad.size()<required: return
 	enemy_attack_group=squad
 	enemy_attack_active=true
