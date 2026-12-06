@@ -9,6 +9,7 @@ const SPEARMAN_DATA = preload("res://resources/soldiers/spearman.tres")
 const LIGHT_INFANTRY_DATA = preload("res://resources/soldiers/light_infantry.tres")
 const HEAVY_INFANTRY_DATA = preload("res://resources/soldiers/heavy_infantry.tres")
 const LIGHT_CAVALRY_DATA = preload("res://resources/soldiers/light_cavalry.tres")
+const HEAVY_CAVALRY_DATA = preload("res://resources/soldiers/heavy_cavalry.tres")
 
 var failed := false
 
@@ -44,6 +45,9 @@ func _run_tests() -> void:
 	var light_infantry = _make_unit(0, LIGHT_INFANTRY_DATA)
 	var heavy_infantry = _make_unit(0, HEAVY_INFANTRY_DATA)
 	var cavalry = _make_unit(0, LIGHT_CAVALRY_DATA)
+	var second_light_cavalry = _make_unit(0, LIGHT_CAVALRY_DATA)
+	var heavy_cavalry = _make_unit(0, HEAVY_CAVALRY_DATA)
+	var second_heavy_cavalry = _make_unit(0, HEAVY_CAVALRY_DATA)
 	var enemy_archer = _make_unit(1, ARCHER_DATA)
 	await process_frame
 
@@ -63,6 +67,14 @@ func _run_tests() -> void:
 
 	var phalanx = Definitions.get_definition("unbreakable_phalanx")
 	_check(Validator.validate(phalanx, [spearman, shield], 0).valid, "validate spear and shield composition")
+
+	var pincer = Definitions.get_definition("pincer_flank")
+	result = Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry], 0)
+	_check(result.valid and result.participants.size() == 6, "accept two center infantry and four mixed cavalry for both wings")
+	_check(not Validator.validate(pincer, [light_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry], 0).valid, "reject Pincer Flank with fewer than two center infantry")
+	_check(not Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry], 0).valid, "reject Pincer Flank with fewer than four cavalry across its two wings")
+	_check(not Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry, shield], 0).valid == false, "ignore extra shield bearer without allowing it to fill a Pincer Flank role")
+	_check(not Validator.validate(pincer, [light_infantry, heavy_infantry, cavalry, second_light_cavalry, heavy_cavalry, second_heavy_cavalry, enemy_archer], 0).valid == false, "keep enemy units out of Pincer Flank composition")
 
 	var flank = Definitions.get_definition("bait_and_flank_hammer")
 	_check(Validator.validate(flank, [shield, heavy_infantry, cavalry], 0).valid, "validate three distinct required groups")
