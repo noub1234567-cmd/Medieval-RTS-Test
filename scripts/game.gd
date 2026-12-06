@@ -151,7 +151,7 @@ var resource_nodes: Array[Node2D] = []
 var storage_points: Array[Node2D] = []
 var storage_capacity := 4000
 const ResourceNodeScript := preload("res://scripts/resource_node.gd")
-var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "University": {"wood": 250, "gold": 150, "stone": 150}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}, "Trench": {"wood": 20, "gold": 5}, "Bridge": {"wood": 40, "gold": 10}, "Spike Trap": {"wood": 30, "gold": 15}, "Pit Trap": {"wood": 40, "gold": 10}}
+var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "University": {"wood": 250, "gold": 150, "stone": 150}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}, "Trench": {"wood": 20, "gold": 5}, "Bridge": {"wood": 40, "gold": 10}, "Spike Trap": {"wood": 30, "gold": 15}, "Pit Trap": {"wood": 40, "gold": 10}, "Archer Tower": {"wood": 130, "gold": 70}, "Cannon Tower": {"wood": 200, "gold": 140, "stone": 140}, "Beacon Tower": {"wood": 120, "gold": 60, "stone": 40}}
 
 func _ready() -> void:
 	register_general_definitions()
@@ -557,12 +557,12 @@ func touch_tap(pos:Vector2)->void:
 			open_motivation_center_window();return
 		if structure.building_type=="Archery Range":
 			open_archery_range_window();return
-		if structure.building_type in ["Guard Tower","Watchtower","Keep"]:structure.set_range_visible(true)
+		if structure.is_tower():structure.set_range_visible(true)
 		open_building_action_window();return
 		if is_instance_valid(cancel_build_button):cancel_build_button.visible=false
 		if is_instance_valid(demolish_building_button):demolish_building_button.visible=true
 		if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=(structure.is_complete and not structure.is_upgrading and structure.building_upgrade_level<2 and find_town_center_level()>=2)
-		if structure.building_type in ["Guard Tower","Watchtower","Keep"]:structure.set_range_visible(true)
+		if structure.is_tower():structure.set_range_visible(true)
 		help_label.text="Building selected — demolish or upgrade (Town Center Level 2 unlocks upgrades)";return
 	var unit=find_player_unit_at(pos)
 	if unit!=null:
@@ -1272,7 +1272,7 @@ func show_building_category(category:String)->void:
 	if category=="economy":
 		names=["Farm","House","Wall","Store","Lumber","Quarry","Gold","Mill","Market","Motivation"]
 	elif category=="military":
-		names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith","Keep","Generals Hall","Trench","Bridge","Spike Trap","Pit Trap"]
+		names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith","Keep","Generals Hall","Trench","Bridge","Spike Trap","Pit Trap","Archers","Cannon","Beacon"]
 	else:
 		names=["Healing Center","University"]
 	for i in range(0,names.size(),2):
@@ -1293,7 +1293,7 @@ func show_building_category(category:String)->void:
 	building_category_panel.add_child(back)
 
 func resolve_building_name(display_name:String)->String:
-	return {"Tower":"Guard Tower","Store":"Warehouse","Lumber":"Lumber Mill","Gold":"Gold Mine","Motivation":"Motivation Center","Archery":"Archery Range","Siege":"Siege Workshop"}.get(display_name,display_name)
+	return {"Tower":"Guard Tower","Store":"Warehouse","Lumber":"Lumber Mill","Gold":"Gold Mine","Motivation":"Motivation Center","Archery":"Archery Range","Siege":"Siege Workshop","Archers":"Archer Tower","Cannon":"Cannon Tower","Beacon":"Beacon Tower"}.get(display_name,display_name)
 
 func close_building_category()->void:
 	current_building_category=""
@@ -2600,7 +2600,7 @@ func place_building(pos:Vector2) -> void:
 	var structure:=Node2D.new()
 	structure.set_script(BuildingScript)
 	structure.team=0
-	structure.max_health=40 if pending_building in ["Spike Trap","Pit Trap"] else 150 if pending_building in ["Trench","Bridge"] else 1200 if pending_building=="Keep" else 500 if pending_building=="Guard Tower" else 200 if pending_building=="Wall" else 300
+	structure.max_health=40 if pending_building in ["Spike Trap","Pit Trap"] else 150 if pending_building in ["Trench","Bridge"] else 1200 if pending_building=="Keep" else 450 if pending_building=="Archer Tower" else 600 if pending_building=="Cannon Tower" else 350 if pending_building=="Beacon Tower" else 500 if pending_building=="Guard Tower" else 200 if pending_building=="Wall" else 300
 	structure.health=structure.max_health
 	structure.building_type=pending_building
 	structure.building_upgrade_level=int(building_upgrade_levels.get(pending_building,1))
@@ -2610,7 +2610,7 @@ func place_building(pos:Vector2) -> void:
 	var shape:=Polygon2D.new()
 	shape.name="Polygon2D"
 	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if pending_building=="Wall" else PackedVector2Array([Vector2(0,-15),Vector2(30,0),Vector2(0,15),Vector2(-30,0)]) if pending_building=="Trench" else PackedVector2Array([Vector2(-26,-10),Vector2(26,-10),Vector2(26,10),Vector2(-26,10)]) if pending_building=="Bridge" else PackedVector2Array([Vector2(0,-12),Vector2(5,-4),Vector2(13,0),Vector2(5,4),Vector2(0,12),Vector2(-5,4),Vector2(-13,0),Vector2(-5,-4)]) if pending_building=="Spike Trap" else PackedVector2Array([Vector2(0,-11),Vector2(20,0),Vector2(0,11),Vector2(-20,0)]) if pending_building=="Pit Trap" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
-	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36),"Generals Hall":Color(0.62,0.48,0.72),"University":Color(0.38,0.58,0.72),"Trench":Color(0.22,0.15,0.09),"Bridge":Color(0.62,0.45,0.25),"Spike Trap":Color(0.5,0.5,0.55),"Pit Trap":Color(0.28,0.2,0.12)}.get(pending_building,Color(0.5,0.5,0.5))
+	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36),"Generals Hall":Color(0.62,0.48,0.72),"University":Color(0.38,0.58,0.72),"Trench":Color(0.22,0.15,0.09),"Bridge":Color(0.62,0.45,0.25),"Spike Trap":Color(0.5,0.5,0.55),"Pit Trap":Color(0.28,0.2,0.12),"Archer Tower":Color(0.3,0.6,0.35),"Cannon Tower":Color(0.35,0.35,0.4),"Beacon Tower":Color(0.8,0.45,0.2)}.get(pending_building,Color(0.5,0.5,0.5))
 	structure.add_child(shape)
 	if pending_building=="Trench" or structure.is_trap():structure.z_index=-1
 	if structure.is_trap():structure.modulate.a=0.7
@@ -2937,6 +2937,30 @@ func building_upgrade_completed(b:Node2D)->void:
 		upgrade_all_walls_to_level_two()
 		help_label.text="All walls upgraded to Level 2 (+100 HP each)"
 	update_status()
+
+func beacon_ignited(_beacon:Node2D,enemy_count_detected:int)->void:
+	if is_instance_valid(help_label):
+		help_label.text="BEACON LIT: %d enemy unit(s) near — nearby towers and wall weapons fire faster!" % enemy_count_detected
+
+func install_wall_attachment(wall:Node2D,kind:String)->void:
+	if not is_instance_valid(wall) or wall.building_type!="Wall" or not wall.is_complete or wall.wall_attachment!="":return
+	var cost:Dictionary=WALL_ATTACHMENT_COSTS.get(kind,{})
+	for key in cost:
+		if resources.get(key,0)<int(cost[key]):
+			help_label.text="Not enough resources for %s" % wall.WALL_ATTACHMENTS[kind]["label"]
+			return
+	for key in cost:resources[key]-=int(cost[key])
+	wall.set_wall_attachment(kind)
+	help_label.text="%s installed" % wall.WALL_ATTACHMENTS[kind]["label"]
+	update_status()
+	close_building_action_window()
+	open_building_action_window()
+
+const WALL_ATTACHMENT_COSTS:={
+	"arrow_slit":{"wood":30,"gold":15},
+	"ballista":{"wood":80,"gold":50,"stone":30},
+	"walkway":{"wood":40,"gold":10}
+}
 
 func watchtower_alert(tower:Node2D, enemy_count_detected:int)->void:
 	if watchtower_alert_cooldown>0.0:
@@ -3458,7 +3482,7 @@ func process_traps(delta:float)->void:
 		# Enemy traps stay hidden until a Watchtower, Guard Tower or Light Cavalry scout is close.
 		if trap.team!=0 and not trap.trap_revealed:
 			for detector in buildings:
-				if is_instance_valid(detector) and detector.health>0 and detector.is_complete and detector.building_type in ["Watchtower","Guard Tower"] and trap.position.distance_to(detector.position)<=TRAP_DETECTION_TOWER_RANGE:
+				if is_instance_valid(detector) and detector.health>0 and detector.is_complete and detector.is_tower() and detector.building_type!="Keep" and trap.position.distance_to(detector.position)<=TRAP_DETECTION_TOWER_RANGE:
 					trap.trap_revealed=true
 					break
 			if not trap.trap_revealed:
@@ -3837,6 +3861,8 @@ func open_building_action_window()->void:
 	upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
 	upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	upgrade.visible=b.is_complete and not b.is_upgrading and b.building_upgrade_level<2 and find_town_center_level()>=2
+	if b.building_type in ["Archer Tower","Cannon Tower","Beacon Tower"]:
+		upgrade.visible=false
 	if b.is_terrain_work():
 		upgrade.visible=false
 		var terrain_info:=Label.new()
@@ -3867,6 +3893,21 @@ func open_building_action_window()->void:
 		else:
 			wall_info.text="Walls: Level %d — %d HP per segment" % [get_wall_level(),WALL_HEALTH_L2 if get_wall_level()>=2 else WALL_HEALTH_L1]
 		v.add_child(wall_info)
+		if b.is_complete:
+			if b.wall_attachment!="":
+				var attachment_label:=Label.new()
+				attachment_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+				attachment_label.text="Fitted: %s" % b.WALL_ATTACHMENTS[b.wall_attachment]["label"]
+				v.add_child(attachment_label)
+			elif not b.is_gate:
+				for kind in ["arrow_slit","ballista","walkway"]:
+					var cost_text:=""
+					for key in WALL_ATTACHMENT_COSTS[kind]:cost_text+="%d %s, " % [WALL_ATTACHMENT_COSTS[kind][key],str(key).capitalize()]
+					var attach_button:=Button.new()
+					attach_button.text="%s — %s" % [b.WALL_ATTACHMENTS[kind]["label"],cost_text.trim_suffix(", ")]
+					attach_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+					attach_button.pressed.connect(install_wall_attachment.bind(b,kind))
+					v.add_child(attach_button)
 		if not b.is_gate:
 			var convert_gate:=Button.new()
 			convert_gate.text="Convert this Wall to Gate"
