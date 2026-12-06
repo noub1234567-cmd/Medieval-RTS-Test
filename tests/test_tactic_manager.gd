@@ -10,11 +10,11 @@ func _initialize() -> void:
 	call_deferred("_run_tests")
 
 
-func _make_unit(team_id: int, data: Resource) -> Node:
-	var unit: Node = UnitScript.new()
+func _make_unit(team_id: int, data: Resource) -> Variant:
+	var unit = UnitScript.new()
 	root.add_child(unit)
-	unit.set_team(team_id)
-	unit.apply_soldier_data(data)
+	unit.call("set_team", team_id)
+	unit.call("apply_soldier_data", data)
 	return unit
 
 
