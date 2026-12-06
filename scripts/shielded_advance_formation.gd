@@ -28,7 +28,14 @@ static func sort_units_for_row(units: Array, forward: Vector2) -> Array:
 	if direction.length() < 0.1:
 		direction = Vector2.RIGHT
 	var lateral := Vector2(-direction.y, direction.x)
-	ordered.sort_custom(func(a, b): return a.position.dot(lateral) < b.position.dot(lateral))
+	for index in range(1, ordered.size()):
+		var current = ordered[index]
+		var current_side: float = current.position.dot(lateral)
+		var insert_at: int = index - 1
+		while insert_at >= 0 and ordered[insert_at].position.dot(lateral) > current_side:
+			ordered[insert_at + 1] = ordered[insert_at]
+			insert_at -= 1
+		ordered[insert_at + 1] = current
 	return ordered
 
 
@@ -54,8 +61,7 @@ static func row_is_organized(units: Array, destinations: Dictionary, forward: Ve
 	if direction.length() < 0.1:
 		return false
 	var lateral := Vector2(-direction.y, direction.x)
-	var ordered := units.duplicate()
-	ordered.sort_custom(func(a, b): return a.position.dot(lateral) < b.position.dot(lateral))
+	var ordered := sort_units_for_row(units, forward)
 	var min_depth := INF
 	var max_depth := -INF
 	for unit in ordered:
