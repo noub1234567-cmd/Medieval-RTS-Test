@@ -190,6 +190,7 @@ func team_color()->Color:
 		"spearman":return Color(0.2,0.7,0.65) # Teal
 		"crossbowman":return Color(0.95,0.5,0.15) # Orange
 		"large_shield_bearer":return Color(0.45,0.55,0.7) # Steel blue
+		"scout":return Color(0.85,0.85,0.4) # Pale yellow
 		"light_cavalry":return Color(0.9,0.62,0.22) # Amber
 		"heavy_cavalry":return Color(0.55,0.3,0.22) # Dark bronze
 		"battering_ram":return Color(0.38,0.28,0.2) # Timber siege engine

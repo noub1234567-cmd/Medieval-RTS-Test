@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="SoldierData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/soldier_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+unit_id = "scout"
+display_name = "Scout"
+description = "A cheap, very fast, fragile explorer with a wide view. Spots hidden traps; avoid combat."
+max_health = 45
+attack_damage = 4
+building_damage = 1
+attack_range = 30.0
+detection_range = 380.0
+attack_cooldown = 1.2
+movement_speed = 230.0
+armor = 0
+food_cost = 40
+gold_cost = 0
+population_cost = 1
+attack_type = "melee"
+unit_class = "scout"
+role_ids = Array[String](["scout", "explorer", "light_unit"])

@@ -1108,6 +1108,11 @@ func create_hud() -> void:
 	recruit_worker_button.custom_minimum_size=Vector2(120,36)
 	recruit_worker_button.pressed.connect(start_worker_training)
 	worker_row.add_child(recruit_worker_button)
+	var scout_button:=Button.new()
+	scout_button.text="Scout (40 Food)"
+	scout_button.custom_minimum_size=Vector2(120,36)
+	scout_button.pressed.connect(recruit_scout)
+	worker_row.add_child(scout_button)
 	var select_idle_button:=Button.new()
 	select_idle_button.text="Select Idle Units"
 	select_idle_button.custom_minimum_size=Vector2(140,36)
@@ -1118,7 +1123,7 @@ func create_hud() -> void:
 	idle_unit_menu.visible=false
 	idle_unit_menu.add_theme_constant_override("separation",2)
 	v.add_child(idle_unit_menu)
-	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Light Cavalry","light_cavalry"],["Heavy Cavalry","heavy_cavalry"],["Medics","medic"],["Catapults","catapult"],["Battering Rams","battering_ram"],["Siege Towers","siege_tower"],["Idle Workers","workers"]]:
+	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Light Cavalry","light_cavalry"],["Scouts","scout"],["Heavy Cavalry","heavy_cavalry"],["Medics","medic"],["Catapults","catapult"],["Battering Rams","battering_ram"],["Siege Towers","siege_tower"],["Idle Workers","workers"]]:
 		var idle_type_button:=Button.new()
 		idle_type_button.text=entry[0]
 		idle_type_button.custom_minimum_size=Vector2(180,34)
@@ -1399,6 +1404,7 @@ const CATAPULT_DATA:Resource=preload("res://resources/soldiers/catapult.tres")
 const BATTERING_RAM_DATA:Resource=preload("res://resources/soldiers/battering_ram.tres")
 const SIEGE_TOWER_DATA:Resource=preload("res://resources/soldiers/siege_tower.tres")
 const MEDIC_DATA:Resource=preload("res://resources/soldiers/medic.tres")
+const SCOUT_DATA:Resource=preload("res://resources/soldiers/scout.tres")
 const SPEARMAN_DATA:Resource=preload("res://resources/soldiers/spearman.tres")
 const CROSSBOWMAN_DATA:Resource=preload("res://resources/soldiers/crossbowman.tres")
 const LARGE_SHIELD_BEARER_DATA:Resource=preload("res://resources/soldiers/large_shield_bearer.tres")
@@ -1631,6 +1637,9 @@ func populate_generals_hall(hall:Node2D,container:VBoxContainer)->void:
 		specialization.text=data.specialization_description
 		specialization.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 		list.add_child(specialization)
+
+func recruit_scout()->void:
+	recruit_data_unit(SCOUT_DATA,"Town Center","","Scout")
 
 func recruit_spearman()->void:
 	recruit_data_unit(SPEARMAN_DATA,"Barracks","barracks","Spearman")
@@ -3497,7 +3506,7 @@ func process_traps(delta:float)->void:
 					break
 			if not trap.trap_revealed:
 				for scout in units:
-					if is_instance_valid(scout) and scout.team==0 and scout.health>0 and scout.soldier_data!=null and scout.soldier_data.unit_id=="light_cavalry" and trap.position.distance_to(scout.position)<=TRAP_DETECTION_SCOUT_RANGE:
+					if is_instance_valid(scout) and scout.team==0 and scout.health>0 and scout.soldier_data!=null and scout.soldier_data.unit_id in ["light_cavalry","scout"] and trap.position.distance_to(scout.position)<=(TRAP_DETECTION_SCOUT_RANGE*1.5 if scout.soldier_data.unit_id=="scout" else TRAP_DETECTION_SCOUT_RANGE):
 						trap.trap_revealed=true
 						break
 		trap.update_trap_visibility()

@@ -98,4 +98,7 @@ jobs:
       - name: Run Tower tests
         run: godot --headless --path . --script tests/test_towers.gd
 
+      - name: Run Scout tests
+        run: godot --headless --path . --script tests/test_scout.gd
+
 # This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, isolated General foundation, and explicit soldier role IDs.
