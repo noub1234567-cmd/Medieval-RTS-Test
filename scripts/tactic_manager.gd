@@ -17,7 +17,8 @@ func start_tactic(
 	team_id: int,
 	participants: Array,
 	duration: float,
-	modifiers_by_unit: Dictionary
+	modifiers_by_unit: Dictionary,
+	effect_modifiers_by_target: Dictionary = {}
 ) -> bool:
 	var normalized_id := tactic_id.strip_edges()
 	if normalized_id.is_empty() or duration <= 0.0 or participants.is_empty():
@@ -45,6 +46,17 @@ func start_tactic(
 			if not (unit_modifiers is Dictionary) or unit_modifiers.is_empty():
 				return false
 
+	for effect_target in effect_modifiers_by_target:
+		if not (effect_target is Node) or not is_instance_valid(effect_target):
+			return false
+		if seen_units.has(effect_target) or int(effect_target.get("health")) <= 0 or int(effect_target.get("team")) == team_id:
+			return false
+		if not effect_target.has_method("add_unit_modifier") or not effect_target.has_method("remove_unit_modifier"):
+			return false
+		var target_modifiers: Variant = effect_modifiers_by_target[effect_target]
+		if not (target_modifiers is Dictionary) or target_modifiers.is_empty():
+			return false
+
 	var source_id := "tactic:%s:%d" % [normalized_id, team_id]
 	var applied: Array[Node] = []
 	var modifier_ids: Dictionary = {}
@@ -60,13 +72,30 @@ func start_tactic(
 		applied.append(unit)
 		modifier_ids[unit] = modifier_id
 
+	var applied_effect_targets: Array[Node] = []
+	var effect_modifier_ids: Dictionary = {}
+	for effect_target in effect_modifiers_by_target:
+		var effect_modifier_id := "%s:effect:%d" % [source_id, effect_target.get_instance_id()]
+		if not bool(effect_target.call("add_unit_modifier", effect_modifier_id, source_id, effect_modifiers_by_target[effect_target])):
+			for applied_unit in applied:
+				if is_instance_valid(applied_unit):
+					applied_unit.call("remove_unit_modifier", modifier_ids[applied_unit])
+			for applied_target in applied_effect_targets:
+				if is_instance_valid(applied_target):
+					applied_target.call("remove_unit_modifier", effect_modifier_ids[applied_target])
+			return false
+		applied_effect_targets.append(effect_target)
+		effect_modifier_ids[effect_target] = effect_modifier_id
+
 	_active_tactics[active_key] = {
 		"tactic_id": normalized_id,
 		"team_id": team_id,
 		"source_id": source_id,
 		"remaining": duration,
 		"participants": participants.duplicate(),
-		"modifier_ids": modifier_ids
+		"modifier_ids": modifier_ids,
+		"effect_targets": applied_effect_targets,
+		"effect_modifier_ids": effect_modifier_ids
 	}
 	for unit in participants:
 		_unit_reservations[unit] = active_key
@@ -80,7 +109,9 @@ func start_tactic_with_requirements(
 	team_id: int,
 	candidate_units: Array,
 	duration: float,
-	modifiers_by_unit: Dictionary
+	modifiers_by_unit: Dictionary,
+	effect_targets: Array = [],
+	modifiers_by_effect_target: Dictionary = {}
 ) -> bool:
 	var validation: Dictionary = RequirementValidatorScript.validate(definition, candidate_units, team_id)
 	if not bool(validation.get("valid", false)):
@@ -92,7 +123,11 @@ func start_tactic_with_requirements(
 		if modifiers_by_unit.has(unit):
 			participant_modifiers[unit] = modifiers_by_unit[unit]
 
-	return start_tactic(tactic_id, team_id, participants, duration, participant_modifiers)
+	var effect_modifiers: Dictionary = {}
+	for effect_target in effect_targets:
+		if modifiers_by_effect_target.has(effect_target):
+			effect_modifiers[effect_target] = modifiers_by_effect_target[effect_target]
+	return start_tactic(tactic_id, team_id, participants, duration, participant_modifiers, effect_modifiers)
 
 
 func process(delta: float) -> void:
@@ -115,6 +150,15 @@ func process(delta: float) -> void:
 				_unit_reservations.erase(unit)
 
 		record["participants"] = living_participants
+		var living_effect_targets: Array[Node] = []
+		for effect_target in record.get("effect_targets", []):
+			if is_instance_valid(effect_target) and int(effect_target.get("health")) > 0:
+				living_effect_targets.append(effect_target)
+			else:
+				if is_instance_valid(effect_target) and effect_target.has_method("remove_unit_modifiers_by_source"):
+					effect_target.call("remove_unit_modifiers_by_source", source_id)
+				record.get("effect_modifier_ids", {}).erase(effect_target)
+		record["effect_targets"] = living_effect_targets
 		record["remaining"] = maxf(0.0, float(record.get("remaining", 0.0)) - delta)
 		_active_tactics[active_key] = record
 		if float(record["remaining"]) <= 0.0 or living_participants.is_empty():
@@ -184,6 +228,9 @@ func _finish_tactic(active_key: String) -> void:
 				unit.call("remove_unit_modifiers_by_source", source_id)
 			if str(_unit_reservations.get(unit, "")) == active_key:
 				_unit_reservations.erase(unit)
+	for effect_target in record.get("effect_targets", []):
+		if is_instance_valid(effect_target) and effect_target.has_method("remove_unit_modifiers_by_source"):
+			effect_target.call("remove_unit_modifiers_by_source", source_id)
 	_active_tactics.erase(active_key)
 
 
