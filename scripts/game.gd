@@ -957,7 +957,7 @@ func process_pending_pincer_flank(delta:float)->void:
 		var target:Node2D=pending_pincer_flank.get("target")
 		var participants:Array=pending_pincer_flank.get("participants",[])
 		var destinations:Dictionary=pending_pincer_flank.get("destinations",{})
-		var invalid:=not is_instance_valid(target) or target.health<=0
+		var invalid:bool=not is_instance_valid(target) or target.health<=0
 		for unit in participants:
 			if not is_instance_valid(unit) or unit.health<=0 or not destinations.has(unit) or unit.destination.distance_to(destinations[unit])>1.0:
 				invalid=true
@@ -983,7 +983,7 @@ func process_pending_pincer_flank(delta:float)->void:
 		pincer_flank_monitor.process(delta)
 		var active_target:Node2D=active_pincer_flank.get("target")
 		var active_group_id:=int(active_pincer_flank.get("group_id",-1))
-		var active_invalid:=not is_instance_valid(active_target) or active_target.health<=0
+		var active_invalid:bool=not is_instance_valid(active_target) or active_target.health<=0
 		for participant in active_pincer_flank.get("participants",[]):
 			if not is_instance_valid(participant) or participant.health<=0 or participant.formation_group_id!=active_group_id:
 				active_invalid=true
