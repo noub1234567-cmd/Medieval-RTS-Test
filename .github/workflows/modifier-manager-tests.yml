@@ -7,6 +7,8 @@ on:
     paths:
       - "scripts/modifier_manager.gd"
       - "scripts/tactic_manager.gd"
+      - "scripts/tactic_definitions.gd"
+      - "tests/test_tactic_definitions.gd"
       - "tests/test_tactic_manager.gd"
       - "scripts/unit.gd"
       - "scripts/soldier_data.gd"
@@ -61,6 +63,9 @@ jobs:
       - name: Import Godot project resources
         run: godot --headless --editor --path . --quit
 
+      - name: Run Tactic Definitions tests
+        run: godot --headless --path . --script tests/test_tactic_definitions.gd
+
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd
 
@@ -97,4 +102,4 @@ jobs:
       - name: Run Soldier Role IDs tests
         run: godot --headless --path . --script tests/test_soldier_role_ids.gd
 
-# This workflow validates the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith integration, General foundation, and explicit soldier role IDs.
+# This workflow validates all 16 tactic definitions, the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith integration, General foundation, and explicit soldier role IDs.
