@@ -1,7 +1,14 @@
 extends SceneTree
 
 const Formation = preload("res://scripts/shielded_advance_formation.gd")
-const UnitScript = preload("res://scripts/unit.gd")
+class MockUnit:
+	extends Node2D
+	var health: int = 100
+	var moving: bool = false
+	var path_pending: bool = false
+	var formation_group_id: int = -1
+	func is_same_formation_unit(other: Node) -> bool:
+		return is_instance_valid(other) and formation_group_id >= 0 and int(other.get("formation_group_id")) == formation_group_id
 
 var _failed := false
 
@@ -22,7 +29,7 @@ func _run_tests() -> void:
 	_check(shields.size() == 2 and archers.size() == 2, "create two front shield slots and two rear ranged slots")
 	_check(shields[0].x > archers[0].x and shields[1].x > archers[1].x, "place shield row ahead of ranged row")
 	_check(is_equal_approx(shields[0].y, -shields[1].y + 400.0), "center both rows around the advance axis")
-	var shield_a = UnitScript.new()
+	var shield_a = MockUnit.new()
 	var shield_b = UnitScript.new()
 	var ranged_a = UnitScript.new()
 	var ranged_b = UnitScript.new()
