@@ -3203,6 +3203,7 @@ func _process(delta:float) -> void:
 	selected=selected.filter(func(u): return is_instance_valid(u) and u.health>0)
 	active_shield_units=active_shield_units.filter(func(u): return is_instance_valid(u) and u.health>0)
 	refresh_shield_wall_button()
+	refresh_shielded_advance_button()
 	refresh_siege_tower_buttons()
 	if enemy_enabled:
 		enemy_ai_timer += delta
