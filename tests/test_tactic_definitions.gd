@@ -73,10 +73,10 @@ func _run_tests() -> void:
 
 		for group in definition["required_groups"]:
 			assert(group is Dictionary)
-			var alternatives: Array = group.get("any_unit_ids", [])
-			assert(not alternatives.is_empty(), "Every required group needs at least one unit")
+			var alternatives: Array = group.get("any_unit_ids", []) + group.get("any_role_ids", [])
+			assert(not alternatives.is_empty(), "Every required group needs at least one unit or role")
 			for unit_id in alternatives:
-				assert(APPROVED_UNIT_IDS.has(str(unit_id)), "Unknown or unapproved unit ID: " + str(unit_id))
+				assert(APPROVED_UNIT_IDS.has(str(unit_id)), "Unknown or unapproved unit/role ID: " + str(unit_id))
 
 		for effect in definition["immediate_effects"]:
 			assert(effect is Dictionary)
@@ -93,6 +93,16 @@ func _run_tests() -> void:
 	var shielded := Definitions.get_definition("shielded_advance")
 	assert(int(shielded["required_groups"][0].get("minimum_total", 1)) == 2)
 	assert(int(shielded["required_groups"][1].get("minimum_total", 1)) == 2)
+
+	# Pincer Flank requires two center infantry and two cavalry on each wing.
+	var pincer := Definitions.get_definition("pincer_flank")
+	assert(pincer["required_groups"].size() == 3)
+	assert(pincer["required_groups"][0]["any_role_ids"] == ["light_infantry", "heavy_infantry", "spearman"])
+	assert(int(pincer["required_groups"][0]["minimum_total"]) == 2)
+	assert(int(pincer["required_groups"][1]["minimum_total"]) == 2)
+	assert(int(pincer["required_groups"][2]["minimum_total"]) == 2)
+	assert(pincer["required_groups"][1]["any_role_ids"] == pincer["required_groups"][2]["any_role_ids"])
+	assert(not pincer["required_groups"][0].has("large_shield_bearer"))
 
 	# Tactic 8 uses the attacking Guard Tower, not the non-attacking Watchtower.
 	var tower_defense := Definitions.get_definition("tower_support_defense")
