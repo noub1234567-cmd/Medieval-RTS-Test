@@ -42,7 +42,16 @@ static func validate(
 			if used.has(unit):
 				continue
 			var data: Resource = unit.get("soldier_data")
-			if allowed_ids.has(str(data.get("unit_id"))):
+			var allowed_role_ids: Array = group.get("any_role_ids", [])
+			var matches_by_unit_id := allowed_ids.has(str(data.get("unit_id")))
+			var matches_by_role := false
+			if not allowed_role_ids.is_empty():
+				var unit_roles: Array = data.get("role_ids")
+				for role_id in allowed_role_ids:
+					if unit_roles.has(str(role_id)):
+						matches_by_role = true
+						break
+			if matches_by_unit_id or matches_by_role:
 				matches.append(unit)
 
 		if matches.size() < minimum_total:
