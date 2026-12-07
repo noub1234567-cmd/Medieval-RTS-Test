@@ -1,0 +1,4460 @@
+# Restored baseline: pre-placement-toggle behavior.
+extends Node2D
+
+const GRID := Vector2i(40, 40)
+const TILE_W := 64.0
+const TILE_H := 32.0
+const UnitScene := preload("res://scenes/unit.tscn")
+const EnemyAIScript := preload("res://scripts/enemy_ai.gd")
+const FogScript := preload("res://scripts/fog_of_war.gd")
+const OverlayScene := preload("res://scenes/selection_overlay.tscn")
+const BuildingScript := preload("res://scripts/building.gd")
+const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
+const GeneralManagerScript := preload("res://scripts/general_manager.gd")
+const TacticManagerScript := preload("res://scripts/tactic_manager.gd")
+const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
+const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
+const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
+const PincerFlankMonitorScript := preload("res://scripts/pincer_flank_monitor.gd")
+const PincerAttackAreaScript := preload("res://scripts/pincer_attack_area.gd")
+const PincerAttackAreaOverlayScript := preload("res://scripts/pincer_attack_area_overlay.gd")
+const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
+const MarketWindowScript := preload("res://scripts/market_window.gd")
+const PathfinderScript := preload("res://scripts/pathfinding.gd")
+const WallGeometryScript := preload("res://scripts/wall_geometry.gd")
+const IsoMathScript := preload("res://scripts/iso_math.gd")
+const GENERAL_DATA_PATHS: Array[String] = [
+	"res://resources/generals/ironclad_vanguard.tres",
+	"res://resources/generals/storm_marshal.tres",
+	"res://resources/generals/shadow_archer.tres",
+	"res://resources/generals/siege_architect.tres",
+	"res://resources/generals/phalanx_warden.tres",
+	"res://resources/generals/fox_of_war.tres",
+	"res://resources/generals/grand_strategist.tres",
+	"res://resources/generals/citadel_defender.tres"
+]
+const TERRAIN_CHUNK_SIZE := 8
+
+var units: Array[Node2D] = []
+var general_manager = GeneralManagerScript.new()
+var tactic_manager = TacticManagerScript.new()
+var pathfinding_queue:Array[Node2D]=[]
+var pathfinding_budget:=2
+var selected: Array[Node2D] = []
+var selected_building:Node2D=null
+var shield_wall_button:Button=null
+var shielded_advance_button:Button=null
+var add_selection_mode_button:Button=null
+var add_selection_mode:=false
+var shielded_advance_target_mode:=false
+var pending_shielded_advance:Dictionary={}
+var next_formation_group_id:=1
+var shielded_advance_enabled:=false
+var active_shielded_formation:Dictionary={}
+var active_shield_units:Array[Node2D]=[]
+var pincer_flank_button:Button=null
+var pincer_attack_area_button:Button=null
+var pincer_area_target_mode:=false
+var pincer_area_center:=Vector2.ZERO
+var pincer_area_visible:=false
+var pincer_area_overlay:Node2D=null
+var pincer_area_targets:Array[Node2D]=[]
+var pincer_area_target_index:=0
+const PINCER_AREA_RADIUS:=220.0
+var pending_pincer_flank:Dictionary={}
+var active_pincer_flank:Dictionary={}
+var pincer_flank_monitor = PincerFlankMonitorScript.new()
+var pincer_tactic_group_id:=-1
+var pincer_tactic_group_units:Array[Node2D]=[]
+const PINCER_CAVALRY_DELAY:=1.0
+var siege_tower_load_button:Button=null
+var siege_tower_unload_button:Button=null
+var active_siege_tower:Node2D=null
+var siege_tower_unload_mode:=false
+const SIEGE_TOWER_CAPACITY:=6
+const SIEGE_TOWER_MAX_UNLOAD_DISTANCE:=260.0
+
+func register_shield_unit(unit:Node2D,active:bool)->void:
+	if active:
+		if not active_shield_units.has(unit):active_shield_units.append(unit)
+	else:
+		active_shield_units.erase(unit)
+var wall_geometry
+
+var pathfinder
+
+var market_window
+
+var drag_start := Vector2.ZERO
+var dragging := false
+var camera_offset := Vector2(0, -640)
+var zoom_level := 1.0
+var drag_current := Vector2.ZERO
+var touch_pending := false
+var ignore_emulated_mouse_for_touch:=false
+var touch_start_screen := Vector2.ZERO
+var touch_pan := false
+var touch_unit_start := false
+var touch_dragging_preview:=false
+var preview_initialized:=false
+var selected_frame:Node2D=null
+var preview_confirm_button:Button=null
+var preview_cancel_button:Button=null
+const TOUCH_DRAG_THRESHOLD:=15.0
+var hud_collapsed := false
+var market_panel:PanelContainer
+var market_sell_option:OptionButton
+var market_buy_option:OptionButton
+var market_amount_spin:SpinBox
+var market_preview_label:Label
+var market_window_open:=false
+var motivation_panel:PanelContainer
+var archery_panel:PanelContainer
+var building_action_panel:PanelContainer
+var motivation_status_label:Label
+var motivation_activate_button:Button
+var motivation_upgrade_button:Button
+var motivation_time_remaining:=0.0
+var motivation_production_multiplier:=1.0
+const MOTIVATION_DURATION_L1:=180.0
+const MOTIVATION_DURATION_L2:=240.0
+const MARKET_PRICES:Dictionary={"food":1.0,"wood":1.0,"stone":1.5,"gold":2.0}
+const MARKET_MIN_AMOUNT:=10
+
+var hud: CanvasLayer
+var status_label: Label
+var help_label: Label
+var resources := {"wood": 500, "food": 500, "gold": 500, "stone": 500}
+var buildings: Array[Node2D] = []
+var building_upgrade_levels:Dictionary={}
+var blacksmith_upgrades:Dictionary={"barracks_attack":0,"barracks_defense":0,"archery_attack":0,"archery_defense":0,"stable_attack":0,"stable_defense":0}
+var blacksmith_path:String=""
+var placing_building := false
+var pending_building := ""
+var building_ghost: Node2D
+var wall_preview_mode:=false
+var wall_preview_start_cell:Vector2i
+var wall_preview_end_cell:Vector2i
+var wall_preview_start_pos:=Vector2.ZERO
+var wall_preview_end_pos:=Vector2.ZERO
+var wall_preview_start_snapped:=false
+var wall_preview_end_snapped:=false
+const WALL_HALF_LENGTH:=33.0
+const WALL_HEALTH_L1:=200
+const WALL_HEALTH_L2:=300
+const WALL_LEVEL_TWO_COLOR:=Color(0.36,0.52,0.78)
+const WALL_SNAP_RADIUS:=34.0
+const WALL_CONNECTION_TOLERANCE:=12.0
+var wall_preview_has_start:=false
+var wall_preview_nodes:Array[Node2D]=[]
+var wall_preview_confirm_button:Button=null
+var wall_build_batch:Array[Node2D]=[]
+var wall_batch_workers:Array[Node2D]=[]
+var wall_batch_index:=0
+var wall_batch_stall_tracking:Dictionary={}
+var wall_batch_released_until:Dictionary={}
+var wall_batch_wait_notified:=false
+const WALL_BATCH_STALL_TIMEOUT:=4.0
+var wall_junction_overlays:Array[Node2D]=[]
+const WALL_JUNCTION_DISTANCE:=18.0
+const WALL_JUNCTION_RADIUS:=16.0
+var placement_cursor_world := Vector2.ZERO
+var placement_cursor_valid := false
+var construction_sites: Array[Node2D] = []
+var population := 8
+var population_cap := 8
+var income_timer := 0.0
+var watchtower_alert_cooldown := 0.0
+var enemy_resources := {"wood": 240, "food": 220, "gold": 180}
+var enemy_buildings: Array[Node2D] = []
+var enemy_population := 4
+var enemy_population_cap := 8
+var enemy_ai_timer := 0.0
+var enemy_attack_timer := 0.0
+var enemy_attack_cooldown := 35.0
+var enemy_attack_level := 0
+var enemy_attack_group: Array[Node2D] = []
+var enemy_attack_active := false
+var enemy_enabled := true
+var enemy_difficulty:="Normal"
+var player_auto_attack:=true
+var fog:Node2D=null
+var fog_button:Button
+var auto_attack_button:Button
+var enemy_difficulty_button:Button
+var enemy_toggle_button: Button
+var cancel_build_button: Button
+var demolish_building_button: Button
+var upgrade_town_center_button: Button
+var upgrade_building_button: Button
+var recall_workers_button: Button
+var recruit_worker_button: Button
+var worker_training_remaining:=0.0
+const WORKER_TRAINING_TIME:=10.0
+var workers_recalled:=false
+var healing_center_recalled:Dictionary={}
+var pause_toggle_button: Button
+var game_paused := false
+var enemy_attack_losses := 0
+var tree_positions: Array[Vector2] = []
+var resource_nodes: Array[Node2D] = []
+var storage_points: Array[Node2D] = []
+var storage_capacity := 4000
+const ResourceNodeScript := preload("res://scripts/resource_node.gd")
+var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "University": {"wood": 250, "gold": 150, "stone": 150}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}, "Trench": {"wood": 20, "gold": 5}, "Bridge": {"wood": 40, "gold": 10}, "Spike Trap": {"wood": 30, "gold": 15}, "Pit Trap": {"wood": 40, "gold": 10}, "Archer Tower": {"wood": 130, "gold": 70}, "Cannon Tower": {"wood": 200, "gold": 140, "stone": 140}, "Beacon Tower": {"wood": 120, "gold": 60, "stone": 40}}
+
+func _ready() -> void:
+	market_window=MarketWindowScript.new()
+	market_window.game=self
+	pathfinder=PathfinderScript.new()
+	pathfinder.game=self
+	wall_geometry=WallGeometryScript.new()
+	wall_geometry.game=self
+	register_general_definitions()
+	var overlay := OverlayScene.instantiate()
+	overlay.name = "SelectionOverlay"
+	add_child(overlay)
+	build_terrain()
+	add_map_details()
+	create_resource_nodes()
+	create_player_storage()
+	for i in range(8):
+		var u: Node2D = UnitScene.instantiate()
+		add_child(u)
+		u.set_team(0)
+		u.position = grid_to_screen(Vector2i(12+i%4, 12+i/4))
+		units.append(u)
+	for i in range(4):
+		var e: Node2D = UnitScene.instantiate()
+		add_child(e)
+		e.set_team(1)
+		e.position = grid_to_screen(Vector2i(25+i%2, 25+i/2))
+		units.append(e)
+	create_enemy_base()
+	fog=FogScript.new()
+	fog.name="FogOfWar"
+	add_child(fog)
+	fog.setup(self,GRID,TILE_W,TILE_H)
+	pincer_area_overlay=Node2D.new()
+	pincer_area_overlay.name="PincerAttackAreaOverlay"
+	pincer_area_overlay.set_script(PincerAttackAreaOverlayScript)
+	pincer_area_overlay.z_index=100
+	add_child(pincer_area_overlay)
+	create_hud()
+	update_view()
+	update_status()
+
+
+func register_general_definitions()->void:
+	for path in GENERAL_DATA_PATHS:
+		var data:Resource=load(path)
+		if data==null or not general_manager.register_general(data):
+			push_error("Failed to register general definition: "+path)
+
+func build_terrain() -> void:
+	# Terrain is drawn in chunks so off-screen parts are skipped by the renderer.
+	for chunk_y in range(0,GRID.y,TERRAIN_CHUNK_SIZE):
+		for chunk_x in range(0,GRID.x,TERRAIN_CHUNK_SIZE):
+			var chunk_centers:=PackedVector2Array()
+			var chunk_colors:=PackedColorArray()
+			for y in range(chunk_y,mini(chunk_y+TERRAIN_CHUNK_SIZE,GRID.y)):
+				for x in range(chunk_x,mini(chunk_x+TERRAIN_CHUNK_SIZE,GRID.x)):
+					chunk_centers.append(grid_to_screen(Vector2i(x,y)))
+					chunk_colors.append(tile_color(x,y))
+			var chunk:=Node2D.new()
+			chunk.set_script(TerrainChunkScript)
+			chunk.name="TerrainChunk_%d_%d" % [chunk_x,chunk_y]
+			chunk.z_index=-10
+			chunk.tile_width=TILE_W
+			chunk.tile_height=TILE_H
+			chunk.centers=chunk_centers
+			chunk.colors=chunk_colors
+			add_child(chunk)
+
+func add_map_details() -> void:
+	# Small decorative woodland patches, avoiding the starting armies.
+	for p in [Vector2i(6,7),Vector2i(7,7),Vector2i(6,8),Vector2i(33,10),Vector2i(34,10),Vector2i(33,11),Vector2i(8,30),Vector2i(9,30),Vector2i(8,31)]:
+		var tree := Polygon2D.new()
+		tree.polygon = PackedVector2Array([Vector2(0,-22),Vector2(12,-6),Vector2(8,7),Vector2(0,12),Vector2(-8,7),Vector2(-12,-6)])
+		tree.position = grid_to_screen(p)+Vector2(0,-10)
+		tree_positions.append(grid_to_screen(p))
+		tree.color = Color(0.12,0.32,0.16)
+		tree.z_index = 1
+		add_child(tree)
+
+func create_player_storage() -> void:
+	var depot:=Node2D.new()
+	depot.set_script(BuildingScript)
+	depot.team=0
+	depot.max_health=1000
+	depot.health=1000
+	depot.name="Town Center"
+	depot.building_type="Town Center"
+	depot.town_center_level=1
+	depot.position=grid_to_screen(Vector2i(11,11))
+	var shape:=Polygon2D.new()
+	shape.name="Polygon2D"
+	shape.polygon=PackedVector2Array([Vector2(0,-38),Vector2(34,-14),Vector2(34,18),Vector2(0,40),Vector2(-34,18),Vector2(-34,-14)])
+	shape.color=Color(0.68,0.55,0.28)
+	depot.add_child(shape)
+	var label:=Label.new()
+	label.name="TownCenterNameLabel"
+	label.text="Town Center"
+	label.position=Vector2(-40,-54)
+	label.scale=Vector2(0.8,0.8)
+	depot.add_child(label)
+	add_child(depot)
+	buildings.append(depot)
+	storage_points.append(depot)
+
+func get_nearest_storage(pos:Vector2,resource_type:String="")->Node2D:
+	var specialized_type={"wood":"Lumber Mill","food":"Mill","gold":"Gold Mine","stone":"Quarry"}.get(resource_type,"")
+	var nearest_specialized:Node2D=null
+	var best_specialized_distance:=INF
+	if specialized_type!="":
+		for building in buildings:
+			if not is_instance_valid(building) or building.health<=0 or building.team!=0 or not building.is_complete:
+				continue
+			if building.building_type!=specialized_type:
+				continue
+			var distance:=pos.distance_to(building.position)
+			if distance<best_specialized_distance:
+				best_specialized_distance=distance
+				nearest_specialized=building
+	if nearest_specialized!=null:
+		return nearest_specialized
+	var town_center:Node2D=null
+	var best_town_center_distance:=INF
+	for building in buildings:
+		if not is_instance_valid(building) or building.health<=0 or building.team!=0 or building.building_type!="Town Center":
+			continue
+		var distance:=pos.distance_to(building.position)
+		if distance<best_town_center_distance:
+			best_town_center_distance=distance
+			town_center=building
+	return town_center
+
+func get_nearest_resource_node(pos:Vector2,resource_type:String)->Node2D:
+	var nearest:Node2D=null
+	var best=INF
+	for node in resource_nodes:
+		if is_instance_valid(node) and node.amount>0 and node.resource_type==resource_type:
+			var d=pos.distance_to(node.position)
+			if d<best:best=d;nearest=node
+	return nearest
+
+func reduce_resources_to_capacity()->void:
+	var total_resources:=0
+	for amount in resources.values():
+		total_resources+=int(amount)
+	var excess=max(0,total_resources-storage_capacity)
+	var removal_per_resource=int(floor(float(excess)/4.0))
+	for resource_type in ["wood","food","gold","stone"]:
+		var removed=min(removal_per_resource,int(resources.get(resource_type,0)))
+		resources[resource_type]-=removed
+
+func deliver_resource(resource_type:String, quantity:int)->int:
+	var total_resources:=0
+	for amount in resources.values():
+		total_resources+=int(amount)
+	var room=max(0,storage_capacity-total_resources)
+	var delivered=min(room,max(0,quantity))
+	resources[resource_type]=resources.get(resource_type,0)+delivered
+	update_status()
+	return delivered
+
+func create_resource_nodes() -> void:
+	var deposits:Array[Dictionary]=[
+		{"type":"wood","cell":Vector2i(9,14),"amount":650},{"type":"wood","cell":Vector2i(16,7),"amount":700},{"type":"wood","cell":Vector2i(21,17),"amount":600},{"type":"wood","cell":Vector2i(35,21),"amount":700},
+		{"type":"food","cell":Vector2i(5,20),"amount":450},{"type":"food","cell":Vector2i(18,31),"amount":500},{"type":"food","cell":Vector2i(32,7),"amount":450},
+		{"type":"gold","cell":Vector2i(19,9),"amount":800},{"type":"gold","cell":Vector2i(7,25),"amount":750},{"type":"gold","cell":Vector2i(34,33),"amount":900},
+		{"type":"stone","cell":Vector2i(14,27),"amount":700},{"type":"stone","cell":Vector2i(23,5),"amount":750},{"type":"stone","cell":Vector2i(37,15),"amount":800}]
+	for deposit in deposits:
+		var node:=Node2D.new()
+		node.set_script(ResourceNodeScript)
+		node.resource_type=deposit.type
+		node.amount=deposit.amount
+		node.position=grid_to_screen(deposit.cell)
+		add_child(node)
+		resource_nodes.append(node)
+
+func tile_color(x:int,y:int) -> Color:
+	return IsoMathScript.tile_color(x,y)
+
+
+func grid_to_screen(cell:Vector2i) -> Vector2:
+	return IsoMathScript.grid_to_screen(cell,TILE_W,TILE_H)
+
+
+func screen_to_world(p:Vector2) -> Vector2:
+	return IsoMathScript.screen_to_world(p,camera_offset,zoom_level)
+
+
+func _input(event:InputEvent) -> void:
+	if is_instance_valid(motivation_panel) or is_instance_valid(archery_panel) or is_instance_valid(building_action_panel) or market_window_open:return
+	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+		if pincer_area_target_mode:
+			pincer_area_target_mode=false
+			refresh_pincer_flank_button()
+			help_label.text="Pincer attack-area selection cancelled."
+			return
+		if shielded_advance_target_mode:
+			shielded_advance_target_mode=false
+			refresh_shielded_advance_button()
+			help_label.text="Shielded Advance destination selection cancelled."
+			return
+		if siege_tower_unload_mode:
+			siege_tower_unload_mode=false
+			active_siege_tower=null
+			help_label.text="Siege Tower landing selection cancelled."
+		cancel_build_placement()
+		return
+	if event is InputEventMouseButton or event is InputEventMouseMotion:
+		if ignore_emulated_mouse_for_touch:
+			if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
+				ignore_emulated_mouse_for_touch=false
+			return
+	if event is InputEventMouseButton:
+		if event.button_index==MOUSE_BUTTON_LEFT:
+			if event.pressed and ((event.position.x<520.0 and event.position.y<600.0) or is_screen_over_placement_controls(event.position)):
+				return
+			if event.pressed:
+				touch_start_screen=event.position
+				drag_start=screen_to_world(event.position)
+				drag_current=drag_start
+				touch_dragging_preview=placing_building and preview_initialized and is_point_on_preview(screen_to_world(event.position))
+				dragging=true
+				touch_unit_start=find_player_unit_at(screen_to_world(event.position))!=null
+			elif dragging:
+				var moved=event.position.distance_to(touch_start_screen)
+				if placing_building:
+					if not preview_initialized or (not touch_dragging_preview and moved<=TOUCH_DRAG_THRESHOLD):
+						placement_cursor_world=screen_to_world(event.position)
+						preview_initialized=true
+						update_building_ghost()
+					elif touch_dragging_preview and moved>TOUCH_DRAG_THRESHOLD:
+						placement_cursor_world=screen_to_world(event.position)
+						update_building_ghost()
+				elif moved<=TOUCH_DRAG_THRESHOLD:
+					touch_tap(screen_to_world(event.position))
+				elif not touch_unit_start:
+					finish_selection(screen_to_world(event.position))
+				dragging=false
+				touch_dragging_preview=false
+				get_node("SelectionOverlay").clear_rect()
+		elif event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
+			if placing_building:cancel_build_placement()
+			else:attack_or_move(screen_to_world(event.position))
+		elif event.button_index==MOUSE_BUTTON_WHEEL_UP:
+			zoom_level=min(zoom_level*1.12,2.2);update_view()
+		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:
+			zoom_level=max(zoom_level/1.12,0.35);update_view()
+	elif event is InputEventMouseMotion and dragging:
+		if placing_building and touch_dragging_preview:
+			placement_cursor_world=screen_to_world(event.position);update_building_ghost()
+		elif not placing_building and event.position.distance_to(touch_start_screen)>TOUCH_DRAG_THRESHOLD and not touch_unit_start:
+			drag_current=screen_to_world(event.position);overlay_update()
+	elif event is InputEventScreenTouch:
+		if event.pressed:
+			ignore_emulated_mouse_for_touch=true
+			if (event.position.x<520.0 and event.position.y<520.0) or is_screen_over_placement_controls(event.position):
+				touch_start_screen=event.position
+				dragging=false
+				return
+			touch_start_screen=event.position
+			touch_unit_start=find_player_unit_at(screen_to_world(event.position))!=null
+			touch_dragging_preview=placing_building and preview_initialized and is_point_on_preview(screen_to_world(event.position))
+			dragging=true
+		elif dragging:
+			var moved=event.position.distance_to(touch_start_screen)
+			if placing_building:
+				if not preview_initialized or (not touch_dragging_preview and moved<=TOUCH_DRAG_THRESHOLD):
+					placement_cursor_world=screen_to_world(event.position);preview_initialized=true;update_building_ghost()
+				elif touch_dragging_preview and moved>TOUCH_DRAG_THRESHOLD:
+					placement_cursor_world=screen_to_world(event.position);update_building_ghost()
+			elif moved<=TOUCH_DRAG_THRESHOLD:
+				touch_tap(screen_to_world(event.position))
+			dragging=false;touch_dragging_preview=false
+			get_node("SelectionOverlay").clear_rect();update_status()
+	elif event is InputEventScreenDrag and dragging:
+		var moved=event.position.distance_to(touch_start_screen)
+		if placing_building and touch_dragging_preview:
+			placement_cursor_world=screen_to_world(event.position);update_building_ghost()
+		elif not placing_building and moved>TOUCH_DRAG_THRESHOLD and not touch_unit_start:
+			camera_offset+=event.relative;touch_pan=true;update_view()
+
+func find_player_unit_at(pos:Vector2)->Node2D:
+	for unit in units:
+		if is_instance_valid(unit) and unit.team==0 and unit.health>0 and not unit.sheltered:
+			if Rect2(unit.position-Vector2(11,15),Vector2(22,30)).has_point(pos):return unit
+	return null
+
+func find_town_center_at(pos:Vector2)->Node2D:
+	for b in buildings:
+		if is_instance_valid(b) and b.team==0 and b.building_type=="Town Center" and b.health>0 and Rect2(b.position-Vector2(36,42),Vector2(72,84)).has_point(pos):return b
+	return null
+
+func find_player_building_at(pos:Vector2)->Node2D:
+	for b in buildings:
+		if is_instance_valid(b) and b.team==0 and b.building_type!="Town Center" and b.health>0 and b.is_complete and Rect2(b.position-Vector2(26,30),Vector2(52,60)).has_point(pos):return b
+	return null
+
+func find_resource_node_at(pos:Vector2)->Node2D:
+	for node in resource_nodes:
+		if is_instance_valid(node) and node.amount>0 and Rect2(node.position-Vector2(19,17),Vector2(38,34)).has_point(pos):return node
+	return null
+
+func touch_tap(pos:Vector2)->void:
+	if pincer_area_target_mode:
+		issue_pincer_area_attack(pos)
+		return
+	if shielded_advance_target_mode:
+		issue_shielded_advance(pos)
+		return
+	if siege_tower_unload_mode:
+		unload_siege_tower_at(pos)
+		return
+	if wall_preview_mode:
+		var tapped_cell:=world_to_grid(pos)
+		if tapped_cell.x<0 or tapped_cell.y<0 or tapped_cell.x>=GRID.x or tapped_cell.y>=GRID.y:
+			help_label.text="Wall preview point is outside the map"
+			return
+		# Taps near an existing wall end (or its middle, for a T) snap onto it so walls join at any angle.
+		var anchor:=find_wall_anchor(pos)
+		var tapped_pos:=grid_to_screen(tapped_cell)
+		var tapped_snapped:=false
+		if not anchor.is_empty():
+			tapped_pos=anchor["pos"]
+			tapped_snapped=true
+		if not wall_preview_has_start:
+			wall_preview_start_cell=tapped_cell
+			wall_preview_end_cell=tapped_cell
+			wall_preview_start_pos=tapped_pos
+			wall_preview_end_pos=tapped_pos
+			wall_preview_start_snapped=tapped_snapped
+			wall_preview_end_snapped=tapped_snapped
+			wall_preview_has_start=true
+			clear_wall_preview_nodes()
+			add_wall_marker(wall_preview_start_pos,wall_preview_start_snapped)
+			help_label.text="Wall: tap the endpoint (snaps to existing walls)" if not tapped_snapped else "Wall start joined to an existing wall — tap the endpoint"
+		else:
+			wall_preview_end_cell=tapped_cell
+			wall_preview_end_pos=tapped_pos
+			wall_preview_end_snapped=tapped_snapped
+			update_wall_preview()
+			if not wall_preview_end_snapped:
+				help_label.text="Wall line preview — no resources spent or workers assigned"
+		return
+	if placing_building:
+		if not preview_initialized:
+			placement_cursor_world=pos;preview_initialized=true;update_building_ghost()
+		return
+	var resource_hit=find_resource_node_at(pos)
+	if resource_hit!=null:
+		if not selected.is_empty():
+			var assigned_workers:=0
+			var moved_soldiers:=0
+			for unit in selected:
+				if is_instance_valid(unit) and unit.team==0:
+					if unit.soldier_data==null:
+						unit.harvest_target(resource_hit)
+						assigned_workers+=1
+					else:
+						var approach_direction:Vector2=(unit.position-resource_hit.position).normalized()
+						if approach_direction.length()<0.1:
+							approach_direction=Vector2(1,0)
+						unit.move_to(resource_hit.position+approach_direction*48.0,false)
+						moved_soldiers+=1
+			clear_selection()
+			if assigned_workers>0 and moved_soldiers>0:
+				help_label.text="Workers gathering; soldiers moving to resource."
+			elif assigned_workers>0:
+				help_label.text="Workers assigned to gather %s" % resource_hit.resource_type
+			elif moved_soldiers>0:
+				help_label.text="Soldiers moving to resource — no gathering."
+			else:
+				help_label.text="No eligible player units selected."
+		else:
+			clear_selection()
+			create_selection_frame(resource_hit,Vector2(38,34))
+			help_label.text="Resource selected — select workers to gather"
+		return
+	var upgrading_target=find_upgrading_building_at(pos)
+	if upgrading_target!=null and not selected.is_empty():
+		assign_selected_workers_to_upgrade(upgrading_target);return
+	var site=find_unfinished_building_at(pos)
+	if site!=null and not selected.is_empty():
+		var assigned:=false
+		for worker in selected:
+			if is_instance_valid(worker) and worker.team==0:
+				if site.building_type=="Wall" and wall_build_batch.has(site) and wall_batch_index<wall_build_batch.size():
+					worker.build_target(wall_build_batch[wall_batch_index])
+					if not wall_batch_workers.has(worker):
+						wall_batch_workers.append(worker)
+				else:
+					worker.build_target(site)
+				assigned=true
+		if assigned:
+			clear_selection()
+			help_label.text="Builders reassigned to construction!";return
+	if site!=null:
+		clear_selection();selected_building=site;create_selection_frame(site,Vector2(52,60))
+		if is_instance_valid(cancel_build_button):cancel_build_button.visible=true
+		if is_instance_valid(demolish_building_button):demolish_building_button.visible=false
+		help_label.text="Construction selected — cancel to recover 60% of cost";return
+	var tc=find_town_center_at(pos)
+	if tc!=null:
+		clear_selection();selected_building=tc;create_selection_frame(tc,Vector2(72,84))
+		if is_instance_valid(upgrade_town_center_button):upgrade_town_center_button.visible=true
+		if is_instance_valid(demolish_building_button):demolish_building_button.visible=false
+		if is_instance_valid(recall_workers_button):
+			recall_workers_button.visible=true;recall_workers_button.text="Release Workers" if workers_recalled else "Recall Workers"
+		help_label.text="Town Center selected — upgrade to Level 2";return
+	var structure=find_player_building_at(pos)
+	if structure!=null:
+		if structure.building_type=="Keep":
+			close_motivation_center_window()
+			close_archery_range_window()
+			close_building_action_window()
+			clear_selection_frame()
+			if is_instance_valid(selected_building):selected_building.set_range_visible(false)
+			selected_building=null
+			if is_instance_valid(cancel_build_button):cancel_build_button.visible=false
+			if is_instance_valid(demolish_building_button):demolish_building_button.visible=false
+			if is_instance_valid(upgrade_town_center_button):upgrade_town_center_button.visible=false
+			if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=false
+			if is_instance_valid(recall_workers_button):recall_workers_button.visible=false
+		else:
+			clear_selection()
+		selected_building=structure;create_selection_frame(structure,Vector2(52,60))
+		if structure.building_type=="Healing Center":
+			structure.set_range_visible(true)
+			open_healing_center_window();return
+		if structure.building_type=="Market":
+			open_market_window();return
+		if structure.building_type=="Motivation Center":
+			if is_instance_valid(demolish_building_button):demolish_building_button.visible=true
+			if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=(structure.is_complete and not structure.is_upgrading and structure.building_upgrade_level<2 and find_town_center_level()>=2)
+			open_motivation_center_window();return
+		if structure.building_type=="Archery Range":
+			open_archery_range_window();return
+		if structure.is_tower():structure.set_range_visible(true)
+		open_building_action_window();return
+		if is_instance_valid(cancel_build_button):cancel_build_button.visible=false
+		if is_instance_valid(demolish_building_button):demolish_building_button.visible=true
+		if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=(structure.is_complete and not structure.is_upgrading and structure.building_upgrade_level<2 and find_town_center_level()>=2)
+		if structure.is_tower():structure.set_range_visible(true)
+		help_label.text="Building selected — demolish or upgrade (Town Center Level 2 unlocks upgrades)";return
+	var unit=find_player_unit_at(pos)
+	if unit!=null:
+		if add_selection_mode:
+			add_selection(unit)
+			help_label.text="Added unit to selection — %d selected" % selected.size()
+		else:
+			clear_selection()
+			add_selection(unit)
+		return
+	if not selected.is_empty():attack_or_move(pos)
+	else:clear_selection()
+
+func overlay_update() -> void:
+	var overlay:Node = get_node("SelectionOverlay")
+	overlay.set_rect(Rect2(drag_start,drag_current-drag_start).abs())
+
+func finish_selection(end_pos:Vector2) -> void:
+	if placing_building:
+		get_node("SelectionOverlay").clear_rect();return
+	var box=Rect2(drag_start,end_pos-drag_start).abs()
+	if box.size.length()<14.0:
+		touch_tap(end_pos)
+	else:
+		clear_selection()
+		for u in units:
+			if is_instance_valid(u) and u.team==0 and not u.sheltered and box.has_point(u.position):add_selection(u)
+	get_node("SelectionOverlay").clear_rect();update_status()
+
+func toggle_recall_workers()->void:
+	var tc:=selected_building
+	if not is_instance_valid(tc) or tc.team!=0 or tc.building_type!="Town Center" or tc.health<=0:
+		return
+	if workers_recalled:
+		release_sheltered_workers(tc)
+	else:
+		recall_workers_into_tc(tc)
+	workers_recalled=not workers_recalled
+	if is_instance_valid(recall_workers_button):
+		recall_workers_button.text="Release Workers" if workers_recalled else "Recall Workers"
+	help_label.text="Workers sheltered inside Town Center." if workers_recalled else "Workers released and orders restored."
+	update_status()
+
+func recall_workers_into_tc(tc:Node2D)->void:
+	for worker in units:
+		if not is_instance_valid(worker) or worker.team!=0 or worker.soldier_data!=null or worker.health<=0 or worker.sheltered or worker.shelter_pending:
+			continue
+		var active_harvest=worker.harvest_target_node if is_instance_valid(worker.harvest_target_node) else worker.resume_harvest_node
+		var saved:Dictionary={
+			"harvest":active_harvest,
+			"build":worker.build_target_site,
+			"upgrade":worker.upgrade_target_building,
+			"target":worker.target,
+			"destination":worker.destination,
+			"position":worker.position,
+			"moving":worker.moving,
+			"was_idle":worker.harvest_target_node==null and worker.storage_target==null and worker.build_target_site==null and worker.upgrade_target_building==null and worker.target==null and worker.carried_amount<=0 and not worker.moving,
+			"carried_amount":worker.carried_amount,
+			"carried_type":worker.carried_type
+		}
+		worker.shelter_saved_state=saved
+		worker.clear_production_assignment()
+		if is_instance_valid(worker.upgrade_target_building):
+			worker.upgrade_target_building.unregister_upgrade_worker(worker)
+		worker.harvest_target_node=null
+		worker.resume_harvest_node=null
+		worker.storage_target=null
+		worker.build_target_site=null
+		worker.upgrade_target_building=null
+		worker.target=null
+		worker.moving=false
+		worker.path_pending=false
+		worker.route=PackedVector2Array()
+		worker.shelter_pending=true
+		worker.shelter_tc=tc
+		worker.visible=true
+		worker.destination=tc.position
+		worker.set_route(tc.position)
+		worker.moving=true
+
+
+func release_sheltered_workers(tc:Node2D)->void:
+	for worker in units:
+		if not is_instance_valid(worker) or worker.team!=0 or worker.soldier_data!=null or worker.shelter_tc!=tc or (not worker.sheltered and not worker.shelter_pending):
+			continue
+		worker.shelter_pending=false
+		worker.shelter_tc=null
+		worker.sheltered=false
+		worker.visible=true
+		worker.position=tc.position+Vector2((worker.get_instance_id()%5)*8-16,24)
+		var saved=worker.shelter_saved_state
+		worker.shelter_saved_state={}
+		worker.carried_amount=int(saved.get("carried_amount",worker.carried_amount))
+		worker.carried_type=str(saved.get("carried_type",worker.carried_type))
+		var harvest=saved.get("harvest")
+		var build=saved.get("build")
+		var upgrade=saved.get("upgrade")
+		var old_target=saved.get("target")
+		if is_instance_valid(build) and not build.is_complete:
+			worker.build_target(build)
+		elif is_instance_valid(upgrade) and upgrade.is_upgrading:
+			worker.upgrade_target(upgrade)
+		elif is_instance_valid(harvest) and harvest.amount>0:
+			worker.harvest_target(harvest)
+		elif is_instance_valid(old_target) and old_target.health>0:
+			worker.attack_target(old_target)
+		elif int(saved.get("carried_amount",0))>0:
+			worker.return_to_storage()
+		elif bool(saved.get("moving",false)):
+			worker.destination=saved.get("destination",worker.position)
+			worker.moving=true
+			worker.set_route(worker.destination)
+		else:
+			worker.destination=saved.get("position",worker.position)
+			if worker.position.distance_to(worker.destination)>18.0:
+				worker.moving=true
+				worker.set_route(worker.destination)
+			else:
+				worker.moving=false
+				worker.path_pending=false
+				worker.route=PackedVector2Array()
+
+func town_center_destroyed(tc:Node2D)->void:
+	if not is_instance_valid(tc):return
+	if workers_recalled:
+		release_sheltered_workers(tc)
+		workers_recalled=false
+	if is_instance_valid(recall_workers_button):
+		recall_workers_button.visible=false
+		recall_workers_button.text="Recall Workers"
+
+func clear_selection() -> void:
+	close_motivation_center_window()
+	close_archery_range_window()
+	close_building_action_window()
+	clear_selection_frame()
+	# Force-hide selection rings for every player worker, not only the selected list.
+	# This prevents stale visual selection if the list and unit state become desynchronized.
+	for u in units:
+		if is_instance_valid(u) and u.team==0 and u.has_method("set_selected"):
+			u.set_selected(false)
+	selected.clear()
+	add_selection_mode=false
+	if is_instance_valid(add_selection_mode_button):add_selection_mode_button.text="Add Units: OFF"
+	siege_tower_unload_mode=false
+	active_siege_tower=null
+	refresh_shield_wall_button()
+	refresh_shielded_advance_button()
+	refresh_siege_tower_buttons()
+	if is_instance_valid(selected_building):
+		selected_building.set_range_visible(false)
+	selected_building=null
+	if is_instance_valid(cancel_build_button):cancel_build_button.visible=false
+	if is_instance_valid(demolish_building_button):demolish_building_button.visible=false
+	if is_instance_valid(upgrade_town_center_button):upgrade_town_center_button.visible=false
+	if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=false
+	if is_instance_valid(recall_workers_button):recall_workers_button.visible=false
+
+func clear_selection_frame()->void:
+	if is_instance_valid(selected_frame):selected_frame.queue_free()
+	selected_frame=null
+
+func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
+	clear_selection_frame()
+	var frame:=Line2D.new()
+	frame.width=2.2
+	frame.default_color=Color(1.0,0.88,0.25,1.0)
+	frame.points=PackedVector2Array([Vector2(-frame_size.x/2,-frame_size.y/2),Vector2(frame_size.x/2,-frame_size.y/2),Vector2(frame_size.x/2,frame_size.y/2),Vector2(-frame_size.x/2,frame_size.y/2),Vector2(-frame_size.x/2,-frame_size.y/2)])
+	frame.position=target.position;frame.z_index=15;add_child(frame);selected_frame=frame
+
+func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
+	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button]:
+		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
+	return false
+
+func is_point_on_preview(pos:Vector2)->bool:
+	return is_instance_valid(building_ghost) and Rect2(building_ghost.position-Vector2(26,30),Vector2(52,60)).has_point(pos)
+
+func toggle_idle_unit_menu()->void:
+	var menu=hud.get_child(0).get_child(0).get_node_or_null("IdleUnitMenu")
+	if is_instance_valid(menu):
+		menu.visible=not menu.visible
+
+func select_idle_units(unit_type:String)->void:
+	clear_selection()
+	for u in units:
+		if not is_instance_valid(u) or u.team!=0 or u.health<=0 or u.sheltered or u.shelter_pending:
+			continue
+		if u.moving or u.path_pending:
+			continue
+		if is_instance_valid(u.target) or is_instance_valid(u.harvest_target_node) or is_instance_valid(u.resume_harvest_node) or is_instance_valid(u.storage_target) or is_instance_valid(u.build_target_site) or is_instance_valid(u.upgrade_target_building) or is_instance_valid(u.production_target_building):
+			continue
+		if unit_type=="workers":
+			if u.soldier_data!=null:continue
+		else:
+			if u.soldier_data==null:continue
+			if unit_type!="all" and u.soldier_data.unit_id!=unit_type:continue
+		add_selection(u)
+	update_status()
+	var label_text="idle workers" if unit_type=="workers" else "idle soldiers" if unit_type=="all" else "idle "+unit_type
+	help_label.text="Selected %d %s" % [selected.size(),label_text]
+	var menu=hud.get_child(0).get_child(0).get_node_or_null("IdleUnitMenu")
+	if is_instance_valid(menu):menu.visible=false
+
+func toggle_add_selection_mode()->void:
+	add_selection_mode=not add_selection_mode
+	if is_instance_valid(add_selection_mode_button):
+		add_selection_mode_button.text="Add Units: ON" if add_selection_mode else "Add Units: OFF"
+	help_label.text="Add Units mode: tap soldiers one by one to combine them." if add_selection_mode else "Add Units mode disabled."
+	refresh_shielded_advance_button()
+
+func add_selection(u:Node2D) -> void:
+	if not selected.has(u):
+		selected.append(u)
+		u.set_selected(true)
+	refresh_shield_wall_button()
+	refresh_shielded_advance_button()
+	refresh_siege_tower_buttons()
+
+func get_selected_shielded_advance_units()->Dictionary:
+	var shields:Array[Node2D]=[]
+	var ranged:Array[Node2D]=[]
+	for unit in selected:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null:
+			continue
+		if unit.soldier_data.unit_id=="large_shield_bearer":
+			shields.append(unit)
+		elif unit.soldier_data.unit_id in ["archer","crossbowman"]:
+			ranged.append(unit)
+	return {"shields":shields,"ranged":ranged}
+
+func refresh_shielded_advance_button()->void:
+	if not is_instance_valid(shielded_advance_button):return
+	var composition:=get_selected_shielded_advance_units()
+	var shields:Array=composition["shields"]
+	var ranged:Array=composition["ranged"]
+	var has_valid_selection:=shields.size()>=2 and ranged.size()>=2
+	shielded_advance_button.visible=has_valid_selection or shielded_advance_enabled
+	if shielded_advance_target_mode:
+		shielded_advance_button.text="Shielded Advance: SELECT POINT"
+	else:
+		shielded_advance_button.text="Shielded Advance: ON" if shielded_advance_enabled else "Shielded Advance: OFF"
+	refresh_pincer_flank_button()
+
+func get_selected_pincer_flank_composition()->Dictionary:
+	var definition:Dictionary=TacticDefinitionsScript.get_definition("pincer_flank")
+	var validation:Dictionary=TacticRequirementValidatorScript.validate(definition,selected,0)
+	if not bool(validation.get("valid",false)):return {}
+	var groups:Dictionary=validation.get("group_matches",{})
+	var center:Array=groups.get("infantry_center",[])
+	var left:Array=groups.get("left_cavalry_wing",[])
+	var right:Array=groups.get("right_cavalry_wing",[])
+	if center.size()<2 or left.size()<2 or right.size()<2:return {}
+	var participants:Array=validation.get("participants",[])
+	for unit in participants:
+		if tactic_manager.is_unit_reserved(unit):return {}
+	return {"center":center,"left":left,"right":right,"participants":participants}
+
+
+func refresh_pincer_flank_button()->void:
+	if is_instance_valid(pincer_flank_button):
+		var composition:=get_selected_pincer_flank_composition()
+		pincer_flank_button.visible=not composition.is_empty() or not active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty()
+		if not active_pincer_flank.is_empty():pincer_flank_button.text="Pincer Flank: ON"
+		elif not pending_pincer_flank.is_empty():pincer_flank_button.text="Pincer Flank: FORMING"
+		else:pincer_flank_button.text="Pincer Flank: OFF"
+	if is_instance_valid(pincer_attack_area_button):
+		pincer_attack_area_button.visible=not active_pincer_flank.is_empty() and pending_pincer_flank.is_empty()
+		if pincer_area_target_mode:pincer_attack_area_button.text="Pincer Area: TAP MAP"
+		elif not pincer_area_targets.is_empty():pincer_attack_area_button.text="Pincer Area: ACTIVE"
+		else:pincer_attack_area_button.text="Pincer Area: SELECT"
+
+
+func toggle_pincer_flank()->void:
+	if not active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty():
+		cancel_pincer_flank()
+		help_label.text="Pincer Flank OFF: normal unit control restored."
+		return
+	var composition:=get_selected_pincer_flank_composition()
+	if composition.is_empty():
+		help_label.text="Select at least 2 infantry and 2 cavalry on each wing."
+		return
+	var participants:Array=composition["participants"]
+	var center:Array=composition["center"]
+	var all_cavalry:Array=[]
+	all_cavalry.append_array(composition["left"])
+	all_cavalry.append_array(composition["right"])
+	var anchor:=Vector2.ZERO
+	for unit in participants:anchor+=unit.position
+	anchor/=float(participants.size())
+	var forward:=Vector2.RIGHT
+	var wings:Dictionary=PincerFlankFormationScript.split_cavalry_wings(all_cavalry,anchor,forward)
+	if wings.is_empty():
+		help_label.text="Pincer Flank requires at least two cavalry on each wing."
+		return
+	var left:Array=wings["left"]
+	var right:Array=wings["right"]
+	var layout:Dictionary=PincerFlankFormationScript.build_layout(center,left,right,anchor,forward)
+	if layout.is_empty():
+		help_label.text="Pincer Flank could not arrange the selected units."
+		return
+	var positions:Dictionary=layout["positions"]
+	var safe_positions:Dictionary={}
+	for unit in participants:
+		if not is_instance_valid(unit) or unit.health<=0 or not positions.has(unit):
+			help_label.text="Pincer Flank could not use a selected unit."
+			return
+		safe_positions[unit]=unit.get_free_destination(positions[unit])
+	if not PincerFlankFormationScript.positions_are_separated(safe_positions):
+		help_label.text="Pincer Flank slots overlap. Move the army to open ground first."
+		return
+	var group_id:=next_formation_group_id
+	next_formation_group_id+=1
+	var destinations:Dictionary={}
+	for unit in participants:
+		unit.move_to_formation(safe_positions[unit],group_id)
+		destinations[unit]=unit.destination
+	pending_pincer_flank={"center":center.duplicate(),"left":layout["left_cavalry"].duplicate(),"right":layout["right_cavalry"].duplicate(),"participants":participants.duplicate(),"destinations":destinations,"forward":forward,"group_id":group_id,"elapsed":0.0}
+	help_label.text="Pincer Flank ON: infantry center, cavalry on both wings. Issue a move or attack order."
+	refresh_pincer_flank_button()
+
+
+func begin_pincer_area_targeting()->void:
+	if active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty():
+		help_label.text="Pincer Flank must be fully assembled first."
+		return
+	if not pincer_area_targets.is_empty():
+		help_label.text="The current Pincer attack-area order is still running."
+		return
+	# A new selection starts with no visible area; the map tap chooses its center.
+	pincer_area_visible=false
+	update_pincer_attack_area_overlay()
+	pincer_area_target_mode=true
+	refresh_pincer_flank_button()
+	help_label.text="Tap the map to choose the center of the Pincer attack area (radius 220)."
+
+
+func issue_pincer_area_attack(center:Vector2)->void:
+	pincer_area_target_mode=false
+	var targets:Array[Node2D]=PincerAttackAreaScript.collect_enemy_units_in_radius(units,0,center,PINCER_AREA_RADIUS)
+	if targets.is_empty():
+		pincer_area_visible=false
+		pincer_area_targets.clear()
+		pincer_area_target_index=0
+		update_pincer_attack_area_overlay()
+		refresh_pincer_flank_button()
+		help_label.text="No enemy soldiers inside this area. The formation did not move."
+		return
+	pincer_area_center=center
+	pincer_area_targets=targets
+	pincer_area_target_index=0
+	pincer_area_visible=true
+	update_pincer_attack_area_overlay()
+	refresh_pincer_flank_button()
+	help_label.text="Pincer area selected: %d enemy soldiers queued." % targets.size()
+	process_pincer_area_queue()
+
+
+func process_pincer_area_queue()->void:
+	if pincer_area_targets.is_empty():return
+	if active_pincer_flank.is_empty():
+		clear_pincer_attack_area()
+		return
+	var current_target:Node2D=active_pincer_flank.get("target")
+	if is_instance_valid(current_target) and current_target.health>0:return
+	if tactic_manager.is_tactic_active("pincer_flank",0) or pincer_tactic_group_id>=0:return
+	while pincer_area_target_index<pincer_area_targets.size():
+		var next_target:Node2D=pincer_area_targets[pincer_area_target_index]
+		pincer_area_target_index+=1
+		if not is_instance_valid(next_target) or next_target.health<=0:continue
+		if issue_pincer_formation_attack(next_target):
+			help_label.text="Pincer area attack: engaging enemy %d of %d." % [pincer_area_target_index,pincer_area_targets.size()]
+			return
+		help_label.text="Could not approach one enemy in the selected area; continuing to the next target."
+	clear_pincer_attack_area()
+
+
+func clear_pincer_attack_area()->void:
+	pincer_area_target_mode=false
+	pincer_area_targets.clear()
+	pincer_area_target_index=0
+	pincer_area_visible=false
+	update_pincer_attack_area_overlay()
+	refresh_pincer_flank_button()
+
+
+func issue_pincer_formation_move(target_pos:Vector2)->bool:
+	if active_pincer_flank.is_empty():return false
+	var participants:Array=active_pincer_flank.get("participants",[])
+	var center:Array=active_pincer_flank.get("center",[])
+	var left:Array=active_pincer_flank.get("left",[])
+	var right:Array=active_pincer_flank.get("right",[])
+	var group_id:=int(active_pincer_flank.get("group_id",-1))
+	if participants.is_empty() or group_id<0:return false
+	var current_center:=Vector2.ZERO
+	for unit in participants:
+		if not is_instance_valid(unit) or unit.health<=0:return false
+		current_center+=unit.position
+	current_center/=float(participants.size())
+	var forward:Vector2=(target_pos-current_center).normalized()
+	if forward.length()<0.1:forward=active_pincer_flank.get("forward",Vector2.RIGHT)
+	var layout:Dictionary=PincerFlankFormationScript.build_layout(center,left,right,target_pos,forward)
+	if layout.is_empty():return false
+	var positions:Dictionary=layout["positions"]
+	var safe_positions:Dictionary={}
+	for unit in participants:
+		if not positions.has(unit):return false
+		safe_positions[unit]=unit.get_free_destination(positions[unit])
+	if not PincerFlankFormationScript.positions_are_separated(safe_positions):return false
+	var destinations:Dictionary={}
+	for unit in participants:
+		unit.target=null
+		unit.move_to_formation(safe_positions[unit],group_id)
+		destinations[unit]=unit.destination
+	active_pincer_flank["destinations"]=destinations
+	active_pincer_flank["forward"]=forward
+	active_pincer_flank["target"]=null
+	active_pincer_flank["cavalry_release_timer"]=-1.0
+	pincer_flank_monitor.clear()
+	help_label.text="Pincer Flank moving: center and both wings are keeping formation."
+	return true
+
+
+func issue_pincer_formation_attack(enemy:Node2D)->bool:
+	if active_pincer_flank.is_empty() or not is_instance_valid(enemy) or enemy.health<=0:return false
+	var participants:Array=active_pincer_flank.get("participants",[])
+	var center:Array=active_pincer_flank.get("center",[])
+	var left:Array=active_pincer_flank.get("left",[])
+	var right:Array=active_pincer_flank.get("right",[])
+	var group_id:=int(active_pincer_flank.get("group_id",-1))
+	if center.size()<2 or participants.is_empty() or group_id<0:return false
+	var current_center:=Vector2.ZERO
+	for unit in participants:
+		if not is_instance_valid(unit) or unit.health<=0:return false
+		current_center+=unit.position
+	current_center/=float(participants.size())
+	var forward:Vector2=(enemy.position-current_center).normalized()
+	if forward.length()<0.1:forward=active_pincer_flank.get("forward",Vector2.RIGHT)
+	var layout:Dictionary=PincerFlankFormationScript.build_layout(center,left,right,enemy.position,forward)
+	if layout.is_empty():return false
+	var positions:Dictionary=layout["positions"]
+	var safe_positions:Dictionary={}
+	for unit in participants:
+		if not positions.has(unit):return false
+		safe_positions[unit]=unit.get_free_destination(positions[unit])
+	if not PincerFlankFormationScript.positions_are_separated(safe_positions):return false
+	var destinations:Dictionary={}
+	for unit in participants:
+		unit.target=null
+		unit.move_to_formation(safe_positions[unit],group_id)
+		destinations[unit]=unit.destination
+	pincer_flank_monitor.clear()
+	if not pincer_flank_monitor.begin_formation(0,center,left,right):return false
+	active_pincer_flank["destinations"]=destinations
+	active_pincer_flank["forward"]=forward
+	active_pincer_flank["target"]=enemy
+	active_pincer_flank["attack_pending"]=true
+	active_pincer_flank["cavalry_release_timer"]=-1.0
+	help_label.text="Pincer attack approach: the whole formation is taking its positions before infantry engages."
+	return true
+
+
+func process_pending_pincer_flank(delta:float)->void:
+	if not pending_pincer_flank.is_empty():
+		pending_pincer_flank["elapsed"]=float(pending_pincer_flank.get("elapsed",0.0))+delta
+		var participants:Array=pending_pincer_flank.get("participants",[])
+		var destinations:Dictionary=pending_pincer_flank.get("destinations",{})
+		var invalid:=false
+		for unit in participants:
+			if not is_instance_valid(unit) or unit.health<=0 or not destinations.has(unit) or unit.destination.distance_to(destinations[unit])>1.0:
+				invalid=true
+				break
+		if invalid or float(pending_pincer_flank["elapsed"])>=30.0:
+			cancel_pincer_flank()
+			help_label.text="Pincer Flank cancelled: a participant was lost or the formation failed to assemble."
+		elif PincerFlankFormationScript.all_units_arrived(participants,destinations):
+			active_pincer_flank=pending_pincer_flank.duplicate(true)
+			active_pincer_flank["target"]=null
+			active_pincer_flank["cavalry_release_timer"]=-1.0
+			pending_pincer_flank.clear()
+			help_label.text="Pincer Flank ready. Move the formation or order an attack."
+		refresh_pincer_flank_button()
+	if active_pincer_flank.is_empty():return
+	var participants:Array=active_pincer_flank.get("participants",[])
+	var group_id:=int(active_pincer_flank.get("group_id",-1))
+	for participant in participants:
+		if not is_instance_valid(participant) or participant.health<=0 or participant.formation_group_id!=group_id:
+			cancel_pincer_flank()
+			help_label.text="Pincer Flank OFF: a formation unit is no longer available."
+			return
+	var target:Node2D=active_pincer_flank.get("target")
+	if is_instance_valid(target) and target.health>0:
+		if bool(active_pincer_flank.get("attack_pending",false)):
+			var destinations:Dictionary=active_pincer_flank.get("destinations",{})
+			if PincerFlankFormationScript.all_units_arrived(participants,destinations):
+				active_pincer_flank["attack_pending"]=false
+				for infantry in active_pincer_flank.get("center",[]):
+					if is_instance_valid(infantry):infantry.attack_target(target)
+				help_label.text="Infantry has engaged. Cavalry will launch one second after the first confirmed hit."
+		pincer_flank_monitor.process(delta)
+		var release_timer:=float(active_pincer_flank.get("cavalry_release_timer",-1.0))
+		if release_timer>0.0:
+			release_timer=maxf(0.0,release_timer-delta)
+			active_pincer_flank["cavalry_release_timer"]=release_timer
+			if release_timer<=0.0:
+				for cavalry in active_pincer_flank.get("left",[])+active_pincer_flank.get("right",[]):
+					if is_instance_valid(cavalry) and cavalry.health>0:cavalry.attack_target(target)
+				help_label.text="Pincer launched: both cavalry wings are attacking the infantry's target."
+	else:
+		if target!=null:
+			active_pincer_flank["target"]=null
+			active_pincer_flank["cavalry_release_timer"]=-1.0
+			pincer_flank_monitor.clear()
+	if pincer_tactic_group_id>=0 and not tactic_manager.is_tactic_active("pincer_flank",0):
+		pincer_tactic_group_id=-1
+		pincer_tactic_group_units.clear()
+
+
+func notify_tactical_attack_hit(attacker:Node,target:Node)->void:
+	if active_pincer_flank.is_empty() or target!=active_pincer_flank.get("target"):return
+	var result:Dictionary=pincer_flank_monitor.record_hit(attacker,target)
+	if not bool(result.get("accepted",false)):return
+	if active_pincer_flank.get("center",[]).has(attacker) and float(active_pincer_flank.get("cavalry_release_timer",-1.0))<0.0:
+		active_pincer_flank["cavalry_release_timer"]=PINCER_CAVALRY_DELAY
+		help_label.text="First infantry hit confirmed. Cavalry attack begins in one second."
+	if bool(result.get("completed",false)):
+		var effect_target:Node=result.get("effect_target")
+		var target_modifiers:Dictionary={"incoming_damage_multiplier":{"mode":"multiplicative","value":1.15}}
+		var definition:Dictionary=TacticDefinitionsScript.get_definition("pincer_flank")
+		var activated:=tactic_manager.start_tactic("pincer_flank",0,result.get("participants",[]),float(definition.get("duration",8.0)),{}, {effect_target:target_modifiers})
+		if activated:
+			pincer_tactic_group_id=int(active_pincer_flank.get("group_id",-1))
+			pincer_tactic_group_units=[]
+			for unit in active_pincer_flank.get("participants",[]):
+				if is_instance_valid(unit):pincer_tactic_group_units.append(unit)
+			active_pincer_flank["target"]=null
+			active_pincer_flank["cavalry_release_timer"]=-1.0
+			pincer_flank_monitor.clear()
+			help_label.text="Pincer successful: both wings struck the same target from the flank or rear."
+		else:
+			active_pincer_flank["target"]=null
+			active_pincer_flank["cavalry_release_timer"]=-1.0
+			pincer_flank_monitor.clear()
+			help_label.text="Pincer conditions met, but the tactic could not activate."
+	refresh_pincer_flank_button()
+
+
+func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
+	if active_pincer_flank.is_empty():return 1.0
+	return pincer_flank_monitor.get_attack_damage_multiplier(attacker,target)
+
+
+func cancel_pincer_flank()->void:
+	pincer_area_target_mode=false
+	pincer_area_targets.clear()
+	pincer_area_target_index=0
+	pincer_area_visible=false
+	update_pincer_attack_area_overlay()
+	var affected:Array=[]
+	affected.append_array(pending_pincer_flank.get("participants",[]))
+	affected.append_array(active_pincer_flank.get("participants",[]))
+	for unit in affected:
+		if is_instance_valid(unit):
+			unit.target=null
+			unit.moving=false
+			unit.path_pending=false
+			unit.route=PackedVector2Array()
+			unit.route_index=0
+			unit.destination=unit.position
+			unit.formation_group_id=-1
+	pending_pincer_flank.clear()
+	active_pincer_flank.clear()
+	pincer_flank_monitor.clear()
+	refresh_pincer_flank_button()
+
+
+func begin_shielded_advance_targeting()->void:
+	if shielded_advance_enabled:
+		disable_shielded_advance()
+		return
+	var composition:=get_selected_shielded_advance_units()
+	var shields:Array=composition["shields"]
+	var ranged:Array=composition["ranged"]
+	if shields.size()<2 or ranged.size()<2:
+		help_label.text="Select at least 2 Large Shield Bearers and 2 Archers/Crossbowmen"
+		return
+	for unit in shields+ranged:
+		if tactic_manager.is_unit_reserved(unit):
+			help_label.text="A selected unit is already committed to another tactic"
+			return
+	shielded_advance_enabled=true
+	shielded_advance_target_mode=true
+	refresh_shielded_advance_button()
+	help_label.text="Shielded Advance ON: tap the first destination. Later move orders will preserve the ranks."
+
+func disable_shielded_advance()->void:
+	shielded_advance_enabled=false
+	shielded_advance_target_mode=false
+	for unit in active_shielded_formation.get("participants",[]):
+		if is_instance_valid(unit):
+			unit.formation_group_id=-1
+	active_shielded_formation.clear()
+	pending_shielded_advance.clear()
+	refresh_shielded_advance_button()
+	help_label.text="Shielded Advance OFF: normal movement restored."
+
+func get_active_shielded_formation_for_selection()->Dictionary:
+	if not shielded_advance_enabled or active_shielded_formation.is_empty():
+		return {}
+	var participants:Array=active_shielded_formation.get("participants",[])
+	if selected.size()!=participants.size():
+		return {}
+	for unit in participants:
+		if not selected.has(unit):
+			return {}
+	return active_shielded_formation
+
+func issue_shielded_advance(target_pos:Vector2)->void:
+	shielded_advance_target_mode=false
+	var target_cell:=world_to_grid(target_pos)
+	if target_cell.x<0 or target_cell.y<0 or target_cell.x>=GRID.x or target_cell.y>=GRID.y:
+		help_label.text="Shielded Advance destination is outside the map."
+		shielded_advance_enabled=false
+		refresh_shielded_advance_button()
+		return
+	target_pos=grid_to_screen(target_cell)
+	var composition:=get_selected_shielded_advance_units()
+	var shields:Array=composition["shields"]
+	var ranged:Array=composition["ranged"]
+	if shields.size()<2 or ranged.size()<2:
+		help_label.text="Shielded Advance cancelled: the required 2+2 formation is no longer selected"
+		refresh_shielded_advance_button()
+		return
+	var all_units:Array=[]
+	all_units.append_array(shields)
+	all_units.append_array(ranged)
+	var formation_group_id:=next_formation_group_id
+	next_formation_group_id+=1
+	var formation_center:=Vector2.ZERO
+	for unit in all_units:formation_center+=unit.position
+	formation_center/=float(all_units.size())
+	var initial_forward:Vector2=(target_pos-formation_center).normalized()
+	if initial_forward.length()<0.1:initial_forward=Vector2.RIGHT
+	var destinations:=issue_shielded_formation_move(target_pos,shields,ranged,formation_group_id)
+	if destinations.is_empty():
+		disable_shielded_advance()
+		return
+	active_shielded_formation={
+		"shields":shields.duplicate(),
+		"ranged":ranged.duplicate(),
+		"participants":all_units.duplicate(),
+		"group_id":formation_group_id,
+		"destinations":destinations
+	}
+	pending_shielded_advance={
+		"shields":shields.duplicate(),
+		"ranged":ranged.duplicate(),
+		"participants":all_units.duplicate(),
+		"destinations":destinations,
+		"forward":initial_forward,
+		"elapsed":0.0
+	}
+	help_label.text="Shielded Advance order issued: shield bearers leading, ranged units behind."
+	refresh_shielded_advance_button()
+
+func issue_shielded_formation_move(target_pos:Vector2,shields:Array,ranged:Array,group_id:int)->Dictionary:
+	var all_units:Array=[]
+	all_units.append_array(shields)
+	all_units.append_array(ranged)
+	if all_units.is_empty():return {}
+	var center:=Vector2.ZERO
+	for unit in all_units:
+		if not is_instance_valid(unit) or unit.health<=0:return {}
+		center+=unit.position
+	center/=float(all_units.size())
+	var forward:Vector2=(target_pos-center).normalized()
+	if forward.length()<0.1:forward=Vector2.RIGHT
+	shields=ShieldedAdvanceFormationScript.sort_units_for_row(shields,forward)
+	ranged=ShieldedAdvanceFormationScript.sort_units_for_row(ranged,forward)
+	var shield_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,shields.size(),24.0)
+	var ranged_slots:=ShieldedAdvanceFormationScript.make_row_positions(target_pos,forward,ranged.size(),66.0)
+	var destinations:Dictionary={}
+	for index in range(shields.size()):
+		shields[index].set_shield_wall_active(true)
+		shields[index].move_to_formation(shield_slots[index],group_id)
+		destinations[shields[index]]=shields[index].destination
+	for index in range(ranged.size()):
+		ranged[index].move_to_formation(ranged_slots[index],group_id)
+		destinations[ranged[index]]=ranged[index].destination
+	return destinations
+
+func issue_active_shielded_formation_move(target_pos:Vector2)->bool:
+	var formation:=get_active_shielded_formation_for_selection()
+	if formation.is_empty():return false
+	var shields:Array=formation.get("shields",[])
+	var ranged:Array=formation.get("ranged",[])
+	var group_id:int=int(formation.get("group_id",-1))
+	var destinations:=issue_shielded_formation_move(target_pos,shields,ranged,group_id)
+	if destinations.is_empty():return false
+	formation["destinations"]=destinations
+	formation["forward"]=(target_pos-(shields[0].position+ranged[0].position)*0.5).normalized()
+	active_shielded_formation=formation
+	return true
+
+func process_pending_shielded_advance(delta:float)->void:
+	if pending_shielded_advance.is_empty():return
+	pending_shielded_advance["elapsed"]=float(pending_shielded_advance.get("elapsed",0.0))+delta
+	var shields:Array=pending_shielded_advance.get("shields",[])
+	var ranged:Array=pending_shielded_advance.get("ranged",[])
+	var participants:Array=pending_shielded_advance.get("participants",[])
+	var destinations:Dictionary=pending_shielded_advance.get("destinations",{})
+	var forward:Vector2=pending_shielded_advance.get("forward",Vector2.RIGHT)
+	for unit in participants:
+		if not is_instance_valid(unit) or unit.health<=0 or not destinations.has(unit) or unit.destination.distance_to(destinations[unit])>1.0:
+			for participant in participants:
+				if is_instance_valid(participant):participant.formation_group_id=-1
+			pending_shielded_advance.clear()
+			active_shielded_formation.clear()
+			shielded_advance_enabled=false
+			help_label.text="Shielded Advance cancelled because a participant was lost or received another order."
+			refresh_shielded_advance_button()
+			return
+	if ShieldedAdvanceFormationScript.row_is_organized(shields,destinations,forward) and ShieldedAdvanceFormationScript.row_is_organized(ranged,destinations,forward) and ShieldedAdvanceFormationScript.shield_row_is_forward(shields,ranged,forward):
+		var definition:Dictionary=TacticDefinitionsScript.get_definition("shielded_advance")
+		var modifiers_by_unit:Dictionary={}
+		var ranged_bonus:Dictionary={
+			"projectile_damage_taken_multiplier":{"mode":"multiplicative","value":0.35},
+			"attack_cooldown":{"mode":"multiplicative","value":1.0/1.15}
+		}
+		for unit in ranged:
+			modifiers_by_unit[unit]=ranged_bonus
+		var activated:=tactic_manager.start_tactic_with_requirements("shielded_advance",definition,0,participants,float(definition.get("duration",10.0)),modifiers_by_unit)
+		if activated:
+			help_label.text="Shielded Advance active: ranged units gain projectile protection and 15% faster attacks for 10 seconds."
+		else:
+			help_label.text="Formation reached, but the tactic could not activate. Check unit availability."
+		pending_shielded_advance.clear()
+		refresh_shielded_advance_button()
+		return
+	if float(pending_shielded_advance["elapsed"])>=30.0:
+		for participant in participants:
+			if is_instance_valid(participant):participant.formation_group_id=-1
+		for shield in shields:
+			if is_instance_valid(shield):shield.set_shield_wall_active(false)
+		pending_shielded_advance.clear()
+		help_label.text="Shielded Advance cancelled: the formation did not assemble within 30 seconds."
+		disable_shielded_advance()
+
+func refresh_shield_wall_button()->void:
+	if not is_instance_valid(shield_wall_button):return
+	var shield_units:Array[Node2D]=[]
+	for unit in selected:
+		if is_instance_valid(unit) and unit.team==0 and unit.health>0 and unit.has_method("is_large_shield_bearer") and unit.is_large_shield_bearer():
+			shield_units.append(unit)
+	shield_wall_button.visible=not shield_units.is_empty()
+	if shield_units.is_empty():return
+	var all_active:=true
+	for unit in shield_units:
+		if not unit.shield_wall_active:
+			all_active=false
+			break
+	shield_wall_button.text="Cancel Shield Wall" if all_active else "Activate Shield Wall"
+
+func toggle_selected_shield_wall()->void:
+	var shield_units:Array[Node2D]=[]
+	for unit in selected:
+		if is_instance_valid(unit) and unit.team==0 and unit.health>0 and unit.has_method("is_large_shield_bearer") and unit.is_large_shield_bearer():
+			shield_units.append(unit)
+	if shield_units.is_empty():return
+	var activate:=false
+	for unit in shield_units:
+		if not unit.shield_wall_active:
+			activate=true
+			break
+	for unit in shield_units:
+		unit.set_shield_wall_active(activate)
+	refresh_shield_wall_button()
+	help_label.text="Shield Wall activated" if activate else "Shield Wall cancelled"
+
+func get_selected_siege_tower()->Node2D:
+	var found:Node2D=null
+	for unit in selected:
+		if not is_instance_valid(unit) or unit.soldier_data==null or unit.soldier_data.unit_id!="siege_tower":continue
+		if found!=null:return null
+		found=unit
+	return found
+
+func refresh_siege_tower_buttons()->void:
+	if not is_instance_valid(siege_tower_load_button) or not is_instance_valid(siege_tower_unload_button):return
+	var tower:=get_selected_siege_tower()
+	var selected_infantry:=0
+	if tower!=null:
+		for unit in selected:
+			if unit==tower or not is_instance_valid(unit) or unit.soldier_data==null:continue
+			if unit.soldier_data.role_ids.has("infantry") and unit.team==0 and not unit.sheltered and not unit.shelter_pending:
+				selected_infantry+=1
+	siege_tower_load_button.visible=tower!=null and selected_infantry>0 and tower.transported_units.size()<SIEGE_TOWER_CAPACITY
+	siege_tower_unload_button.visible=tower!=null and not tower.transported_units.is_empty()
+	if tower!=null:
+		siege_tower_unload_button.text="Choose Landing Point (%d)" % tower.transported_units.size()
+
+func load_selected_soldiers_into_siege_tower()->void:
+	var tower:=get_selected_siege_tower()
+	if not is_instance_valid(tower) or tower.team!=0:return
+	var loaded:=0
+	for unit in selected.duplicate():
+		if unit==tower or not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null:continue
+		if not unit.soldier_data.role_ids.has("infantry"):continue
+		if unit.sheltered or unit.shelter_pending or unit.position.distance_to(tower.position)>80.0:continue
+		if tower.transported_units.size()>=SIEGE_TOWER_CAPACITY:break
+		unit.clear_production_assignment()
+		if unit.has_method("set_shield_wall_active") and unit.shield_wall_active:unit.set_shield_wall_active(false)
+		unit.target=null
+		unit.harvest_target_node=null
+		unit.resume_harvest_node=null
+		unit.storage_target=null
+		unit.build_target_site=null
+		unit.upgrade_target_building=null
+		unit.moving=false
+		unit.path_pending=false
+		unit.route=PackedVector2Array()
+		unit.route_index=0
+		unit.sheltered=true
+		unit.shelter_pending=false
+		unit.shelter_tc=tower
+		unit.visible=false
+		tower.transported_units.append(unit)
+		loaded+=1
+	clear_selection()
+	help_label.text="Loaded %d infantry into Siege Tower (%d/%d)." % [loaded,tower.transported_units.size(),SIEGE_TOWER_CAPACITY] if loaded>0 else "Move eligible infantry within 80 of the Siege Tower first."
+	refresh_siege_tower_buttons()
+	update_status()
+
+func begin_siege_tower_unload()->void:
+	var tower:=get_selected_siege_tower()
+	if not is_instance_valid(tower) or tower.transported_units.is_empty():return
+	active_siege_tower=tower
+	siege_tower_unload_mode=true
+	help_label.text="Tap a landing point across an enemy wall (within 260). Press Escape to cancel."
+
+func siege_tower_crosses_enemy_wall(start_pos:Vector2,end_pos:Vector2)->bool:
+	for structure in enemy_buildings:
+		if not is_instance_valid(structure) or structure.health<=0:continue
+		if structure.building_type not in ["Wall","Enemy Wall"] and not structure.is_gate:continue
+		if structure.is_gate and structure.gate_is_open:continue
+		var closest:=Geometry2D.get_closest_point_to_segment(structure.position,start_pos,end_pos)
+		if closest.distance_to(structure.position)<38.0:return true
+	return false
+
+func unload_siege_tower_at(landing_pos:Vector2)->void:
+	var tower:=active_siege_tower
+	if not is_instance_valid(tower) or tower.health<=0 or tower.transported_units.is_empty():
+		siege_tower_unload_mode=false
+		active_siege_tower=null
+		return
+	if not is_position_inside_map(landing_pos) or tower.position.distance_to(landing_pos)>SIEGE_TOWER_MAX_UNLOAD_DISTANCE:
+		help_label.text="Landing point must be on the map and within 260 of the Siege Tower."
+		return
+	if not siege_tower_crosses_enemy_wall(tower.position,landing_pos):
+		help_label.text="Choose a landing point on the other side of an enemy wall or closed gate."
+		return
+	var offsets:Array[Vector2]=[Vector2(42,0),Vector2(-42,0),Vector2(0,42),Vector2(0,-42),Vector2(30,30),Vector2(-30,-30),Vector2(30,-30),Vector2(-30,30)]
+	var unloaded:=0
+	for passenger in tower.transported_units.duplicate():
+		if not is_instance_valid(passenger):
+			tower.transported_units.erase(passenger)
+			continue
+		for offset in offsets:
+			var candidate:=landing_pos+offset
+			if not is_position_inside_map(candidate) or is_unit_position_blocked(candidate,passenger):continue
+			passenger.position=candidate
+			passenger.sheltered=false
+			passenger.shelter_pending=false
+			passenger.shelter_tc=null
+			passenger.visible=true
+			passenger.destination=candidate
+			passenger.moving=false
+			passenger.path_pending=false
+			passenger.route=PackedVector2Array()
+			passenger.route_index=0
+			passenger.target=null
+			tower.transported_units.erase(passenger)
+			unloaded+=1
+			break
+	siege_tower_unload_mode=false
+	active_siege_tower=null
+	help_label.text="Unloaded %d soldier(s) beyond the wall. %d remain aboard." % [unloaded,tower.transported_units.size()]
+	refresh_siege_tower_buttons()
+	update_status()
+
+func release_siege_tower_passengers(tower:Node2D)->void:
+	if not is_instance_valid(tower) or tower.transported_units.is_empty():return
+	var offsets:Array[Vector2]=[Vector2(48,0),Vector2(-48,0),Vector2(0,48),Vector2(0,-48),Vector2(48,48),Vector2(-48,-48),Vector2(48,-48),Vector2(-48,48)]
+	var index:=0
+	for passenger in tower.transported_units.duplicate():
+		if not is_instance_valid(passenger):continue
+		var candidate:=tower.position+offsets[index%offsets.size()]
+		if not is_position_inside_map(candidate) or is_unit_position_blocked(candidate,passenger):
+			candidate=snap_to_map_cell(tower.position+offsets[(index+1)%offsets.size()])
+		passenger.sheltered=false
+		passenger.shelter_pending=false
+		passenger.shelter_tc=null
+		passenger.visible=true
+		passenger.position=candidate
+		passenger.destination=candidate
+		passenger.moving=false
+		passenger.path_pending=false
+		passenger.route=PackedVector2Array()
+		passenger.route_index=0
+		tower.transported_units.erase(passenger)
+		index+=1
+	if active_siege_tower==tower:
+		active_siege_tower=null
+		siege_tower_unload_mode=false
+
+func assign_worker_to_resource_production(worker:Node2D,resource_type:String)->void:
+	if not is_instance_valid(worker) or worker.team!=0:return
+	var building_type={"wood":"Lumber Mill","food":"Mill","gold":"Gold Mine","stone":"Quarry"}.get(resource_type,"")
+	if building_type=="":
+		worker.clear_production_assignment()
+		return
+	if is_instance_valid(worker.production_target_building) and worker.production_target_building.building_type==building_type:
+		return
+	worker.clear_production_assignment()
+	var nearest:Node2D=null
+	var best_distance:=INF
+	for building in buildings:
+		if is_instance_valid(building) and building.team==0 and building.is_complete and building.building_type==building_type and not is_instance_valid(building.production_worker):
+			var distance=worker.position.distance_to(building.position)
+			if distance<best_distance:
+				best_distance=distance
+				nearest=building
+	if nearest!=null and nearest.register_production_worker(worker):
+		worker.production_target_building=nearest
+
+func attack_or_move(target_pos:Vector2) -> void:
+	if selected.is_empty(): return
+	if not active_pincer_flank.is_empty():
+		var controls_formation:=false
+		for chosen in selected:
+			if active_pincer_flank.get("participants",[]).has(chosen):controls_formation=true;break
+		if controls_formation:
+			var commanded_enemy:Node2D=null
+			var enemy_distance:=55.0
+			for candidate in units:
+				if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0:
+					var distance:=candidate.position.distance_to(target_pos)
+					if distance<enemy_distance:enemy_distance=distance;commanded_enemy=candidate
+			if commanded_enemy!=null:
+				if not issue_pincer_formation_attack(commanded_enemy):help_label.text="Pincer attack could not start. Check that the formation is ready."
+			else:
+				if not issue_pincer_formation_move(target_pos):help_label.text="Pincer movement failed. Move to open ground and try again."
+			return
+	var resource_node:Node2D=null
+	var resource_distance:=55.0
+	for node in resource_nodes:
+		if is_instance_valid(node) and node.amount>0:
+			var rd=node.position.distance_to(target_pos)
+			if rd<resource_distance:
+				resource_distance=rd
+				resource_node=node
+	if resource_node!=null:
+		var has_selected_worker:=false
+		for worker in selected:
+			if is_instance_valid(worker) and worker.team==0 and worker.soldier_data==null:
+				worker.harvest_target(resource_node)
+				has_selected_worker=true
+		if has_selected_worker:
+			help_label.text="Harvest order issued!"
+			return
+	var site:Node2D=null
+	var site_distance:=55.0
+	for b in construction_sites:
+		if is_instance_valid(b) and not b.is_complete:
+			var sd=b.position.distance_to(target_pos)
+			if sd<site_distance:
+				site_distance=sd
+				site=b
+	if site!=null:
+		var builders_assigned:=false
+		for worker in selected:
+			if is_instance_valid(worker) and (worker.soldier_data==null or worker.soldier_data.unit_id!="medic"):
+				worker.build_target(site)
+				builders_assigned=true
+		if builders_assigned:
+			help_label.text="Builders assigned!"
+			return
+	var enemy:Node2D=null
+	var best_distance:=55.0
+	for u in units:
+		if is_instance_valid(u) and u.team==1:
+			var d=u.position.distance_to(target_pos)
+			if d<best_distance:
+				best_distance=d
+				enemy=u
+	if enemy==null:
+		for structure in enemy_buildings:
+			if is_instance_valid(structure) and structure.health>0:
+				var d=structure.position.distance_to(target_pos)
+				if d<best_distance:
+					best_distance=d
+					enemy=structure
+	if enemy!=null:
+		if not pending_pincer_flank.is_empty():
+			var pending_members:Array=pending_pincer_flank.get("participants",[])
+			for selected_unit in selected:
+				if pending_members.has(selected_unit):
+					cancel_pincer_flank()
+					break
+		if not active_pincer_flank.is_empty():
+			if enemy==active_pincer_flank.get("target"):
+				var central_units:Array=active_pincer_flank.get("center",[])
+				for central_unit in selected:
+					if central_units.has(central_unit) and is_instance_valid(central_unit):
+						central_unit.attack_target(enemy)
+				help_label.text="Central infantry are assigned first; the cavalry wings will follow after the opening hit."
+				return
+			cancel_pincer_flank()
+		var attackable:=false
+		for soldier in selected:
+			if is_instance_valid(soldier) and soldier.soldier_data!=null and soldier.soldier_data.unit_id!="medic":
+				soldier.attack_target(enemy)
+				attackable=true
+		if attackable:
+			help_label.text="Attack order issued!"
+		else:
+			for medic in selected:
+				if is_instance_valid(medic):medic.move_to(target_pos,false)
+			help_label.text="Move order issued."
+	else:
+		if not pending_pincer_flank.is_empty():
+			var pending_members:Array=pending_pincer_flank.get("participants",[])
+			for unit in selected:
+				if pending_members.has(unit):
+					cancel_pincer_flank()
+					break
+		if not active_pincer_flank.is_empty():
+			var active_members:Array=active_pincer_flank.get("participants",[])
+			for unit in selected:
+				if active_members.has(unit):
+					cancel_pincer_flank()
+					break
+		if shielded_advance_enabled and not active_shielded_formation.is_empty():
+			var active_members:Array=active_shielded_formation.get("participants",[])
+			var selected_active_count:=0
+			for unit in selected:
+				if active_members.has(unit):selected_active_count+=1
+			if selected_active_count>0 and not issue_active_shielded_formation_move(target_pos):
+				help_label.text="Select all members of the active formation to move it, or switch formation OFF."
+				return
+			if selected_active_count>0:
+				help_label.text="Shielded formation move order issued; ranks preserved."
+				return
+		if selected.size()==1:
+			# A single unit should move to the exact point the player clicked.
+			selected[0].move_to(target_pos,false)
+		else:
+			# Assign randomized, obstacle-aware arrival positions around the order point.
+			var arrival_slots:=find_random_formation_positions(world_to_grid(target_pos),selected.size())
+			for i in range(selected.size()):
+				if i<arrival_slots.size():
+					selected[i].move_to(arrival_slots[i])
+				else:
+					# Safe fallback when the nearby area has too few free cells.
+					selected[i].move_to(snap_to_map_cell(target_pos))
+		help_label.text="Move order issued."
+
+func find_random_formation_positions(center_cell:Vector2i,unit_count:int)->Array[Vector2]:
+	var chosen:Array[Vector2]=[]
+	# Expand the search area only when nearby terrain cannot fit the whole group.
+	for radius in [3,5,7,10]:
+		var candidates:Array[Vector2i]=[]
+		for x in range(-radius,radius+1):
+			for y in range(-radius,radius+1):
+				var cell:=center_cell+Vector2i(x,y)
+				if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:
+					continue
+				if not is_cell_blocked(cell,null):
+					candidates.append(cell)
+		candidates.shuffle()
+		chosen.clear()
+		for cell in candidates:
+			var candidate_pos:=grid_to_screen(cell)
+			var separated:=true
+			for existing_pos in chosen:
+				if candidate_pos.distance_to(existing_pos)<28.0:
+					separated=false
+					break
+			if separated:
+				chosen.append(candidate_pos)
+				if chosen.size()>=unit_count:
+					return chosen
+	return chosen
+
+func update_view() -> void:
+	position=camera_offset
+	scale=Vector2(zoom_level,zoom_level)
+	queue_redraw()
+
+
+func update_pincer_attack_area_overlay()->void:
+	if not is_instance_valid(pincer_area_overlay):return
+	if pincer_area_visible:
+		pincer_area_overlay.call("show_area",pincer_area_center,PINCER_AREA_RADIUS)
+	else:
+		pincer_area_overlay.call("clear_area")
+
+func create_hud() -> void:
+	hud=CanvasLayer.new()
+	hud.process_mode=Node.PROCESS_MODE_ALWAYS
+	add_child(hud)
+	var panel:=PanelContainer.new()
+	panel.position=Vector2(8,8)
+	panel.add_theme_stylebox_override("panel",make_panel_style())
+	hud.add_child(panel)
+	var v:=VBoxContainer.new()
+	v.add_theme_constant_override("separation",2)
+	panel.add_child(v)
+	var top:=HBoxContainer.new()
+	v.add_child(top)
+	var title:=Label.new()
+	title.text="MEDIEVAL RTS"
+	title.add_theme_font_size_override("font_size",14)
+	top.add_child(title)
+	pause_toggle_button=Button.new()
+	pause_toggle_button.text="Pause"
+	pause_toggle_button.custom_minimum_size=Vector2(92,40)
+	pause_toggle_button.anchor_left=1.0
+	pause_toggle_button.anchor_right=1.0
+	pause_toggle_button.anchor_top=0.0
+	pause_toggle_button.anchor_bottom=0.0
+	pause_toggle_button.offset_left=-104.0
+	pause_toggle_button.offset_right=-8.0
+	pause_toggle_button.offset_top=8.0
+	pause_toggle_button.offset_bottom=48.0
+	pause_toggle_button.z_index=100
+	pause_toggle_button.pressed.connect(toggle_pause)
+	hud.add_child(pause_toggle_button)
+	var collapse:=Button.new()
+	collapse.text="−"
+	collapse.custom_minimum_size=Vector2(36,32)
+	collapse.pressed.connect(toggle_hud)
+	top.add_child(collapse)
+	status_label=Label.new()
+	status_label.add_theme_font_size_override("font_size",12)
+	v.add_child(status_label)
+	var worker_row:=HBoxContainer.new()
+	worker_row.add_theme_constant_override("separation",3)
+	v.add_child(worker_row)
+	recruit_worker_button=Button.new()
+	recruit_worker_button.text="Worker (50 Food)"
+	recruit_worker_button.custom_minimum_size=Vector2(120,36)
+	recruit_worker_button.pressed.connect(start_worker_training)
+	worker_row.add_child(recruit_worker_button)
+	var scout_button:=Button.new()
+	scout_button.text="Scout (40 Food)"
+	scout_button.custom_minimum_size=Vector2(120,36)
+	scout_button.pressed.connect(recruit_scout)
+	worker_row.add_child(scout_button)
+	var select_idle_button:=Button.new()
+	select_idle_button.text="Select Idle Units"
+	select_idle_button.custom_minimum_size=Vector2(140,36)
+	select_idle_button.pressed.connect(toggle_idle_unit_menu)
+	worker_row.add_child(select_idle_button)
+	var idle_unit_menu:=VBoxContainer.new()
+	idle_unit_menu.name="IdleUnitMenu"
+	idle_unit_menu.visible=false
+	idle_unit_menu.add_theme_constant_override("separation",2)
+	v.add_child(idle_unit_menu)
+	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Light Cavalry","light_cavalry"],["Scouts","scout"],["Heavy Cavalry","heavy_cavalry"],["Medics","medic"],["Catapults","catapult"],["Battering Rams","battering_ram"],["Siege Towers","siege_tower"],["Idle Workers","workers"]]:
+		var idle_type_button:=Button.new()
+		idle_type_button.text=entry[0]
+		idle_type_button.custom_minimum_size=Vector2(180,34)
+		idle_type_button.pressed.connect(select_idle_units.bind(entry[1]))
+		idle_unit_menu.add_child(idle_type_button)
+	var building_category_row:=HBoxContainer.new()
+	building_category_row.add_theme_constant_override("separation",3)
+	v.add_child(building_category_row)
+	var economy_button:=Button.new()
+	economy_button.text="Economy & Population"
+	economy_button.custom_minimum_size=Vector2(190,40)
+	economy_button.pressed.connect(show_building_category.bind("economy"))
+	building_category_row.add_child(economy_button)
+	var military_button:=Button.new()
+	military_button.text="Military & War"
+	military_button.custom_minimum_size=Vector2(150,40)
+	military_button.pressed.connect(show_building_category.bind("military"))
+	building_category_row.add_child(military_button)
+	var science_button:=Button.new()
+	science_button.text="Science & Technology"
+	science_button.custom_minimum_size=Vector2(180,40)
+	science_button.pressed.connect(show_building_category.bind("science"))
+	building_category_row.add_child(science_button)
+	building_category_panel=VBoxContainer.new()
+	building_category_panel.visible=false
+	building_category_panel.add_theme_constant_override("separation",3)
+	v.add_child(building_category_panel)
+	var enemy_row:=HBoxContainer.new()
+	v.add_child(enemy_row)
+
+	enemy_toggle_button=Button.new()
+	enemy_toggle_button.text="Enemy: ON"
+	enemy_toggle_button.custom_minimum_size=Vector2(110,32)
+	enemy_toggle_button.pressed.connect(toggle_enemy)
+	enemy_row.add_child(enemy_toggle_button)
+	enemy_difficulty_button=Button.new()
+	enemy_difficulty_button.text="Difficulty: "+enemy_difficulty
+	enemy_difficulty_button.custom_minimum_size=Vector2(150,32)
+	enemy_difficulty_button.pressed.connect(cycle_enemy_difficulty)
+	enemy_row.add_child(enemy_difficulty_button)
+	auto_attack_button=Button.new()
+	auto_attack_button.text="Auto-Attack: ON"
+	auto_attack_button.custom_minimum_size=Vector2(130,32)
+	auto_attack_button.pressed.connect(toggle_player_auto_attack)
+	enemy_row.add_child(auto_attack_button)
+	fog_button=Button.new()
+	fog_button.text="Fog: ON"
+	fog_button.custom_minimum_size=Vector2(90,32)
+	fog_button.pressed.connect(toggle_fog)
+	enemy_row.add_child(fog_button)
+	cancel_build_button=Button.new()
+	cancel_build_button.text="Cancel Build (60%)"
+	cancel_build_button.custom_minimum_size=Vector2(180,44)
+	cancel_build_button.position=Vector2(8,58)
+	cancel_build_button.visible=false
+	cancel_build_button.z_index=100
+	cancel_build_button.pressed.connect(cancel_selected_construction)
+	hud.add_child(cancel_build_button)
+	demolish_building_button=Button.new()
+	demolish_building_button.text="Demolish (15%)"
+	demolish_building_button.custom_minimum_size=Vector2(180,44)
+	demolish_building_button.position=Vector2(8,106)
+	demolish_building_button.visible=false
+	demolish_building_button.z_index=100
+	demolish_building_button.pressed.connect(demolish_selected_building)
+	hud.add_child(demolish_building_button)
+	upgrade_town_center_button=Button.new()
+	upgrade_town_center_button.text="Upgrade Town Center (L2)"
+	upgrade_town_center_button.custom_minimum_size=Vector2(220,44)
+	upgrade_town_center_button.position=Vector2(8,154)
+	upgrade_town_center_button.visible=false
+	upgrade_town_center_button.z_index=100
+	upgrade_town_center_button.pressed.connect(upgrade_selected_town_center)
+	hud.add_child(upgrade_town_center_button)
+	upgrade_building_button=Button.new()
+	upgrade_building_button.text="Upgrade Building (L2)"
+	upgrade_building_button.custom_minimum_size=Vector2(220,44)
+	upgrade_building_button.position=Vector2(8,202)
+	upgrade_building_button.visible=false
+	upgrade_building_button.z_index=100
+	upgrade_building_button.pressed.connect(upgrade_selected_building)
+	hud.add_child(upgrade_building_button)
+	recall_workers_button=Button.new()
+	recall_workers_button.text="Recall Workers"
+	recall_workers_button.custom_minimum_size=Vector2(220,44)
+	recall_workers_button.position=Vector2(8,250)
+	recall_workers_button.visible=false
+	recall_workers_button.z_index=100
+	recall_workers_button.pressed.connect(toggle_recall_workers)
+	hud.add_child(recall_workers_button)
+	add_selection_mode_button=Button.new()
+	add_selection_mode_button.text="Add Units: OFF"
+	add_selection_mode_button.custom_minimum_size=Vector2(176,44)
+	add_selection_mode_button.anchor_left=1.0
+	add_selection_mode_button.anchor_right=1.0
+	add_selection_mode_button.anchor_top=1.0
+	add_selection_mode_button.anchor_bottom=1.0
+	add_selection_mode_button.offset_left=-184.0
+	add_selection_mode_button.offset_right=-8.0
+	add_selection_mode_button.offset_top=-108.0
+	add_selection_mode_button.offset_bottom=-64.0
+	add_selection_mode_button.z_index=100
+	add_selection_mode_button.pressed.connect(toggle_add_selection_mode)
+	hud.add_child(add_selection_mode_button)
+	pincer_flank_button=Button.new()
+	pincer_flank_button.text="Pincer Flank: OFF"
+	pincer_flank_button.custom_minimum_size=Vector2(176,44)
+	pincer_flank_button.anchor_left=1.0
+	pincer_flank_button.anchor_right=1.0
+	pincer_flank_button.anchor_top=1.0
+	pincer_flank_button.anchor_bottom=1.0
+	pincer_flank_button.offset_left=-368.0
+	pincer_flank_button.offset_right=-192.0
+	pincer_flank_button.offset_top=-58.0
+	pincer_flank_button.offset_bottom=-8.0
+	pincer_flank_button.z_index=100
+	pincer_flank_button.visible=false
+	pincer_flank_button.pressed.connect(toggle_pincer_flank)
+	hud.add_child(pincer_flank_button)
+	pincer_attack_area_button=Button.new()
+	pincer_attack_area_button.text="Pincer Area: SELECT"
+	pincer_attack_area_button.custom_minimum_size=Vector2(176,44)
+	pincer_attack_area_button.anchor_left=1.0
+	pincer_attack_area_button.anchor_right=1.0
+	pincer_attack_area_button.anchor_top=1.0
+	pincer_attack_area_button.anchor_bottom=1.0
+	pincer_attack_area_button.offset_left=-552.0
+	pincer_attack_area_button.offset_right=-376.0
+	pincer_attack_area_button.offset_top=-58.0
+	pincer_attack_area_button.offset_bottom=-8.0
+	pincer_attack_area_button.z_index=100
+	pincer_attack_area_button.visible=false
+	pincer_attack_area_button.pressed.connect(begin_pincer_area_targeting)
+	hud.add_child(pincer_attack_area_button)
+	shielded_advance_button=Button.new()
+	shielded_advance_button.text="Shielded Advance (2+2)"
+	shielded_advance_button.custom_minimum_size=Vector2(176,44)
+	shielded_advance_button.anchor_left=1.0
+	shielded_advance_button.anchor_right=1.0
+	shielded_advance_button.anchor_top=1.0
+	shielded_advance_button.anchor_bottom=1.0
+	shielded_advance_button.offset_left=-184.0
+	shielded_advance_button.offset_right=-8.0
+	shielded_advance_button.offset_top=-58.0
+	shielded_advance_button.offset_bottom=-8.0
+	shielded_advance_button.z_index=100
+	shielded_advance_button.visible=false
+	shielded_advance_button.pressed.connect(begin_shielded_advance_targeting)
+	hud.add_child(shielded_advance_button)
+	shield_wall_button=Button.new()
+	shield_wall_button.text="Activate Shield Wall"
+	shield_wall_button.custom_minimum_size=Vector2(176,44)
+	shield_wall_button.anchor_left=1.0
+	shield_wall_button.anchor_right=1.0
+	shield_wall_button.anchor_top=1.0
+	shield_wall_button.anchor_bottom=1.0
+	shield_wall_button.offset_left=-184.0
+	shield_wall_button.offset_right=-8.0
+	shield_wall_button.offset_top=-158.0
+	shield_wall_button.offset_bottom=-114.0
+	shield_wall_button.z_index=100
+	shield_wall_button.visible=false
+	shield_wall_button.pressed.connect(toggle_selected_shield_wall)
+	hud.add_child(shield_wall_button)
+	siege_tower_load_button=Button.new()
+	siege_tower_load_button.text="Load Selected Infantry"
+	siege_tower_load_button.custom_minimum_size=Vector2(176,44)
+	siege_tower_load_button.anchor_left=1.0
+	siege_tower_load_button.anchor_right=1.0
+	siege_tower_load_button.anchor_top=1.0
+	siege_tower_load_button.anchor_bottom=1.0
+	siege_tower_load_button.offset_left=-184.0
+	siege_tower_load_button.offset_right=-8.0
+	siege_tower_load_button.offset_top=-258.0
+	siege_tower_load_button.offset_bottom=-214.0
+	siege_tower_load_button.z_index=100
+	siege_tower_load_button.visible=false
+	siege_tower_load_button.pressed.connect(load_selected_soldiers_into_siege_tower)
+	hud.add_child(siege_tower_load_button)
+	siege_tower_unload_button=Button.new()
+	siege_tower_unload_button.text="Choose Landing Point"
+	siege_tower_unload_button.custom_minimum_size=Vector2(176,44)
+	siege_tower_unload_button.anchor_left=1.0
+	siege_tower_unload_button.anchor_right=1.0
+	siege_tower_unload_button.anchor_top=1.0
+	siege_tower_unload_button.anchor_bottom=1.0
+	siege_tower_unload_button.offset_left=-184.0
+	siege_tower_unload_button.offset_right=-8.0
+	siege_tower_unload_button.offset_top=-208.0
+	siege_tower_unload_button.offset_bottom=-164.0
+	siege_tower_unload_button.z_index=100
+	siege_tower_unload_button.visible=false
+	siege_tower_unload_button.pressed.connect(begin_siege_tower_unload)
+	hud.add_child(siege_tower_unload_button)
+	var zoom_row:=HBoxContainer.new()
+	v.add_child(zoom_row)
+	var zoom_in:=Button.new()
+	zoom_in.text="+"
+	zoom_in.custom_minimum_size=Vector2(42,32)
+	zoom_in.pressed.connect(func(): change_zoom(1.15))
+	zoom_row.add_child(zoom_in)
+	var zoom_out:=Button.new()
+	zoom_out.text="−"
+	zoom_out.custom_minimum_size=Vector2(42,32)
+	zoom_out.pressed.connect(func(): change_zoom(0.87))
+	zoom_row.add_child(zoom_out)
+	help_label=Label.new()
+	help_label.text="Tap unit, then tap destination. Drag empty map to pan."
+	help_label.add_theme_font_size_override("font_size",11)
+	v.add_child(help_label)
+
+
+var building_category_panel:VBoxContainer
+var current_building_category: String = ""
+
+func show_building_category(category:String)->void:
+	if not is_instance_valid(building_category_panel):return
+	current_building_category=category
+	for child in building_category_panel.get_children():child.queue_free()
+	building_category_panel.visible=true
+	var title:=Label.new()
+	title.text="Economy & Population" if category=="economy" else "Military & War" if category=="military" else "Science & Technology"
+	building_category_panel.add_child(title)
+	var names:Array[String]=[]
+	if category=="economy":
+		names=["Farm","House","Wall","Store","Lumber","Quarry","Gold","Mill","Market","Motivation"]
+	elif category=="military":
+		names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith","Keep","Generals Hall","Trench","Bridge","Spike Trap","Pit Trap","Archers","Cannon","Beacon"]
+	else:
+		names=["Healing Center","University"]
+	for i in range(0,names.size(),2):
+		var row:=HBoxContainer.new()
+		row.add_theme_constant_override("separation",3)
+		building_category_panel.add_child(row)
+		for j in range(i,min(i+2,names.size())):
+			var display_name=names[j]
+			var button:=Button.new()
+			button.text=display_name
+			button.custom_minimum_size=Vector2(112,36)
+			button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			button.pressed.connect(begin_placement.bind(resolve_building_name(display_name)))
+			row.add_child(button)
+	var back:=Button.new()
+	back.text="Back"
+	back.pressed.connect(close_building_category)
+	building_category_panel.add_child(back)
+
+func resolve_building_name(display_name:String)->String:
+	return {"Tower":"Guard Tower","Store":"Warehouse","Lumber":"Lumber Mill","Gold":"Gold Mine","Motivation":"Motivation Center","Archery":"Archery Range","Siege":"Siege Workshop","Archers":"Archer Tower","Cannon":"Cannon Tower","Beacon":"Beacon Tower"}.get(display_name,display_name)
+
+func close_building_category()->void:
+	current_building_category=""
+	if is_instance_valid(building_category_panel):
+		building_category_panel.visible=false
+		for child in building_category_panel.get_children():child.queue_free()
+
+func toggle_hud()->void:
+	hud_collapsed=not hud_collapsed
+	status_label.visible=not hud_collapsed
+	if is_instance_valid(building_category_panel):building_category_panel.visible=not hud_collapsed and current_building_category!=""
+	for child in hud.get_child(0).get_child(0).get_children():
+		if child is HBoxContainer and child!=hud.get_child(0).get_child(0).get_child(0):
+			child.visible=not hud_collapsed
+	var idle_menu=hud.get_child(0).get_child(0).get_node_or_null("IdleUnitMenu")
+	if is_instance_valid(idle_menu) and hud_collapsed:
+		idle_menu.visible=false
+	help_label.visible=not hud_collapsed
+
+func change_zoom(factor:float)->void:
+	zoom_level=clamp(zoom_level*factor,0.35,2.2)
+	update_view()
+
+func make_panel_style() -> StyleBoxFlat:
+	var s:=StyleBoxFlat.new()
+	s.bg_color=Color(0.07,0.09,0.07,0.88)
+	s.border_color=Color(0.55,0.48,0.3,0.9)
+	s.set_border_width_all(2)
+	s.set_corner_radius_all(6)
+	s.content_margin_left=6
+	s.content_margin_right=6
+	s.content_margin_top=4
+	s.content_margin_bottom=4
+	return s
+
+# Production uses the building the player selected when it matches the required type;
+# otherwise it falls back to the first matching player building.
+func find_production_building(building_type:String,require_complete:bool=true)->Node2D:
+	var chosen:=selected_building
+	if is_instance_valid(chosen) and chosen.team==0 and chosen.building_type==building_type and chosen.health>0 and (chosen.is_complete or not require_complete):
+		return chosen
+	for b in buildings:
+		if is_instance_valid(b) and b.team==0 and b.building_type==building_type and b.health>0 and (b.is_complete or not require_complete):
+			return b
+	return null
+
+var worker_training_center:Node2D=null
+
+func start_worker_training()->void:
+	if worker_training_remaining>0.0:
+		return
+	if population>=population_cap:
+		help_label.text="Population limit reached — build Houses"
+		return
+	if resources.food<50:
+		help_label.text="Worker recruitment costs 50 Food"
+		return
+	var tc:Node2D=find_production_building("Town Center",false)
+	if tc==null:
+		help_label.text="Town Center unavailable"
+		return
+	worker_training_center=tc
+	resources.food-=50
+	worker_training_remaining=WORKER_TRAINING_TIME
+	if is_instance_valid(recruit_worker_button):
+		recruit_worker_button.disabled=true
+		recruit_worker_button.text="Training: 10s"
+	help_label.text="Worker training started (10 seconds)"
+	update_status()
+
+func complete_worker_training()->void:
+	var tc:Node2D=worker_training_center
+	if not is_instance_valid(tc) or tc.health<=0:
+		tc=find_production_building("Town Center",false)
+	worker_training_center=null
+	if tc==null:
+		help_label.text="Worker training cancelled — Town Center destroyed"
+		worker_training_remaining=0.0
+		if is_instance_valid(recruit_worker_button):
+			recruit_worker_button.disabled=false
+			recruit_worker_button.text="Worker (50 Food)"
+		return
+	var worker:Node2D=UnitScene.instantiate()
+	add_child(worker)
+	worker.set_team(0)
+	worker.position=find_spawn_position(tc.position)
+	units.append(worker)
+	population+=1
+	worker_training_remaining=0.0
+	if is_instance_valid(recruit_worker_button):
+		recruit_worker_button.disabled=false
+		recruit_worker_button.text="Worker (50 Food)"
+	help_label.text="Worker recruited!"
+	update_status()
+
+const LIGHT_INFANTRY_DATA:Resource=preload("res://resources/soldiers/light_infantry.tres")
+const ARCHER_DATA:Resource=preload("res://resources/soldiers/archer.tres")
+const CAVALRY_DATA:Resource=preload("res://resources/soldiers/cavalry.tres")
+const LIGHT_CAVALRY_DATA:Resource=preload("res://resources/soldiers/light_cavalry.tres")
+const HEAVY_CAVALRY_DATA:Resource=preload("res://resources/soldiers/heavy_cavalry.tres")
+const HEAVY_INFANTRY_DATA:Resource=preload("res://resources/soldiers/heavy_infantry.tres")
+const CATAPULT_DATA:Resource=preload("res://resources/soldiers/catapult.tres")
+const BATTERING_RAM_DATA:Resource=preload("res://resources/soldiers/battering_ram.tres")
+const SIEGE_TOWER_DATA:Resource=preload("res://resources/soldiers/siege_tower.tres")
+const MEDIC_DATA:Resource=preload("res://resources/soldiers/medic.tres")
+const SCOUT_DATA:Resource=preload("res://resources/soldiers/scout.tres")
+const SPEARMAN_DATA:Resource=preload("res://resources/soldiers/spearman.tres")
+const CROSSBOWMAN_DATA:Resource=preload("res://resources/soldiers/crossbowman.tres")
+const LARGE_SHIELD_BEARER_DATA:Resource=preload("res://resources/soldiers/large_shield_bearer.tres")
+
+const BLACKSMITH_GROUP_BY_UNIT:Dictionary={
+	"light_infantry":"barracks","heavy_infantry":"barracks","spearman":"barracks","large_shield_bearer":"barracks",
+	"archer":"archery","crossbowman":"archery",
+	"cavalry":"stable","light_cavalry":"stable","heavy_cavalry":"stable"
+}
+
+func apply_blacksmith_bonuses(unit:Node2D, group:String)->void:
+	if not is_instance_valid(unit) or unit.soldier_data==null:return
+	if group not in ["barracks","archery","stable"]:return
+	unit.blacksmith_group=group
+	var source_id="blacksmith:"+group
+	# Replace this group's complete Blacksmith contribution from its current tier.
+	# This keeps recruitment and upgrades on the same idempotent path.
+	unit.remove_unit_modifiers_by_source(source_id)
+	var attack_tier=int(blacksmith_upgrades.get(group+"_attack",0))
+	var defense_tier=int(blacksmith_upgrades.get(group+"_defense",0))
+	if attack_tier>=1:
+		unit.add_unit_modifier(source_id+":attack",source_id,{
+			"attack_damage":{"mode":"additive_percent","value":1.0 if attack_tier>=2 else 0.5}
+		})
+	if defense_tier>=1:
+		unit.add_unit_modifier(source_id+":defense",source_id,{
+			"damage_reduction":{"mode":"reduction","value":0.5 if defense_tier>=2 else 0.25}
+		})
+
+func find_blacksmith_level()->int:
+	for b in buildings:
+		if is_instance_valid(b) and b.team==0 and b.building_type=="Blacksmith" and b.is_complete and b.health>0:return b.building_upgrade_level
+	return 1
+
+func activate_blacksmith_upgrade(key:String)->void:
+	var current_tier=int(blacksmith_upgrades.get(key,0))
+	if current_tier>=2:return
+	var smith_level=find_blacksmith_level()
+	if current_tier==1 and smith_level<2:
+		help_label.text="Upgrade Blacksmith to Level 2 first"
+		return
+	if current_tier==0 and smith_level<1:return
+	var cost_gold:=100
+	var cost_stone:=80
+	if resources.gold<cost_gold or resources.stone<cost_stone:
+		help_label.text="Upgrade requires 100 gold and 80 stone"
+		return
+	resources.gold-=cost_gold
+	resources.stone-=cost_stone
+	blacksmith_upgrades[key]=current_tier+1
+	var group=key.trim_suffix("_attack").trim_suffix("_defense")
+	for unit in units:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.soldier_data==null:continue
+		var unit_group:String=str(BLACKSMITH_GROUP_BY_UNIT.get(unit.soldier_data.unit_id,""))
+		if unit_group!=group:continue
+		apply_blacksmith_bonuses(unit,group)
+	update_status()
+
+func refresh_blacksmith_window()->void:
+	close_building_action_window()
+	open_blacksmith_window()
+
+func open_blacksmith_window()->void:
+	if is_instance_valid(building_action_panel) or not is_instance_valid(selected_building):return
+	var smith_level=find_blacksmith_level()
+	building_action_panel=PanelContainer.new()
+	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	building_action_panel.position=Vector2(-190,-215)
+	building_action_panel.size=Vector2(380,430)
+	building_action_panel.custom_minimum_size=Vector2(380,430)
+	building_action_panel.z_index=200
+	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
+	hud.add_child(building_action_panel)
+	var v:=VBoxContainer.new()
+	v.add_theme_constant_override("separation",7)
+	building_action_panel.add_child(v)
+	var title:=Label.new()
+	title.text="BLACKSMITH — LEVEL %d" % smith_level
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
+	var note:=Label.new()
+	note.text="Level 1: +50% / Level 2: +100% upgrade strength"
+	note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(note)
+	if blacksmith_path=="":
+		var choice_note:=Label.new()
+		choice_note.text="Choose ONE permanent upgrade path:"
+		choice_note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(choice_note)
+		for path in ["attack","defense"]:
+			var choice:=Button.new()
+			choice.text="Attack Upgrade" if path=="attack" else "Defense Upgrade"
+			choice.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			choice.pressed.connect(func():
+				if blacksmith_path!="":return
+				blacksmith_path=path
+				close_building_action_window()
+				open_blacksmith_window()
+			)
+			v.add_child(choice)
+	else:
+		var path_label:=Label.new()
+		path_label.text="Permanent Path: %s" % blacksmith_path.capitalize()
+		path_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(path_label)
+		var keys=["barracks_%s" % blacksmith_path,"archery_%s" % blacksmith_path,"stable_%s" % blacksmith_path]
+		for key in keys:
+			var button:=Button.new()
+			var tier=int(blacksmith_upgrades.get(key,0))
+			var can_upgrade_tier2=tier==1 and smith_level>=2
+			var upgrade_label="Upgrade Level 1 (100 Gold, 80 Stone)" if tier==0 else "Upgrade Level 2 (100 Gold, 80 Stone)" if can_upgrade_tier2 else "Level 2 requires Blacksmith Level 2" if tier==1 else "Fully Upgraded"
+			button.text=key.replace("_"," ").capitalize()+" — "+upgrade_label
+			button.disabled=tier>=2 or (tier==1 and smith_level<2) or resources.gold<100 or resources.stone<80
+			button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			button.pressed.connect(func():
+				activate_blacksmith_upgrade(key)
+				call_deferred("refresh_blacksmith_window")
+			)
+			v.add_child(button)
+	var building_upgrade:=Button.new()
+	building_upgrade.text="Upgrade Blacksmith to Level 2 — 120 Wood, 80 Gold, 60 Stone"
+	building_upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	building_upgrade.visible=selected_building.is_complete and not selected_building.is_upgrading and selected_building.building_upgrade_level<2 and find_town_center_level()>=2
+	building_upgrade.pressed.connect(func():
+		close_building_action_window()
+		upgrade_selected_building()
+	)
+	v.add_child(building_upgrade)
+	var demolish:=Button.new()
+	demolish.text="Demolish (15%)"
+	demolish.pressed.connect(func():close_building_action_window();demolish_selected_building())
+	v.add_child(demolish)
+	var close_button:=Button.new()
+	close_button.text="Close"
+	close_button.pressed.connect(close_building_action_window)
+	v.add_child(close_button)
+
+func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_group:String, label:String)->void:
+	if data==null:return
+	var source_building:Node2D=find_production_building(required_building_type)
+	if source_building==null:
+		help_label.text="Build and complete a %s first" % required_building_type
+		return
+	if population+data.population_cost>population_cap:
+		help_label.text="Population limit reached"
+		return
+	if resources.food<data.food_cost or resources.gold<data.gold_cost:
+		help_label.text="%s costs %d food and %d gold" % [label,data.food_cost,data.gold_cost]
+		return
+	resources.food-=data.food_cost
+	resources.gold-=data.gold_cost
+	population+=data.population_cost
+	var unit:Node2D=UnitScene.instantiate()
+	add_child(unit)
+	unit.set_team(0)
+	unit.apply_soldier_data(data)
+	unit.position=find_spawn_position(source_building.position)
+	units.append(unit)
+	if blacksmith_group!="":apply_blacksmith_bonuses(unit,blacksmith_group)
+	update_status()
+	help_label.text="%s recruited!" % label
+
+
+func recruit_general(general_id:String,hall:Node2D)->void:
+	if not is_instance_valid(hall) or hall.team!=0 or hall.building_type!="Generals Hall" or not hall.is_complete or hall.health<=0:
+		help_label.text="Select a completed Generals Hall first"
+		return
+	var data:Resource=general_manager.get_general(general_id)
+	if data==null or general_manager.get_general_state(general_id)!=GeneralManagerScript.STATE_AVAILABLE:
+		help_label.text="This general is no longer available"
+		return
+	if population+int(data.population_cost)>population_cap:
+		help_label.text="Population limit reached — each general uses 1 population"
+		return
+	var general:Node2D=UnitScene.instantiate()
+	add_child(general)
+	general.set_team(0)
+	if not general.apply_general_data(data):
+		general.queue_free()
+		help_label.text="General data is invalid"
+		return
+	general.position=find_spawn_position(hall.position)
+	if not general_manager.recruit_general(general_id):
+		general.queue_free()
+		help_label.text="This general has already been recruited"
+		return
+	units.append(general)
+	population+=int(data.population_cost)
+	update_status()
+	help_label.text=data.display_name+" recruited! (1 population; free during testing)"
+	close_building_action_window()
+	if is_instance_valid(hall):
+		selected_building=hall
+		open_building_action_window()
+
+func populate_generals_hall(hall:Node2D,container:VBoxContainer)->void:
+	var note:=Label.new()
+	note.text="All 8 generals are available during testing. Each uses 1 population; recruitment has no resource cost for now."
+	note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	container.add_child(note)
+	var population_note:=Label.new()
+	population_note.text="Population: %d/%d" % [population,population_cap]
+	population_note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	container.add_child(population_note)
+	var scroll:=ScrollContainer.new()
+	scroll.custom_minimum_size=Vector2(0,250)
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	container.add_child(scroll)
+	var list:=VBoxContainer.new()
+	list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	for general_id in general_manager.get_registered_general_ids():
+		var data:Resource=general_manager.get_general(general_id)
+		if data==null:continue
+		var state:=general_manager.get_general_state(general_id)
+		var button:=Button.new()
+		if state==GeneralManagerScript.STATE_AVAILABLE:
+			button.text="Recruit — "+data.display_name+" (1 Population)"
+		elif state==GeneralManagerScript.STATE_RECRUITED:
+			button.text=data.display_name+" — Recruited"
+		else:
+			button.text=data.display_name+" — Fallen"
+		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size=Vector2(0,40)
+		button.disabled=state!=GeneralManagerScript.STATE_AVAILABLE or not hall.is_complete or hall.health<=0 or population>=population_cap
+		button.pressed.connect(recruit_general.bind(general_id,hall))
+		list.add_child(button)
+		var specialization:=Label.new()
+		specialization.text=data.specialization_description
+		specialization.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		list.add_child(specialization)
+
+func recruit_scout()->void:
+	recruit_data_unit(SCOUT_DATA,"Town Center","","Scout")
+
+func recruit_spearman()->void:
+	recruit_data_unit(SPEARMAN_DATA,"Barracks","barracks","Spearman")
+
+func recruit_large_shield_bearer()->void:
+	recruit_data_unit(LARGE_SHIELD_BEARER_DATA,"Barracks","barracks","Large Shield Bearer")
+
+func recruit_crossbowman()->void:
+	recruit_data_unit(CROSSBOWMAN_DATA,"Archery Range","archery","Crossbowman")
+
+func recruit_medic(center:Node2D)->void:
+	if not is_instance_valid(center) or center.team!=0 or center.building_type!="Healing Center" or not center.is_complete or center.health<=0 or center.building_upgrade_level<2:
+		help_label.text="Healing Center Level 2 required"
+		return
+	if population+MEDIC_DATA.population_cost>population_cap:
+		help_label.text="Population limit reached"
+		return
+	if resources.food<MEDIC_DATA.food_cost or resources.gold<MEDIC_DATA.gold_cost:
+		help_label.text="Medic costs %d food and %d gold" % [MEDIC_DATA.food_cost,MEDIC_DATA.gold_cost]
+		return
+	resources.food-=MEDIC_DATA.food_cost
+	resources.gold-=MEDIC_DATA.gold_cost
+	population+=MEDIC_DATA.population_cost
+	var medic:Node2D=UnitScene.instantiate()
+	add_child(medic)
+	medic.set_team(0)
+	medic.apply_soldier_data(MEDIC_DATA)
+	medic.position=find_spawn_position(center.position)
+	units.append(medic)
+	update_status()
+	help_label.text="Medic recruited!"
+
+func recruit_soldier() -> void:
+	var data:Resource=LIGHT_INFANTRY_DATA
+	var barracks:Node2D=find_production_building("Barracks")
+	if barracks==null:
+		help_label.text="Build a Barracks first"
+		return
+	if population>=population_cap:
+		help_label.text="Population limit reached"
+		return
+	if resources.food<data.food_cost or resources.gold<data.gold_cost:
+		help_label.text="Recruitment costs %d food and %d gold" % [data.food_cost,data.gold_cost]
+		return
+	resources.food-=data.food_cost
+	resources.gold-=data.gold_cost
+	population+=1
+	var soldier:Node2D=UnitScene.instantiate()
+	add_child(soldier)
+	soldier.set_team(0)
+	soldier.apply_soldier_data(data)
+	soldier.position=find_spawn_position(barracks.position)
+	units.append(soldier)
+	apply_blacksmith_bonuses(soldier,"barracks")
+	update_status()
+	help_label.text="Soldier recruited!"
+
+func recruit_archer() -> void:
+	var archery_range:Node2D=find_production_building("Archery Range")
+	if archery_range==null:
+		help_label.text="Build and complete an Archery Range first"
+		return
+	if population+ARCHER_DATA.population_cost>population_cap:
+		help_label.text="Population limit reached"
+		return
+	if resources.food<ARCHER_DATA.food_cost or resources.gold<ARCHER_DATA.gold_cost:
+		help_label.text="Archer costs %d food and %d gold" % [ARCHER_DATA.food_cost,ARCHER_DATA.gold_cost]
+		return
+	resources.food-=ARCHER_DATA.food_cost
+	resources.gold-=ARCHER_DATA.gold_cost
+	population+=ARCHER_DATA.population_cost
+	var archer:Node2D=UnitScene.instantiate()
+	add_child(archer)
+	archer.set_team(0)
+	archer.apply_soldier_data(ARCHER_DATA)
+	archer.position=find_spawn_position(archery_range.position)
+	units.append(archer)
+	apply_blacksmith_bonuses(archer,"archery")
+	update_status()
+	help_label.text="Archer recruited!"
+
+func recruit_cavalry() -> void:
+	var stable:Node2D=find_production_building("Stable")
+	if stable==null:
+		help_label.text="Build and complete a Stable first"
+		return
+	if population+CAVALRY_DATA.population_cost>population_cap:
+		help_label.text="Population limit reached"
+		return
+	if resources.food<CAVALRY_DATA.food_cost or resources.gold<CAVALRY_DATA.gold_cost:
+		help_label.text="Cavalry costs %d food and %d gold" % [CAVALRY_DATA.food_cost,CAVALRY_DATA.gold_cost]
+		return
+	resources.food-=CAVALRY_DATA.food_cost
+	resources.gold-=CAVALRY_DATA.gold_cost
+	population+=CAVALRY_DATA.population_cost
+	var cavalry:Node2D=UnitScene.instantiate()
+	add_child(cavalry)
+	cavalry.set_team(0)
+	cavalry.apply_soldier_data(CAVALRY_DATA)
+	cavalry.position=find_spawn_position(stable.position)
+	units.append(cavalry)
+	apply_blacksmith_bonuses(cavalry,"stable")
+	update_status()
+	help_label.text="Cavalry recruited!"
+
+func recruit_light_cavalry()->void:
+	recruit_data_unit(LIGHT_CAVALRY_DATA,"Stable","stable","Light Cavalry")
+
+func recruit_heavy_cavalry()->void:
+	recruit_data_unit(HEAVY_CAVALRY_DATA,"Stable","stable","Heavy Cavalry")
+
+func recruit_heavy_infantry() -> void:
+	var barracks:Node2D=find_production_building("Barracks")
+	if barracks==null:
+		help_label.text="Build and complete a Barracks first"
+		return
+	if population+HEAVY_INFANTRY_DATA.population_cost>population_cap:
+		help_label.text="Population limit reached"
+		return
+	if resources.food<HEAVY_INFANTRY_DATA.food_cost or resources.gold<HEAVY_INFANTRY_DATA.gold_cost:
+		help_label.text="Heavy Infantry costs %d food and %d gold" % [HEAVY_INFANTRY_DATA.food_cost,HEAVY_INFANTRY_DATA.gold_cost]
+		return
+	resources.food-=HEAVY_INFANTRY_DATA.food_cost
+	resources.gold-=HEAVY_INFANTRY_DATA.gold_cost
+	population+=HEAVY_INFANTRY_DATA.population_cost
+	var heavy_infantry:Node2D=UnitScene.instantiate()
+	add_child(heavy_infantry)
+	heavy_infantry.set_team(0)
+	heavy_infantry.apply_soldier_data(HEAVY_INFANTRY_DATA)
+	heavy_infantry.position=find_spawn_position(barracks.position)
+	units.append(heavy_infantry)
+	apply_blacksmith_bonuses(heavy_infantry,"barracks")
+	update_status()
+	help_label.text="Heavy Infantry recruited!"
+
+func recruit_catapult() -> void:
+	recruit_siege_unit(CATAPULT_DATA,200,100,150,"Catapult")
+
+func recruit_battering_ram() -> void:
+	recruit_siege_unit(BATTERING_RAM_DATA,180,100,100,"Battering Ram")
+
+func recruit_siege_tower() -> void:
+	recruit_siege_unit(SIEGE_TOWER_DATA,250,150,200,"Siege Tower")
+
+func recruit_siege_unit(data:Resource,wood_cost:int,gold_cost:int,stone_cost:int,unit_name:String)->void:
+	var workshop:Node2D=find_production_building("Siege Workshop")
+	if workshop==null:
+		help_label.text="Build and complete a Siege Workshop first"
+		return
+	if population+data.population_cost>population_cap:
+		help_label.text="Population limit reached"
+		return
+	if int(resources.get("wood",0))<wood_cost or int(resources.get("gold",0))<gold_cost or int(resources.get("stone",0))<stone_cost:
+		help_label.text="%s costs %d Wood, %d Gold and %d Stone" % [unit_name,wood_cost,gold_cost,stone_cost]
+		return
+	resources.wood-=wood_cost
+	resources.gold-=gold_cost
+	resources.stone-=stone_cost
+	population+=data.population_cost
+	var siege_unit:Node2D=UnitScene.instantiate()
+	add_child(siege_unit)
+	siege_unit.set_team(0)
+	siege_unit.apply_soldier_data(data)
+	siege_unit.position=find_spawn_position(workshop.position)
+	units.append(siege_unit)
+	update_status()
+	help_label.text=unit_name+" recruited!"
+
+func find_spawn_position(origin:Vector2)->Vector2:
+	var offsets=[Vector2(48,0),Vector2(-48,0),Vector2(0,48),Vector2(0,-48),Vector2(48,48),Vector2(-48,-48),Vector2(48,-48),Vector2(-48,48)]
+	for off in offsets:
+		var p=origin+off
+		if is_position_inside_map(p) and not is_unit_position_blocked(p,null):
+			return p
+	var fallback=snap_to_map_cell(origin+Vector2(60,60))
+	if is_position_inside_map(fallback) and not is_unit_position_blocked(fallback,null):
+		return fallback
+	return snap_to_map_cell(origin)
+
+func enemy_count() -> int:
+	var count:=0
+	for u in units:
+		if u.team==1: count+=1
+	return count
+
+func begin_placement(building_name:String) -> void:
+	if building_name=="Wall":
+		if placing_building or wall_preview_mode:
+			help_label.text="Cancel the current placement before choosing another building";return
+		if not wall_build_batch.is_empty():
+			help_label.text="Finish or cancel the current wall construction before starting another wall";return
+		wall_preview_mode=true
+		wall_preview_has_start=false
+		wall_preview_nodes.clear()
+		create_wall_preview_cancel_button()
+		help_label.text="Wall preview: tap start, then endpoint"
+		return
+	if placing_building:
+		help_label.text="Cancel the current placement before choosing another building";return
+	if building_name=="Motivation Center":
+		for existing in buildings:
+			if is_instance_valid(existing) and existing.health>0 and existing.building_type=="Motivation Center":
+				help_label.text="Only one Motivation Center can be built";return
+	if not building_cost.has(building_name):help_label.text="Unknown building type";return
+	for key in building_cost[building_name]:
+		if resources.get(key,0)<building_cost[building_name][key]:
+			help_label.text="Not enough resources to build %s" % building_name;return
+	placing_building=true;pending_building=building_name;preview_initialized=false
+	if not is_instance_valid(building_ghost):
+		building_ghost=Node2D.new();building_ghost.name="BuildingPlacementGhost";building_ghost.z_index=20
+		var shape:=Polygon2D.new()
+		shape.name="Polygon2D"
+		shape.name="GhostShape";shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
+		shape.color=Color(0.2,1.0,0.25,0.78);building_ghost.add_child(shape)
+		var outline:=Line2D.new()
+		outline.name="GhostOutline";outline.points=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
+		outline.width=3.0;outline.default_color=Color(0.15,1.0,0.2,1.0);building_ghost.add_child(outline)
+		var label:=Label.new();label.name="GhostLabel";label.position=Vector2(-32,-42);label.scale=Vector2(0.8,0.8);building_ghost.add_child(label);add_child(building_ghost)
+	placement_cursor_world=screen_to_world(get_viewport_rect().size/2);update_building_ghost()
+	create_placement_buttons();help_label.text="Tap ground to preview, drag preview, then confirm"
+
+func get_placement_position(pos:Vector2)->Vector2:
+	return grid_to_screen(world_to_grid(pos))
+
+func is_building_placement_valid(pos:Vector2)->bool:
+	# Validate the full visual footprint, not just the placement center.
+	var footprint:=PackedVector2Array([
+		Vector2(0,-26),Vector2(24,-10),Vector2(24,12),
+		Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)
+	])
+	for offset in footprint:
+		var edge_cell=world_to_grid(pos+offset)
+		if edge_cell.x<0 or edge_cell.y<0 or edge_cell.x>=GRID.x or edge_cell.y>=GRID.y:
+			return false
+	var cell=world_to_grid(pos)
+	if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return false
+	# Keep existing building spacing rules.
+	var placing_terrain_work:=pending_building=="Trench" or pending_building=="Bridge"
+	for existing in buildings+enemy_buildings:
+		if not is_instance_valid(existing) or existing.health<=0:continue
+		if placing_terrain_work:
+			# Terrain works only conflict with solid buildings and with their own kind.
+			var min_gap:=54.0 if not existing.is_passable() and not existing.is_terrain_work() else 28.0 if existing.building_type==pending_building or (existing.is_trap() and pending_building in ["Spike Trap","Pit Trap"]) else 0.0
+			if pos.distance_to(existing.position)<min_gap:return false
+		elif pos.distance_to(existing.position)<54.0 and not existing.is_terrain_work():return false
+		elif existing.is_terrain_work() and pos.distance_to(existing.position)<30.0:return false
+	if pending_building=="Bridge":
+		var spans_trench:=false
+		for existing in buildings:
+			if is_instance_valid(existing) and existing.health>0 and existing.building_type=="Trench" and pos.distance_to(existing.position)<=30.0:
+				spans_trench=true
+				break
+		if not spans_trench:return false
+	# Avoid woodland and all live resource deposits.
+	for tree_pos in tree_positions:
+		if pos.distance_to(tree_pos)<48.0:return false
+	for node in resource_nodes:
+		if is_instance_valid(node) and node.amount>0 and pos.distance_to(node.position)<42.0:return false
+	# Prevent building footprints from overlapping units of either team.
+	for unit in units:
+		if is_instance_valid(unit) and unit.health>0 and pos.distance_to(unit.position)<42.0:return false
+	# Placement also requires the currently selected building's full cost.
+	if not building_cost.has(pending_building):return false
+	for key in building_cost[pending_building]:
+		if resources.get(key,0)<building_cost[pending_building][key]:return false
+	return true
+
+func create_placement_buttons()->void:
+	if is_instance_valid(preview_confirm_button):preview_confirm_button.queue_free()
+	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
+	preview_cancel_button=Button.new();preview_cancel_button.text="×";preview_cancel_button.custom_minimum_size=Vector2(48,48);preview_cancel_button.size=Vector2(48,48);preview_cancel_button.z_index=120;preview_cancel_button.add_theme_font_size_override("font_size",28);preview_cancel_button.pressed.connect(cancel_build_placement);hud.add_child(preview_cancel_button)
+	preview_confirm_button=Button.new();preview_confirm_button.text="✓";preview_confirm_button.custom_minimum_size=Vector2(48,48);preview_confirm_button.size=Vector2(48,48);preview_confirm_button.z_index=120;preview_confirm_button.add_theme_font_size_override("font_size",24);preview_confirm_button.pressed.connect(confirm_build_placement);hud.add_child(preview_confirm_button)
+	position_placement_buttons()
+
+func position_placement_buttons()->void:
+	if not placing_building or not is_instance_valid(building_ghost):return
+	var screen_pos=camera_offset+building_ghost.position*zoom_level
+	if is_instance_valid(preview_cancel_button):preview_cancel_button.position=screen_pos+Vector2(-58,-72)
+	if is_instance_valid(preview_confirm_button):preview_confirm_button.position=screen_pos+Vector2(10,-72)
+
+func confirm_build_placement()->void:
+	if not placing_building or not preview_initialized:return
+	if not placement_cursor_valid:help_label.text="Invalid placement: move the red preview";return
+	place_building(placement_cursor_world)
+
+func cancel_build_placement()->void:
+	if wall_preview_mode:
+		cancel_wall_preview()
+		return
+	if not placing_building:return
+	placing_building=false;pending_building="";preview_initialized=false;placement_cursor_valid=false
+	if is_instance_valid(building_ghost):building_ghost.queue_free()
+	building_ghost=null
+	if is_instance_valid(preview_confirm_button):preview_confirm_button.queue_free()
+	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
+	preview_confirm_button=null;preview_cancel_button=null;help_label.text="Building placement cancelled"
+
+func create_wall_preview_cancel_button()->void:
+	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
+	preview_cancel_button=Button.new()
+	preview_cancel_button.text="×"
+	preview_cancel_button.custom_minimum_size=Vector2(48,48)
+	preview_cancel_button.size=Vector2(48,48)
+	preview_cancel_button.z_index=120
+	preview_cancel_button.add_theme_font_size_override("font_size",28)
+	preview_cancel_button.pressed.connect(cancel_wall_preview)
+	hud.add_child(preview_cancel_button)
+	preview_cancel_button.position=Vector2(20,100)
+	create_wall_preview_confirm_button()
+
+func get_wall_preview_angle() -> float:
+	return wall_geometry.get_wall_preview_angle()
+
+
+func distance_to_segment(point:Vector2,a:Vector2,b:Vector2)->float:
+	return IsoMathScript.distance_to_segment(point,a,b)
+
+
+func find_wall_anchor(pos:Vector2) -> Dictionary:
+	return wall_geometry.find_wall_anchor(pos)
+
+
+func add_wall_marker(marker_pos:Vector2,snapped_to_wall:bool) -> void:
+	wall_geometry.add_wall_marker(marker_pos,snapped_to_wall)
+
+
+func calculate_wall_preview_positions() -> Array[Vector2]:
+	return wall_geometry.calculate_wall_preview_positions()
+
+
+func wall_connection_is_valid(wall_center:Vector2,wall_angle:float,existing_wall:Node2D) -> bool:
+	return wall_geometry.wall_connection_is_valid(wall_center,wall_angle,existing_wall)
+
+
+func wall_segment_overlaps_building(wall_center:Vector2,wall_angle:float,building:Node2D) -> bool:
+	return wall_geometry.wall_segment_overlaps_building(wall_center,wall_angle,building)
+
+
+func wall_polygons_overlap(a:PackedVector2Array,b:PackedVector2Array) -> bool:
+	return wall_geometry.wall_polygons_overlap(a,b)
+
+
+func wall_segment_overlaps_resource(wall_center:Vector2,wall_angle:float,node:Node2D) -> bool:
+	return wall_geometry.wall_segment_overlaps_resource(wall_center,wall_angle,node)
+
+
+func wall_segment_overlaps_tree(wall_center:Vector2,wall_angle:float,tree_position:Vector2) -> bool:
+	return wall_geometry.wall_segment_overlaps_tree(wall_center,wall_angle,tree_position)
+
+
+func wall_segment_overlaps_unit(wall_center:Vector2,wall_angle:float,unit:Node2D) -> bool:
+	return wall_geometry.wall_segment_overlaps_unit(wall_center,wall_angle,unit)
+
+
+func update_wall_preview() -> void:
+	wall_geometry.update_wall_preview()
+
+
+func clear_wall_preview_nodes() -> void:
+	wall_geometry.clear_wall_preview_nodes()
+
+
+func cancel_wall_preview() -> void:
+	wall_geometry.cancel_wall_preview()
+
+
+func wall_preview_positions_valid(positions:Array[Vector2],angle:float) -> bool:
+	return wall_geometry.wall_preview_positions_valid(positions,angle)
+
+
+func create_wall_preview_confirm_button()->void:
+	if is_instance_valid(wall_preview_confirm_button):wall_preview_confirm_button.queue_free()
+	wall_preview_confirm_button=Button.new()
+	wall_preview_confirm_button.text="Build Wall"
+	wall_preview_confirm_button.custom_minimum_size=Vector2(120,48)
+	wall_preview_confirm_button.z_index=120
+	wall_preview_confirm_button.pressed.connect(confirm_wall_preview)
+	hud.add_child(wall_preview_confirm_button)
+	wall_preview_confirm_button.position=Vector2(76,100)
+
+func confirm_wall_preview()->void:
+	if not wall_preview_mode or not wall_preview_has_start:return
+	var positions:=calculate_wall_preview_positions()
+	var angle:=get_wall_preview_angle()
+	var cost_per_segment:Dictionary=building_cost.get("Wall",{})
+	var total_cost:Dictionary={}
+	for key in cost_per_segment:
+		total_cost[key]=int(cost_per_segment[key])*positions.size()
+	if not wall_preview_positions_valid(positions,angle):
+		help_label.text="Wall placement invalid: preview must be clear; redraw it"
+		update_wall_preview()
+		return
+	for key in total_cost:
+		if int(resources.get(key,0))<int(total_cost[key]):
+			help_label.text="Not enough %s for the entire wall" % key
+			return
+	# Deduct only after all positions and the full cost pass validation.
+	for key in total_cost:
+		resources[key]-=int(total_cost[key])
+	wall_build_batch.clear()
+	wall_batch_workers.clear()
+	wall_batch_index=0
+	wall_batch_stall_tracking.clear()
+	wall_batch_released_until.clear()
+	wall_batch_wait_notified=false
+	for pos in positions:
+		var site:=create_wall_construction_site(pos,angle)
+		if site==null:
+			# Defensive rollback if creation unexpectedly fails.
+			for key in total_cost:resources[key]+=int(total_cost[key])
+			for created in wall_build_batch:
+				if is_instance_valid(created):
+					construction_sites.erase(created);buildings.erase(created);created.queue_free()
+			wall_build_batch.clear()
+			help_label.text="Wall creation failed; resources refunded"
+			return
+		wall_build_batch.append(site)
+	wall_preview_mode=false
+	wall_preview_has_start=false
+	clear_wall_preview_nodes()
+	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
+	if is_instance_valid(wall_preview_confirm_button):wall_preview_confirm_button.queue_free()
+	preview_cancel_button=null
+	wall_preview_confirm_button=null
+	assign_wall_batch_worker()
+	update_status()
+	help_label.text="Wall construction started: %d segments. Select other workers and assign them manually to help." % wall_build_batch.size()
+
+func get_completed_player_wall_segments()->Array[Dictionary]:
+	var segments:Array[Dictionary]=[]
+	for wall in buildings:
+		if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or not wall.is_complete or wall.health<=0:
+			continue
+		var direction:=Vector2(33.0,0.0).rotated(wall.rotation)
+		segments.append({"a":wall.position-direction,"b":wall.position+direction})
+	return segments
+
+func clear_wall_junction_overlays()->void:
+	for overlay in wall_junction_overlays:
+		if is_instance_valid(overlay):
+			overlay.queue_free()
+	wall_junction_overlays.clear()
+
+func update_wall_connection_visuals()->void:
+	clear_wall_junction_overlays()
+	var segments:=get_completed_player_wall_segments()
+	var endpoints:Array[Vector2]=[]
+	for segment in segments:
+		endpoints.append(segment.a)
+		endpoints.append(segment.b)
+	var used:Array[bool]=[]
+	used.resize(endpoints.size())
+	var junction_positions:Array[Vector2]=[]
+	for i in range(endpoints.size()):
+		if used[i]:
+			continue
+		var cluster:Array[Vector2]=[]
+		var pending:Array[int]=[i]
+		used[i]=true
+		while not pending.is_empty():
+			var current:int=pending.pop_back()
+			cluster.append(endpoints[current])
+			for j in range(endpoints.size()):
+				if not used[j] and endpoints[current].distance_to(endpoints[j])<=WALL_JUNCTION_DISTANCE:
+					used[j]=true
+					pending.append(j)
+		if cluster.size()<2:
+			continue
+		var center:=Vector2.ZERO
+		for point in cluster:
+			center+=point
+		center/=float(cluster.size())
+		junction_positions.append(center)
+	# Detect T-junctions: endpoints that touch the interior of another wall segment.
+	for endpoint in endpoints:
+		for segment in segments:
+			var a:Vector2=segment.a
+			var b:Vector2=segment.b
+			var ab:=b-a
+			var length_squared:=ab.length_squared()
+			if length_squared<=0.001:
+				continue
+			var projection_ratio:=clampf((endpoint-a).dot(ab)/length_squared,0.0,1.0)
+			if projection_ratio<=0.08 or projection_ratio>=0.92:
+				continue
+			var projected_point:=a+ab*projection_ratio
+			if endpoint.distance_to(projected_point)<=WALL_JUNCTION_DISTANCE:
+				junction_positions.append(projected_point)
+	# Merge near-duplicate junction positions generated by endpoints and T checks.
+	var unique_positions:Array[Vector2]=[]
+	for position in junction_positions:
+		var already_added:=false
+		for existing in unique_positions:
+			if position.distance_to(existing)<=WALL_JUNCTION_DISTANCE:
+				already_added=true
+				break
+		if not already_added:
+			unique_positions.append(position)
+	for center in unique_positions:
+		var overlay:=Polygon2D.new()
+		var polygon:=PackedVector2Array()
+		for k in range(12):
+			var angle:=TAU*float(k)/12.0
+			polygon.append(Vector2(cos(angle),sin(angle))*WALL_JUNCTION_RADIUS)
+		overlay.polygon=polygon
+		overlay.position=center
+		overlay.color=Color(0.45,0.42,0.38)
+		overlay.z_index=2
+		add_child(overlay)
+		wall_junction_overlays.append(overlay)
+
+func get_wall_level()->int:
+	return int(building_upgrade_levels.get("Wall",1))
+
+func is_wall_group_upgrading()->bool:
+	for wall in buildings:
+		if is_instance_valid(wall) and wall.team==0 and wall.building_type=="Wall" and wall.health>0 and wall.is_upgrading:
+			return true
+	return false
+
+func apply_wall_level_two(wall:Node2D)->void:
+	# Idempotent: safe to call on a wall that is already Level 2 (the +100 HP is never applied twice).
+	if not is_instance_valid(wall) or wall.building_type!="Wall":return
+	wall.building_upgrade_level=2
+	if wall.max_health<WALL_HEALTH_L2:
+		var bonus:int=WALL_HEALTH_L2-int(wall.max_health)
+		wall.max_health=WALL_HEALTH_L2
+		wall.health=mini(int(wall.max_health),int(wall.health)+bonus)
+		wall.update_health_bar()
+	var shape:=wall.get_node_or_null("Polygon2D") as Polygon2D
+	if shape!=null:
+		shape.color=Color(WALL_LEVEL_TWO_COLOR.r,WALL_LEVEL_TWO_COLOR.g,WALL_LEVEL_TWO_COLOR.b,shape.color.a)
+	var name_label:=wall.get_node_or_null("BuildingNameLabel") as Label
+	if name_label!=null:
+		name_label.text="Gate Level 2" if wall.is_gate else "Wall Level 2"
+
+func upgrade_all_walls_to_level_two()->void:
+	building_upgrade_levels["Wall"]=2
+	for wall in buildings:
+		if is_instance_valid(wall) and wall.team==0 and wall.building_type=="Wall" and wall.health>0:
+			apply_wall_level_two(wall)
+
+func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
+	var structure:=Node2D.new()
+	structure.set_script(BuildingScript)
+	structure.team=0
+	structure.max_health=WALL_HEALTH_L1
+	structure.health=WALL_HEALTH_L1
+	structure.building_type="Wall"
+	structure.building_upgrade_level=1
+	structure.is_complete=false
+	structure.name="Wall"
+	structure.position=pos
+	structure.rotation=angle
+	var shape:=Polygon2D.new()
+	shape.name="Polygon2D"
+	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
+	shape.color=Color(0.45,0.42,0.38)
+	structure.add_child(shape)
+	var label:=Label.new()
+	label.name="BuildingNameLabel"
+	label.text="Wall"
+	label.position=Vector2(-32,-42)
+	label.scale=Vector2(0.8,0.8)
+	structure.add_child(label)
+	add_child(structure)
+	buildings.append(structure)
+	construction_sites.append(structure)
+	# Walls built after the group upgrade start at Level 2 automatically.
+	if get_wall_level()>=2:
+		apply_wall_level_two(structure)
+	return structure
+
+func notify_wall_batch_manual_order(unit:Node2D)->void:
+	if not wall_build_batch.is_empty() and wall_batch_workers.has(unit):
+		wall_batch_workers.erase(unit)
+
+func batch_assign_worker(worker:Node2D,site:Node2D)->void:
+	if not is_instance_valid(worker) or not is_instance_valid(site):return
+	worker.build_target(site,true)
+
+func assign_wall_batch_worker()->void:
+	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():return
+	wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+	if not wall_batch_workers.is_empty():return
+	var nearest:Node2D=null
+	var best_distance:=INF
+	var now_ms:=Time.get_ticks_msec()
+	for unit in units:
+		if is_worker_idle(unit):
+			# A worker released for stalling is skipped for a while so it is not re-picked at once.
+			if int(wall_batch_released_until.get(unit,0))>now_ms:continue
+			var distance:=unit.position.distance_to(wall_build_batch[wall_batch_index].position)
+			if distance<best_distance:
+				best_distance=distance;nearest=unit
+	if nearest!=null:
+		wall_batch_wait_notified=false
+		wall_batch_workers.append(nearest)
+		batch_assign_worker(nearest,wall_build_batch[wall_batch_index])
+	elif not wall_batch_wait_notified:
+		# Report once instead of rewriting the help text every frame.
+		wall_batch_wait_notified=true
+		help_label.text="Wall batch awaiting an idle worker; searching for one to resume"
+
+func release_stalled_wall_batch_worker(worker:Node2D)->void:
+	if not is_instance_valid(worker):return
+	if is_instance_valid(worker.build_target_site) and wall_build_batch.size()>0 and wall_batch_index<wall_build_batch.size() and worker.build_target_site==wall_build_batch[wall_batch_index]:
+		worker.build_target_site=null
+		worker.moving=false
+		worker.path_pending=false
+		worker.route=PackedVector2Array()
+		worker.route_index=0
+		worker.destination=worker.position
+		worker.stuck_timer=0.0
+		worker.stuck_replans=0
+	wall_batch_workers.erase(worker)
+	wall_batch_stall_tracking.erase(worker)
+	wall_batch_released_until[worker]=Time.get_ticks_msec()+10000
+
+func prune_wall_batch()->void:
+	# Drop segments that no longer exist (e.g. destroyed in combat) and keep the index consistent.
+	var active_removed:=false
+	var i:=0
+	while i<wall_build_batch.size():
+		var site=wall_build_batch[i]
+		if is_instance_valid(site) and site.health>0:
+			i+=1
+			continue
+		wall_build_batch.remove_at(i)
+		if i<wall_batch_index:
+			wall_batch_index-=1
+		elif i==wall_batch_index:
+			active_removed=true
+	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():
+		if active_removed or wall_build_batch.is_empty():
+			wall_build_batch.clear()
+			wall_batch_index=0
+			wall_batch_workers.clear()
+			wall_batch_stall_tracking.clear()
+			wall_batch_released_until.clear()
+		return
+	if active_removed:
+		wall_batch_stall_tracking.clear()
+		var next_site:Node2D=wall_build_batch[wall_batch_index]
+		wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+		for worker in wall_batch_workers.duplicate():
+			batch_assign_worker(worker,next_site)
+
+func monitor_wall_batch_stalled_workers(delta:float)->void:
+	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():
+		wall_batch_stall_tracking.clear()
+		return
+	var current_site:Node2D=wall_build_batch[wall_batch_index]
+	for worker in wall_batch_workers.duplicate():
+		if not is_instance_valid(worker) or worker.health<=0 or worker.team!=0 or worker.soldier_data!=null:
+			wall_batch_stall_tracking.erase(worker)
+			continue
+		if worker.build_target_site!=current_site or worker.path_pending or worker.position.distance_to(worker.destination)<=12.0:
+			wall_batch_stall_tracking.erase(worker)
+			continue
+		if not wall_batch_stall_tracking.has(worker):
+			wall_batch_stall_tracking[worker]={"position":worker.position,"elapsed":0.0}
+			continue
+		var tracking:Dictionary=wall_batch_stall_tracking[worker]
+		if worker.position.distance_to(tracking.position)>=4.0:
+			tracking["position"]=worker.position
+			tracking["elapsed"]=0.0
+		else:
+			tracking["elapsed"]=float(tracking["elapsed"])+delta
+		if float(tracking["elapsed"])>=WALL_BATCH_STALL_TIMEOUT:
+			release_stalled_wall_batch_worker(worker)
+			help_label.text="A stalled wall builder was released; assigning a replacement"
+	for worker in wall_batch_stall_tracking.keys():
+		if not wall_batch_workers.has(worker):
+			wall_batch_stall_tracking.erase(worker)
+
+func advance_wall_batch(site:Node2D)->void:
+	if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size() or site!=wall_build_batch[wall_batch_index]:return
+	wall_batch_index+=1
+	wall_batch_stall_tracking.clear()
+	if wall_batch_index>=wall_build_batch.size():
+		wall_build_batch.clear()
+		wall_batch_index=0
+		wall_batch_workers.clear()
+		help_label.text="Wall batch construction completed"
+		return
+	var next_site:Node2D=wall_build_batch[wall_batch_index]
+	wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+	for worker in wall_batch_workers.duplicate():
+		batch_assign_worker(worker,next_site)
+	if wall_batch_workers.is_empty():
+		assign_wall_batch_worker()
+
+func update_building_ghost()->void:
+	if not placing_building or not is_instance_valid(building_ghost):return
+	var snapped=get_placement_position(placement_cursor_world)
+	building_ghost.position=snapped;placement_cursor_valid=is_building_placement_valid(snapped)
+	var shape=building_ghost.get_node("GhostShape") as Polygon2D
+	shape.color=Color(0.1,1.0,0.15,0.82) if placement_cursor_valid else Color(1.0,0.08,0.08,0.82)
+	var outline=building_ghost.get_node("GhostOutline") as Line2D
+	outline.default_color=Color(0.05,0.9,0.1,1.0) if placement_cursor_valid else Color(1.0,0.05,0.05,1.0)
+	var label=building_ghost.get_node("GhostLabel") as Label
+	label.text=pending_building+(" - VALID" if placement_cursor_valid else " - INVALID")
+	label.modulate=Color(0.5,1.0,0.5) if placement_cursor_valid else Color(1.0,0.35,0.35)
+	position_placement_buttons()
+
+func is_position_inside_map(pos:Vector2)->bool:
+	return IsoMathScript.is_position_inside_map(pos,GRID)
+
+
+func snap_to_map_cell(pos:Vector2)->Vector2:
+	return IsoMathScript.snap_to_map_cell(pos,GRID)
+
+
+func place_building(pos:Vector2) -> void:
+	if not placing_building: return
+	pos=get_placement_position(pos)
+	if not is_building_placement_valid(pos):
+		help_label.text="Invalid placement: red preview cannot be placed"
+		return
+	var cost:Dictionary=building_cost[pending_building]
+	for key in cost: resources[key]-=cost[key]
+	var structure:=Node2D.new()
+	structure.set_script(BuildingScript)
+	structure.team=0
+	structure.max_health=40 if pending_building in ["Spike Trap","Pit Trap"] else 150 if pending_building in ["Trench","Bridge"] else 1200 if pending_building=="Keep" else 450 if pending_building=="Archer Tower" else 600 if pending_building=="Cannon Tower" else 350 if pending_building=="Beacon Tower" else 500 if pending_building=="Guard Tower" else 200 if pending_building=="Wall" else 300
+	structure.health=structure.max_health
+	structure.building_type=pending_building
+	structure.building_upgrade_level=int(building_upgrade_levels.get(pending_building,1))
+	structure.is_complete=false
+	structure.name=pending_building
+	structure.position=pos
+	var shape:=Polygon2D.new()
+	shape.name="Polygon2D"
+	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if pending_building=="Wall" else PackedVector2Array([Vector2(0,-15),Vector2(30,0),Vector2(0,15),Vector2(-30,0)]) if pending_building=="Trench" else PackedVector2Array([Vector2(-26,-10),Vector2(26,-10),Vector2(26,10),Vector2(-26,10)]) if pending_building=="Bridge" else PackedVector2Array([Vector2(0,-12),Vector2(5,-4),Vector2(13,0),Vector2(5,4),Vector2(0,12),Vector2(-5,4),Vector2(-13,0),Vector2(-5,-4)]) if pending_building=="Spike Trap" else PackedVector2Array([Vector2(0,-11),Vector2(20,0),Vector2(0,11),Vector2(-20,0)]) if pending_building=="Pit Trap" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
+	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36),"Generals Hall":Color(0.62,0.48,0.72),"University":Color(0.38,0.58,0.72),"Trench":Color(0.22,0.15,0.09),"Bridge":Color(0.62,0.45,0.25),"Spike Trap":Color(0.5,0.5,0.55),"Pit Trap":Color(0.28,0.2,0.12),"Archer Tower":Color(0.3,0.6,0.35),"Cannon Tower":Color(0.35,0.35,0.4),"Beacon Tower":Color(0.8,0.45,0.2)}.get(pending_building,Color(0.5,0.5,0.5))
+	structure.add_child(shape)
+	if pending_building=="Trench" or structure.is_trap():structure.z_index=-1
+	if structure.is_trap():structure.modulate.a=0.7
+	var label:=Label.new()
+	label.name="BuildingNameLabel"
+	label.text=pending_building
+	label.position=Vector2(-32,-42)
+	label.scale=Vector2(0.8,0.8)
+	structure.add_child(label)
+	add_child(structure)
+	buildings.append(structure)
+	construction_sites.append(structure)
+	if pending_building=="Wall" and get_wall_level()>=2:
+		apply_wall_level_two(structure)
+	assign_builder_to_site(structure)
+	placing_building=false;preview_initialized=false
+	if is_instance_valid(building_ghost):building_ghost.queue_free();building_ghost=null
+	if is_instance_valid(preview_confirm_button):preview_confirm_button.queue_free()
+	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
+	preview_confirm_button=null;preview_cancel_button=null
+	help_label.text="Tap units then tap destination. Drag to pan."
+	update_status()
+
+
+func find_upgrading_building_at(pos:Vector2)->Node2D:
+	for structure in buildings:
+		if is_instance_valid(structure) and structure.team==0 and structure.is_upgrading and Rect2(structure.position-Vector2(26,30),Vector2(52,60)).has_point(pos):return structure
+	return null
+
+func assign_selected_workers_to_upgrade(structure:Node2D)->void:
+	if not is_instance_valid(structure) or not structure.is_upgrading:return
+	var assigned:=0
+	var rejected:=0
+	for worker in selected:
+		if not is_instance_valid(worker) or worker.team!=0:continue
+		if worker.upgrade_target_building==structure:continue
+		if structure.get_upgrade_worker_count()>=8:
+			rejected+=1
+			continue
+		if worker.upgrade_target(structure):
+			assigned+=1
+	if assigned>0:
+		clear_selection()
+		help_label.text="Added %d worker(s) to upgrade — %d/8 workers" % [assigned,structure.get_upgrade_worker_count()]
+	elif rejected>0:
+		help_label.text="Upgrade worker limit reached (8)"
+	else:
+		help_label.text="No new workers assigned — %d/8 workers" % structure.get_upgrade_worker_count()
+
+func find_unfinished_building_at(pos:Vector2)->Node2D:
+	for site in construction_sites:
+		if is_instance_valid(site) and site.team==0 and not site.is_complete and Rect2(site.position-Vector2(26,30),Vector2(52,60)).has_point(pos):return site
+	return null
+
+func cancel_selected_construction()->void:
+	var site=selected_building
+	if not is_instance_valid(site) or site.is_complete or not construction_sites.has(site):
+		help_label.text="Select an unfinished building first"
+		return
+	var cost:Dictionary=building_cost.get(site.building_type,{})
+	for key in cost:
+		resources[key]+=int(floor(float(cost[key])*0.6))
+	# If this is a wall-batch segment, remove it from the queue before
+	# releasing builders so the batch index never points at a cancelled site.
+	var cancelled_wall_batch_index:=-1
+	if site.building_type=="Wall":
+		cancelled_wall_batch_index=wall_build_batch.find(site)
+		if cancelled_wall_batch_index>=0:
+			wall_build_batch.remove_at(cancelled_wall_batch_index)
+	# Release builders assigned to the cancelled site.
+	for unit in units:
+		if is_instance_valid(unit) and unit.build_target_site==site:
+			unit.build_target_site=null
+			unit.moving=false
+			unit.path_pending=false
+			unit.route=PackedVector2Array()
+			unit.route_index=0
+			unit.destination=unit.position
+	# Redirect committed participants when the active segment is cancelled.
+	if cancelled_wall_batch_index>=0 and cancelled_wall_batch_index==wall_batch_index:
+		wall_batch_stall_tracking.clear()
+		if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():
+			wall_build_batch.clear()
+			wall_batch_index=0
+			wall_batch_workers.clear()
+		else:
+			var next_wall_site:Node2D=wall_build_batch[wall_batch_index]
+			wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+			for worker in wall_batch_workers.duplicate():
+				batch_assign_worker(worker,next_wall_site)
+			if wall_batch_workers.is_empty():
+				assign_wall_batch_worker()
+	construction_sites.erase(site)
+	buildings.erase(site)
+	storage_points.erase(site)
+	if is_instance_valid(site):site.queue_free()
+	selected_building=null
+	if is_instance_valid(cancel_build_button):cancel_build_button.visible=false
+	help_label.text="Construction cancelled — 60% of resources refunded"
+	update_status()
+
+func demolish_selected_building()->void:
+	var structure=selected_building
+	if not is_instance_valid(structure) or structure.team!=0 or not structure.is_complete or structure.building_type=="Town Center" or not buildings.has(structure):
+		help_label.text="Select a completed building to demolish"
+		return
+	var cost:Dictionary=building_cost.get(structure.building_type,{})
+	for key in cost:
+		resources[key]+=int(floor(float(cost[key])*0.15))
+	if structure.building_type=="Motivation Center":
+		stop_motivation_effect()
+	elif structure.building_type=="Warehouse":
+		storage_points.erase(structure)
+	if structure.population_bonus>0:
+		population_cap=max(8,population_cap-structure.population_bonus)
+		structure.population_bonus=0
+	if structure.storage_bonus>0:
+		storage_capacity=max(4000,storage_capacity-structure.storage_bonus)
+		structure.storage_bonus=0
+		reduce_resources_to_capacity()
+	if structure.building_type=="Healing Center":
+		release_healing_center_units(structure)
+	if structure.building_type=="Keep":
+		release_keep_units(structure)
+	if structure.is_gate:
+		gate_state_changed(structure)
+	buildings.erase(structure)
+	if structure.building_type=="Wall":
+		update_wall_connection_visuals()
+	if structure.building_type=="Motivation Center":close_motivation_center_window()
+	construction_sites.erase(structure)
+	if is_instance_valid(structure):structure.queue_free()
+	selected_building=null
+	if is_instance_valid(cancel_build_button):cancel_build_button.visible=false
+	if is_instance_valid(demolish_building_button):demolish_building_button.visible=false
+	if is_instance_valid(upgrade_town_center_button):upgrade_town_center_button.visible=false
+	if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=false
+	help_label.text="Building demolished — 15% of resources refunded"
+	update_status()
+
+func is_worker_idle(unit:Node2D)->bool:
+	return is_instance_valid(unit) and unit.team==0 and unit.soldier_data==null and unit.health>0 and not unit.sheltered and not unit.shelter_pending and not unit.moving and not unit.path_pending and unit.target==null and unit.harvest_target_node==null and unit.resume_harvest_node==null and unit.storage_target==null and unit.build_target_site==null and unit.upgrade_target_building==null
+
+func assign_builder_to_site(site:Node2D)->void:
+	var builder:Node2D=null
+	var nearest=INF
+	for unit in units:
+		if is_worker_idle(unit):
+			var d=unit.position.distance_to(site.position)
+			if d<nearest:nearest=d;builder=unit
+	if builder!=null:builder.build_target(site)
+
+func player_unit_died(unit:Node2D)->void:
+	if unit!=null and unit.team==0:
+		population=max(0,population-int(unit.population_cost))
+		if unit.is_general and unit.general_data!=null:
+			general_manager.mark_general_dead(unit.general_data.general_id)
+		update_status()
+
+func enemy_unit_died(unit:Node2D)->void:
+	if unit!=null and unit.team==1:
+		enemy_population=max(0,enemy_population-maxi(1,unit.population_cost))
+
+func player_building_destroyed(b:Node2D)->void:
+	# Buildings destroyed in combat must give back the capacity they provided.
+	if not is_instance_valid(b) or b.team!=0 or not b.is_complete:return
+	if b.population_bonus>0:
+		population_cap=max(8,population_cap-b.population_bonus)
+		b.population_bonus=0
+	if b.storage_bonus>0:
+		storage_capacity=max(4000,storage_capacity-b.storage_bonus)
+		b.storage_bonus=0
+		reduce_resources_to_capacity()
+	storage_points.erase(b)
+	if b.is_gate:
+		gate_state_changed(b)
+	if b.building_type=="Healing Center":
+		release_healing_center_units(b)
+	elif b.building_type=="Wall":
+		update_wall_connection_visuals()
+	update_status()
+
+func upgrade_selected_town_center()->void:
+	var tc=selected_building
+	if not is_instance_valid(tc) or tc.building_type!="Town Center" or tc.town_center_level>=2 or tc.is_upgrading:
+		help_label.text="Town Center is already upgrading or cannot be upgraded"
+		return
+	var cost={"wood":200,"gold":150,"stone":100}
+	for key in cost:
+		if resources.get(key,0)<cost[key]:
+			help_label.text="Town Center upgrade requires 200 wood, 150 gold and 100 stone"
+			return
+	for key in cost:resources[key]-=cost[key]
+	var builder:Node2D=null
+	var nearest=INF
+	for worker in units:
+		if is_worker_idle(worker):
+			var d=worker.position.distance_to(tc.position)
+			if d<nearest:nearest=d;builder=worker
+	if builder==null:
+		for key in cost:resources[key]+=cost[key]
+		help_label.text="No available worker to upgrade Town Center"
+		return
+	tc.begin_upgrade()
+	if not builder.upgrade_target(tc):
+		tc.cancel_upgrade()
+		for key in cost:resources[key]+=cost[key]
+		help_label.text="Could not assign a worker; upgrade cancelled and resources refunded"
+		update_status()
+		return
+	if is_instance_valid(upgrade_town_center_button):upgrade_town_center_button.visible=false
+	help_label.text="Town Center upgrade started — Level 2"
+	update_status()
+
+func find_town_center_level()->int:
+	for b in buildings:
+		if is_instance_valid(b) and b.team==0 and b.building_type=="Town Center":return b.town_center_level
+	return 1
+
+func upgrade_selected_building()->void:
+	var b=selected_building
+	if not is_instance_valid(b) or b.team!=0 or not b.is_complete or b.building_type=="Town Center" or b.is_upgrading or b.building_upgrade_level>=2:
+		help_label.text="Select an eligible completed building"
+		return
+	if b.building_type=="Wall":
+		if get_wall_level()>=2:
+			help_label.text="Walls are already Level 2"
+			return
+		if is_wall_group_upgrading():
+			help_label.text="A wall upgrade is already in progress"
+			return
+	if find_town_center_level()<2:
+		help_label.text="Upgrade Town Center to Level 2 first"
+		return
+	var cost={"wood":120,"gold":80,"stone":60}
+	for key in cost:
+		if resources.get(key,0)<cost[key]:
+			help_label.text="Building upgrade requires 120 wood, 80 gold and 60 stone"
+			return
+	var worker:Node2D=null
+	var nearest=INF
+	for w in units:
+		if is_worker_idle(w):
+			var d=w.position.distance_to(b.position)
+			if d<nearest:nearest=d;worker=w
+	if worker==null:
+		help_label.text="No available worker to upgrade this building"
+		return
+	for key in cost:resources[key]-=cost[key]
+	b.begin_building_upgrade()
+	if not worker.upgrade_target(b):
+		b.cancel_upgrade()
+		for key in cost:resources[key]+=cost[key]
+		help_label.text="Could not assign a worker; upgrade cancelled and resources refunded"
+		update_status()
+		return
+	clear_selection()
+	if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=false
+	help_label.text="Building upgrade started — Level 2"
+	update_status()
+
+
+func fortify_selected_keep(b:Node2D)->void:
+	if not is_instance_valid(b) or b.team!=0 or b.building_type!="Keep" or not b.is_complete:
+		return
+	if b.building_upgrade_level<2:
+		help_label.text="Keep Level 2 required for fortification"
+		return
+	if b.keep_fortified or b.keep_fortifying:
+		help_label.text="Keep is already fortified or fortifying"
+		return
+	var cost={"wood":150,"stone":200,"gold":100}
+	for key in cost:
+		if resources.get(key,0)<cost[key]:
+			help_label.text="Fortification requires 150 wood, 200 stone and 100 gold"
+			return
+	var worker:Node2D=null
+	var nearest=INF
+	for w in units:
+		if is_worker_idle(w):
+			var d=w.position.distance_to(b.position)
+			if d<nearest:nearest=d;worker=w
+	if worker==null:
+		help_label.text="No available worker to fortify the Keep"
+		return
+	for key in cost:resources[key]-=cost[key]
+	b.begin_keep_fortification()
+	if not worker.upgrade_target(b):
+		b.cancel_upgrade()
+		for key in cost:resources[key]+=cost[key]
+		help_label.text="Could not assign a worker; fortification cancelled and resources refunded"
+		update_status()
+		return
+	close_building_action_window()
+	clear_selection()
+	help_label.text="Keep fortification started"
+	update_status()
+
+func building_upgrade_completed(b:Node2D)->void:
+	building_upgrade_levels[b.building_type]=2
+	if b.building_type=="House":
+		population_cap+=3
+		b.population_bonus+=3
+	elif b.building_type=="Warehouse":
+		storage_capacity+=1000
+		b.storage_bonus+=1000
+	elif b.building_type=="Watchtower":
+		b.update_range_indicator_geometry()
+	elif b.building_type=="Guard Tower":
+		b.attack_range+=50.0
+		b.attack_damage+=10
+		b.update_range_indicator_geometry()
+	elif b.building_type=="Barracks":
+		b.max_health+=150
+		b.health+=150
+		b.update_health_bar()
+	elif b.building_type=="Lumber Mill":pass
+	elif b.building_type=="Gold Mine":pass
+	elif b.building_type=="Mill":pass
+	elif b.building_type=="Healing Center":
+		b.update_range_indicator_geometry()
+	elif b.building_type=="Wall":
+		# One upgrade levels up every wall (built or still under construction).
+		upgrade_all_walls_to_level_two()
+		help_label.text="All walls upgraded to Level 2 (+100 HP each)"
+	update_status()
+
+func beacon_ignited(_beacon:Node2D,enemy_count_detected:int)->void:
+	if is_instance_valid(help_label):
+		help_label.text="BEACON LIT: %d enemy unit(s) near — nearby towers and wall weapons fire faster!" % enemy_count_detected
+
+func pour_boiling_oil(wall:Node2D)->void:
+	if not is_instance_valid(wall):return
+	if wall.pour_oil():
+		help_label.text="Boiling oil poured!"
+	else:
+		help_label.text="Boiling oil is recharging"
+	close_building_action_window()
+	open_building_action_window()
+
+func install_wall_attachment(wall:Node2D,kind:String)->void:
+	if not is_instance_valid(wall) or wall.building_type!="Wall" or not wall.is_complete or wall.wall_attachment!="":return
+	var cost:Dictionary=WALL_ATTACHMENT_COSTS.get(kind,{})
+	for key in cost:
+		if resources.get(key,0)<int(cost[key]):
+			help_label.text="Not enough resources for %s" % wall.WALL_ATTACHMENTS[kind]["label"]
+			return
+	for key in cost:resources[key]-=int(cost[key])
+	wall.set_wall_attachment(kind)
+	help_label.text="%s installed" % wall.WALL_ATTACHMENTS[kind]["label"]
+	update_status()
+	close_building_action_window()
+	open_building_action_window()
+
+const WALL_ATTACHMENT_COSTS:={
+	"arrow_slit":{"wood":30,"gold":15},
+	"ballista":{"wood":80,"gold":50,"stone":30},
+	"walkway":{"wood":40,"gold":10},
+	"boiling_oil":{"wood":60,"gold":40,"stone":20}
+}
+
+func watchtower_alert(tower:Node2D, enemy_count_detected:int)->void:
+	if watchtower_alert_cooldown>0.0:
+		return
+	watchtower_alert_cooldown=15.0
+	if is_instance_valid(help_label):
+		help_label.text="WARNING: %d enemy unit(s) detected!" % enemy_count_detected
+
+func building_completed(b:Node2D)->void:
+	construction_sites.erase(b)
+	advance_wall_batch(b)
+	if b.team==0:
+		if b.building_type=="House":
+			var house_bonus:=8 if b.building_upgrade_level>=2 else 5
+			population_cap+=house_bonus
+			b.population_bonus=house_bonus
+		var name_label:Label=b.get_node_or_null("BuildingNameLabel")
+		if is_instance_valid(name_label):
+			name_label.text=b.building_type + (" Level 2" if b.building_upgrade_level>=2 else "")
+		if b.building_type=="Warehouse":
+			var warehouse_bonus:=2000 if b.building_upgrade_level>=2 else 1000
+			storage_capacity+=warehouse_bonus
+			b.storage_bonus=warehouse_bonus
+			if not storage_points.has(b):
+				storage_points.append(b)
+		elif b.building_type=="Guard Tower" and b.building_upgrade_level>=2:
+			b.attack_range+=50.0
+			b.attack_damage+=10
+			b.update_range_indicator_geometry()
+		elif b.building_type=="Barracks" and b.building_upgrade_level>=2:
+			b.max_health+=150
+			b.health+=150
+			b.update_health_bar()
+		elif b.building_type=="Wall" and b.building_upgrade_level>=2:
+			apply_wall_level_two(b)
+	if b.team==0 and b.building_type=="Wall":
+		update_wall_connection_visuals()
+	update_status()
+
+func toggle_pause()->void:
+	game_paused=not game_paused
+	get_tree().paused=game_paused
+	if is_instance_valid(pause_toggle_button):
+		pause_toggle_button.text="Resume" if game_paused else "Pause"
+	if is_instance_valid(help_label):
+		help_label.text="Game paused — press Resume to continue" if game_paused else "Game resumed"
+
+func toggle_fog()->void:
+	if fog==null:return
+	fog.set_enabled(not fog.enabled)
+	fog_button.text="Fog: ON" if fog.enabled else "Fog: OFF"
+	help_label.text="Fog of war enabled — scouts and towers reveal the map" if fog.enabled else "Fog of war disabled"
+
+func toggle_player_auto_attack()->void:
+	player_auto_attack=not player_auto_attack
+	if is_instance_valid(auto_attack_button):
+		auto_attack_button.text="Auto-Attack: ON" if player_auto_attack else "Auto-Attack: OFF"
+	help_label.text="Your idle soldiers will %s enemies in range" % ("attack" if player_auto_attack else "ignore")
+
+func cycle_enemy_difficulty()->void:
+	var order:Array=EnemyAIScript.DIFFICULTY_ORDER
+	enemy_difficulty=order[(order.find(enemy_difficulty)+1)%order.size()]
+	if is_instance_valid(enemy_difficulty_button):
+		enemy_difficulty_button.text="Difficulty: "+enemy_difficulty
+	help_label.text="Enemy difficulty: %s (applies to what the enemy builds and sends from now on)" % enemy_difficulty
+
+func toggle_enemy()->void:
+	enemy_enabled=not enemy_enabled
+	if is_instance_valid(enemy_toggle_button):
+		enemy_toggle_button.text="Enemy: ON" if enemy_enabled else "Enemy: OFF"
+	if not enemy_enabled:
+		enemy_attack_active=false
+		enemy_attack_group.clear()
+		for u in units:
+			if is_instance_valid(u) and u.team==1:
+				u.target=null
+				u.harvest_target_node=null
+				u.storage_target=null
+				u.build_target_site=null
+				u.resume_harvest_node=null
+				u.moving=false
+				u.path_pending=false
+				u.route=PackedVector2Array()
+				u.route_index=0
+				u.destination=u.position
+				u.acquire_timer=999999.0
+	else:
+		for u in units:
+			if is_instance_valid(u) and u.team==1:
+				u.acquire_timer=0.0
+	update_status()
+	help_label.text="Enemy activity disabled for testing" if not enemy_enabled else "Enemy activity enabled"
+
+func update_status() -> void:
+	if status_label:
+		status_label.text="Wood: %d  Food: %d  Gold: %d  Stone: %d\nPopulation: %d/%d  Selected: %d  Enemies: %d\nBuildings: %d  Enemy base: %d  Storage: %d" % [resources.wood,resources.food,resources.gold,resources.stone,population,population_cap,selected.size(),enemy_count(),buildings.size(),enemy_buildings.size(),storage_capacity]
+
+func _process(delta:float) -> void:
+	process_traps(delta)
+	tactic_manager.process(delta)
+	process_pending_shielded_advance(delta)
+	process_pending_pincer_flank(delta)
+	process_pincer_area_queue()
+	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
+	if worker_training_remaining>0.0:
+		worker_training_remaining=max(0.0,worker_training_remaining-delta)
+		if is_instance_valid(recruit_worker_button):
+			recruit_worker_button.text="Training: %ds" % ceili(worker_training_remaining)
+		if worker_training_remaining<=0.0:
+			complete_worker_training()
+	watchtower_alert_cooldown=max(0.0,watchtower_alert_cooldown-delta)
+	if motivation_time_remaining>0.0:
+		var center_exists:=false
+		for building in buildings:
+			if is_instance_valid(building) and building.health>0 and building.team==0 and building.building_type=="Motivation Center" and building.is_complete:
+				center_exists=true
+				break
+		if center_exists:
+			motivation_time_remaining=max(0.0,motivation_time_remaining-delta)
+		else:
+			stop_motivation_effect()
+		if motivation_time_remaining<=0.0:
+			motivation_time_remaining=0.0
+		update_motivation_center_display()
+	if enemy_attack_active:
+		monitor_enemy_attack()
+	if not wall_build_batch.is_empty():
+		prune_wall_batch()
+	if not wall_build_batch.is_empty():
+		monitor_wall_batch_stalled_workers(delta)
+		wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+		if wall_batch_workers.is_empty():
+			assign_wall_batch_worker()
+	units=units.filter(func(u): return is_instance_valid(u) and u.health>0)
+	process_pathfinding_queue()
+	buildings=buildings.filter(func(b): return is_instance_valid(b) and b.health>0)
+	enemy_buildings=enemy_buildings.filter(func(b): return is_instance_valid(b) and b.health>0)
+	selected=selected.filter(func(u): return is_instance_valid(u) and u.health>0)
+	active_shield_units=active_shield_units.filter(func(u): return is_instance_valid(u) and u.health>0)
+	refresh_shield_wall_button()
+	refresh_shielded_advance_button()
+	refresh_siege_tower_buttons()
+	if enemy_enabled:
+		enemy_ai_timer += delta
+		if enemy_ai_timer >= 8.0:
+			enemy_ai_timer = 0.0
+			enemy_ai_step()
+		enemy_attack_timer += delta
+		if enemy_attack_timer >= enemy_attack_cooldown:
+			enemy_attack_timer = 0.0
+			enemy_attack_level = min(enemy_attack_level + 1, 5)
+			enemy_attack_cooldown = EnemyAIScript.attack_cooldown_for(enemy_attack_level,enemy_difficulty)
+			if not enemy_attack_active:
+				begin_enemy_attack()
+	income_timer+=delta
+	if income_timer>=5.0:
+		income_timer=0.0
+		for b in buildings:
+			if b.is_complete and b.building_type=="Farm":
+				deliver_resource("food",int(round(10.0*(1.3 if b.building_upgrade_level>=2 else 1.0))))
+			elif b.is_complete and b.building_type=="Lumber Mill" and b.has_active_production_worker():
+				deliver_resource("wood",get_worker_production_amount(b))
+			elif b.is_complete and b.building_type=="Quarry" and b.has_active_production_worker():
+				deliver_resource("stone",get_worker_production_amount(b))
+			elif b.is_complete and b.building_type=="Gold Mine" and b.has_active_production_worker():
+				deliver_resource("gold",get_worker_production_amount(b))
+			elif b.is_complete and b.building_type=="Mill" and b.has_active_production_worker():
+				deliver_resource("food",get_worker_production_amount(b))
+		update_status()
+	var motion:=Vector2.ZERO
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): motion.x+=1
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): motion.x-=1
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): motion.y+=1
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): motion.y-=1
+	if motion!=Vector2.ZERO:
+		camera_offset+=motion.normalized()*520.0*delta
+		update_view()
+
+func create_enemy_base() -> void:
+	# Visible enemy settlement on the opposite side of the map.
+	create_enemy_building("Enemy Town Center", grid_to_screen(Vector2i(28, 28)))
+	create_enemy_building("Enemy Barracks", grid_to_screen(Vector2i(26, 28)))
+	create_enemy_building("Enemy Farm", grid_to_screen(Vector2i(28, 30)))
+
+func create_enemy_building(building_name:String, pos:Vector2) -> void:
+	var structure:=Node2D.new()
+	structure.set_script(BuildingScript)
+	structure.team=1
+	structure.building_type=building_name
+	structure.max_health=int(EnemyAIScript.CATALOG[building_name]["hp"]) if EnemyAIScript.CATALOG.has(building_name) else 500 if building_name=="Enemy Town Center" else 300
+	structure.health=structure.max_health
+	structure.name=building_name
+	structure.position=pos
+	var shape:=Polygon2D.new()
+	shape.name="Polygon2D"
+	shape.polygon=PackedVector2Array([Vector2(0,-12),Vector2(5,-4),Vector2(13,0),Vector2(5,4),Vector2(0,12),Vector2(-5,4),Vector2(-13,0),Vector2(-5,-4)]) if building_name=="Spike Trap" else PackedVector2Array([Vector2(0,-11),Vector2(20,0),Vector2(0,11),Vector2(-20,0)]) if building_name=="Pit Trap" else PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if building_name=="Enemy Wall" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
+	shape.color=EnemyAIScript.COLORS.get(building_name,Color(0.72,0.24,0.18))
+	structure.add_child(shape)
+	var label:=Label.new()
+	label.text=building_name
+	label.position=Vector2(-42,-44)
+	label.scale=Vector2(0.7,0.7)
+	structure.add_child(label)
+	add_child(structure)
+	enemy_buildings.append(structure)
+	if structure.is_trap():structure.update_trap_visibility()
+
+var enemy_ai:=EnemyAIScript.new()
+
+func enemy_ai_step() -> void:
+	if not enemy_enabled:return
+	enemy_ai.step(self)
+	update_status()
+
+func enemy_has_barracks() -> bool:
+	for b in enemy_buildings:
+		if b.building_type=="Enemy Barracks": return true
+	return false
+
+func begin_enemy_attack() -> void:
+	if not enemy_enabled:return
+	var squad:Array[Node2D]=[]
+	for u in units:
+		if is_instance_valid(u) and u.team==1 and u.health>0:
+			squad.append(u)
+	var required:int=EnemyAIScript.squad_size_for(enemy_attack_level,enemy_difficulty)
+	if squad.size()<required: return
+	enemy_attack_group=squad
+	enemy_attack_active=true
+	enemy_attack_losses=0
+	# Muster at the enemy barracks before advancing as a group.
+	var muster=grid_to_screen(Vector2i(26,28))
+	for i in range(squad.size()): squad[i].move_to(muster+Vector2((i%3)*22,(i/3)*20))
+	await get_tree().create_timer(3.0).timeout
+	if not is_inside_tree() or not enemy_attack_active: return
+	var target_structure:Node2D=EnemyAIScript.pick_attack_target(self)
+	if target_structure!=null:
+		for soldier in enemy_attack_group:
+			if is_instance_valid(soldier) and soldier.health>0: soldier.attack_target(target_structure)
+	else:
+		var fallback=grid_to_screen(Vector2i(12,12))
+		for i in range(enemy_attack_group.size()):
+			var soldier=enemy_attack_group[i]
+			if is_instance_valid(soldier) and soldier.health>0: soldier.move_to(fallback+Vector2((i%3)*24,(i/3)*24))
+
+func monitor_enemy_attack() -> void:
+	if not enemy_enabled:return
+	var living:=0
+	for soldier in enemy_attack_group:
+		if is_instance_valid(soldier) and soldier.health>0: living+=1
+	var initial=enemy_attack_group.size()
+	if initial>0 and living<=initial/2:
+		# Retreat the surviving attack force to its base.
+		var retreat=grid_to_screen(Vector2i(26,28))
+		for i in range(enemy_attack_group.size()):
+			var soldier=enemy_attack_group[i]
+			if is_instance_valid(soldier) and soldier.health>0: soldier.move_to(retreat+Vector2((i%3)*20,(i/3)*20))
+		enemy_attack_active=false
+		enemy_attack_group.clear()
+		return
+	if living==0:
+		enemy_attack_active=false
+		enemy_attack_group.clear()
+
+func request_path(unit:Node2D,to_pos:Vector2) -> void:
+	pathfinder.request_path(unit,to_pos)
+
+
+func gate_state_changed(_gate:Node2D)->void:
+	blocked_cell_cache.clear()
+	blocked_cell_cache_frame=-1
+
+func prepare_gate_for_move(unit:Node2D,_to_pos:Vector2)->void:
+	if is_instance_valid(unit):
+		unit.planned_gate=null
+
+func process_pathfinding_queue() -> void:
+	pathfinder.process_pathfinding_queue()
+
+
+func calculate_wall_cells(start_cell:Vector2i,end_cell:Vector2i) -> Array[Vector2i]:
+	return wall_geometry.calculate_wall_cells(start_cell,end_cell)
+
+
+func world_to_grid(pos:Vector2)->Vector2i:
+	return IsoMathScript.world_to_grid(pos)
+
+
+var blocked_cell_cache:Dictionary={}
+var blocked_cell_cache_frame:=-1
+
+func stamp_blocked_cells(center_pos:Vector2,radius:float) -> void:
+	pathfinder.stamp_blocked_cells(center_pos,radius)
+
+
+func refresh_blocked_cell_cache() -> void:
+	pathfinder.refresh_blocked_cell_cache()
+
+
+func is_cell_blocked(cell:Vector2i,mover:Node2D) -> bool:
+	return pathfinder.is_cell_blocked(cell,mover)
+
+
+func find_path_basic(start_pos:Vector2,end_pos:Vector2,mover:Node2D) -> PackedVector2Array:
+	return pathfinder.find_path_basic(start_pos,end_pos,mover)
+
+
+func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D,reserve_gate:bool=true) -> PackedVector2Array:
+	return pathfinder.find_path(start_pos,end_pos,mover,reserve_gate)
+
+
+func is_route_clear(start_pos:Vector2,points:PackedVector2Array,mover:Node2D) -> bool:
+	return pathfinder.is_route_clear(start_pos,points,mover)
+
+
+const TRENCH_RADIUS:=30.0
+const TRENCH_SPEED_MULTIPLIER:=0.5
+const TRENCH_DAMAGE_PER_SECOND:=4.0
+
+# Returns {"slow":float,"harm_team":int}. A trench slows everyone; only enemies of its owner are hurt.
+# A trench covered by an extended, completed Bridge has no effect.
+func get_terrain_effect(pos:Vector2,unit_team:int)->Dictionary:
+	var effect:={"slow":1.0,"harm":false}
+	for trench in buildings+enemy_buildings:
+		if not is_instance_valid(trench) or trench.health<=0 or trench.building_type!="Trench" or not trench.is_complete:continue
+		if pos.distance_to(trench.position)>=TRENCH_RADIUS:continue
+		var bridged:=false
+		for bridge in buildings+enemy_buildings:
+			if is_instance_valid(bridge) and bridge.health>0 and bridge.building_type=="Bridge" and bridge.is_complete and bridge.bridge_extended and bridge.team==trench.team and pos.distance_to(bridge.position)<TRENCH_RADIUS+4.0:
+				bridged=true
+				break
+		if bridged:continue
+		effect["slow"]=TRENCH_SPEED_MULTIPLIER
+		if trench.team!=unit_team:effect["harm"]=true
+		return effect
+	return effect
+
+var trench_presence_frame:=-1
+var trench_presence:=false
+
+const SPIKE_TRAP_DAMAGE:=60
+const PIT_TRAP_DAMAGE:=35
+const PIT_TRAP_STUN:=3.0
+const TRAP_TRIGGER_RADIUS:=24.0
+const TRAP_DETECTION_TOWER_RANGE:=220.0
+const TRAP_DETECTION_SCOUT_RANGE:=120.0
+var trap_timer:=0.0
+
+func process_traps(delta:float)->void:
+	trap_timer-=delta
+	if trap_timer>0.0:return
+	trap_timer=0.1
+	var traps:Array[Node2D]=[]
+	for structure in buildings+enemy_buildings:
+		if is_instance_valid(structure) and structure.health>0 and structure.is_trap():traps.append(structure)
+	if traps.is_empty():return
+	for trap in traps:
+		# Enemy traps stay hidden until a Watchtower, Guard Tower or Light Cavalry scout is close.
+		if trap.team!=0 and not trap.trap_revealed:
+			for detector in buildings:
+				if is_instance_valid(detector) and detector.health>0 and detector.is_complete and detector.is_tower() and detector.building_type!="Keep" and trap.position.distance_to(detector.position)<=TRAP_DETECTION_TOWER_RANGE:
+					trap.trap_revealed=true
+					break
+			if not trap.trap_revealed:
+				for scout in units:
+					if is_instance_valid(scout) and scout.team==0 and scout.health>0 and scout.soldier_data!=null and scout.soldier_data.unit_id in ["light_cavalry","scout"] and trap.position.distance_to(scout.position)<=(TRAP_DETECTION_SCOUT_RANGE*1.5 if scout.soldier_data.unit_id=="scout" else TRAP_DETECTION_SCOUT_RANGE):
+						trap.trap_revealed=true
+						break
+		trap.update_trap_visibility()
+		if not trap.is_complete:continue
+		for victim in units:
+			if not is_instance_valid(victim) or victim.team==trap.team or victim.health<=0 or victim.sheltered:continue
+			if victim.position.distance_to(trap.position)>TRAP_TRIGGER_RADIUS:continue
+			victim.take_damage(SPIKE_TRAP_DAMAGE if trap.building_type=="Spike Trap" else PIT_TRAP_DAMAGE)
+			if trap.building_type=="Pit Trap" and victim.health>0:victim.stunned_timer=PIT_TRAP_STUN
+			help_label.text="Your %s caught an enemy!" % trap.building_type if trap.team==0 else "A hidden %s caught your unit!" % trap.building_type
+			trap.take_damage(9999)
+			break
+
+func has_trenches()->bool:
+	var frame:=Engine.get_process_frames()
+	if trench_presence_frame!=frame:
+		trench_presence_frame=frame
+		trench_presence=false
+		for b in buildings+enemy_buildings:
+			if is_instance_valid(b) and b.building_type=="Trench":
+				trench_presence=true
+				break
+	return trench_presence
+
+func is_route_point_blocked(pos:Vector2) -> bool:
+	return pathfinder.is_route_point_blocked(pos)
+
+
+func route_length(start_pos:Vector2,points:PackedVector2Array) -> float:
+	return pathfinder.route_length(start_pos,points)
+
+
+func find_gate_crossed_by_route(start_pos:Vector2,points:PackedVector2Array) -> Node2D:
+	return pathfinder.find_gate_crossed_by_route(start_pos,points)
+
+
+func is_unit_position_blocked(pos:Vector2,mover:Node2D,attack_target:Node2D=null) -> bool:
+	return pathfinder.is_unit_position_blocked(pos,mover,attack_target)
+
+func get_motivation_center()->Node2D:
+	for building in buildings:
+		if is_instance_valid(building) and building.team==0 and building.health>0 and building.building_type=="Motivation Center" and building.is_complete:
+			return building
+	return null
+
+func get_motivation_gather_amount(base_amount:int)->int:
+	if motivation_time_remaining<=0.0:
+		return base_amount
+	return int(round(float(base_amount)*motivation_production_multiplier))
+
+func get_worker_production_amount(building:Node2D)->int:
+	var amount:=10.0*(1.3 if building.building_upgrade_level>=2 else 1.0)
+	if motivation_time_remaining>0.0:
+		amount*=motivation_production_multiplier
+	return int(round(amount))
+
+func activate_motivation_effect()->void:
+	var center:=get_motivation_center()
+	if center==null or center!=selected_building:
+		if is_instance_valid(motivation_status_label):
+			motivation_status_label.text="Select the Motivation Center to activate."
+		return
+	if motivation_time_remaining>0.0:
+		return
+	var cost_gold:int=900 if center.building_upgrade_level>=2 else 500
+	var cost_food:int=1000 if center.building_upgrade_level>=2 else 800
+	if resources["gold"]<cost_gold or resources["food"]<cost_food:
+		if is_instance_valid(motivation_status_label):
+			motivation_status_label.text="Not enough resources: need %d Gold and %d Food." % [cost_gold,cost_food]
+		return
+	resources["gold"]=int(resources["gold"])-cost_gold
+	resources["food"]=int(resources["food"])-cost_food
+	motivation_time_remaining=MOTIVATION_DURATION_L2 if center.building_upgrade_level>=2 else MOTIVATION_DURATION_L1
+	motivation_production_multiplier=1.25 if center.building_upgrade_level>=2 else 1.15
+	update_status()
+	update_motivation_center_display()
+
+func stop_motivation_effect()->void:
+	motivation_time_remaining=0.0
+	motivation_production_multiplier=1.0
+	update_motivation_center_display()
+
+func update_motivation_center_display()->void:
+	if not is_instance_valid(motivation_panel):
+		return
+	var center:=get_motivation_center()
+	if center==null:
+		motivation_status_label.text="Motivation Center unavailable."
+		motivation_activate_button.disabled=true
+		if is_instance_valid(motivation_upgrade_button):motivation_upgrade_button.visible=false
+		return
+	if is_instance_valid(motivation_upgrade_button):
+		motivation_upgrade_button.visible=center.building_upgrade_level<2 and not center.is_upgrading and find_town_center_level()>=2
+	if motivation_time_remaining>0.0:
+		var seconds_left:=ceili(motivation_time_remaining)
+		motivation_status_label.text="ACTIVE — %02d:%02d remaining | +%d%% worker production" % [int(seconds_left/60),seconds_left%60,25 if center.building_upgrade_level>=2 else 15]
+		motivation_activate_button.text="Active"
+		motivation_activate_button.disabled=true
+	else:
+		motivation_status_label.text="Inactive — activation costs %d Gold and %d Food." % [900 if center.building_upgrade_level>=2 else 500,1000 if center.building_upgrade_level>=2 else 800]
+		motivation_activate_button.text="Activate"
+		motivation_activate_button.disabled=false
+
+func open_healing_center_window()->void:
+	if is_instance_valid(building_action_panel) or not is_instance_valid(selected_building):return
+	var center:=selected_building
+	building_action_panel=PanelContainer.new()
+	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	building_action_panel.position=Vector2(-190,-155)
+	building_action_panel.size=Vector2(380,390)
+	building_action_panel.custom_minimum_size=Vector2(380,390)
+	building_action_panel.z_index=200
+	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
+	hud.add_child(building_action_panel)
+	var v:=VBoxContainer.new();v.add_theme_constant_override("separation",8);building_action_panel.add_child(v)
+	var title:=Label.new();title.text="HEALING CENTER — LEVEL %d" % center.building_upgrade_level;title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;v.add_child(title)
+	var upgrade:=Button.new();upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone";upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	upgrade.visible=center.is_complete and not center.is_upgrading and center.building_upgrade_level<2 and find_town_center_level()>=2
+	upgrade.pressed.connect(func():close_building_action_window();upgrade_selected_building())
+	v.add_child(upgrade)
+	if center.building_upgrade_level>=2:
+		var medic_button:=Button.new();medic_button.text="Recruit Medic — 50 Food, 40 Gold";medic_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		medic_button.pressed.connect(func():recruit_medic(center))
+		v.add_child(medic_button)
+	var recall:=Button.new();recall.text="Recall Injured Soldiers";recall.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	recall.pressed.connect(func():recall_injured_to_center(center));v.add_child(recall)
+	var release:=Button.new();release.text="Release Soldiers";release.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	release.pressed.connect(func():release_healing_center_units(center));v.add_child(release)
+	var demolish:=Button.new();demolish.text="Demolish (15%)";demolish.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	demolish.pressed.connect(func():close_building_action_window();demolish_selected_building());v.add_child(demolish)
+	var close_button:=Button.new();close_button.text="Close";close_button.pressed.connect(close_building_action_window);v.add_child(close_button)
+
+func recall_injured_to_center(center:Node2D)->void:
+	if not is_instance_valid(center) or not center.is_complete:return
+	var recalled:=0
+	for unit in units:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null or unit.soldier_data.unit_id in ["catapult","battering_ram","siege_tower"] or unit.sheltered or unit.shelter_pending or unit.health>=unit.max_health:continue
+		if unit.position.distance_to(center.position)>180.0:continue
+		unit.target=null;unit.harvest_target_node=null;unit.resume_harvest_node=null;unit.storage_target=null;unit.build_target_site=null;unit.upgrade_target_building=null
+		unit.moving=false;unit.path_pending=false;unit.route=PackedVector2Array();unit.route_index=0
+		unit.shelter_pending=true;unit.shelter_tc=center;unit.destination=center.position;unit.set_route(center.position);unit.moving=true
+		recalled+=1
+	help_label.text="Recall started for %d injured soldiers within range." % recalled if recalled>0 else "No injured soldiers within Healing Center range."
+
+func pay_healing_cost(unit:Node2D,center:Node2D)->bool:
+	if not is_instance_valid(unit) or not is_instance_valid(center) or center.building_type!="Healing Center":return false
+	var missing_ratio:=clampf(float(unit.max_health-unit.health)/float(maxi(1,unit.max_health)),0.0,1.0)
+	var food_cost:=int(ceil(5.0*missing_ratio))
+	var gold_cost:=int(ceil(3.0*missing_ratio))
+	if int(resources.get("food",0))<food_cost or int(resources.get("gold",0))<gold_cost:
+		help_label.text="Not enough resources to treat soldier: %d Food and %d Gold required." % [food_cost,gold_cost]
+		return false
+	resources["food"]-=food_cost
+	resources["gold"]-=gold_cost
+	update_status()
+	return true
+
+func garrison_selected_units(keep:Node2D)->void:
+	if not is_instance_valid(keep) or keep.building_type!="Keep" or keep.team!=0 or not keep.is_complete:return
+	var occupied:=0
+	for unit in units:
+		if is_instance_valid(unit) and unit.team==0 and unit.shelter_tc==keep and (unit.sheltered or unit.shelter_pending):
+			occupied+=1
+	var candidates:Array[Node2D]=[]
+	for unit in selected:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.sheltered or unit.shelter_pending or unit.soldier_data==null:
+			continue
+		if unit.soldier_data.unit_id in ["catapult","battering_ram","siege_tower"]:continue
+		if unit.position.distance_to(keep.position)>180.0:continue
+		candidates.append(unit)
+	var added_count:=0
+	for unit in candidates:
+		if occupied>=8:break
+		unit.clear_production_assignment()
+		unit.harvest_target_node=null
+		unit.resume_harvest_node=null
+		unit.storage_target=null
+		unit.build_target_site=null
+		if is_instance_valid(unit.upgrade_target_building):
+			unit.upgrade_target_building.unregister_upgrade_worker(unit)
+		unit.upgrade_target_building=null
+		unit.target=null
+		unit.moving=false
+		unit.path_pending=false
+		unit.route=PackedVector2Array()
+		unit.route_index=0
+		unit.shelter_pending=true
+		unit.shelter_tc=keep
+		unit.visible=true
+		unit.destination=keep.position
+		unit.set_route(keep.position)
+		unit.moving=true
+		occupied+=1
+		added_count+=1
+	help_label.text="Garrisoned %d soldier(s). Capacity: %d/8." % [added_count,occupied] if added_count>0 else "Select eligible soldiers within 180 of Keep."
+	update_status()
+
+func release_keep_units(keep:Node2D)->void:
+	if not is_instance_valid(keep) or keep.building_type!="Keep":return
+	var released:=0
+	for unit in units:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.shelter_tc!=keep or (not unit.sheltered and not unit.shelter_pending):continue
+		unit.shelter_pending=false
+		unit.shelter_tc=null
+		unit.sheltered=false
+		unit.visible=true
+		var angle:=TAU*float(released)/8.0
+		unit.position=keep.position+Vector2(cos(angle),sin(angle))*78.0
+		unit.moving=false
+		unit.path_pending=false
+		unit.route=PackedVector2Array()
+		unit.route_index=0
+		unit.destination=unit.position
+		unit.target=null
+		unit.harvest_target_node=null
+		unit.resume_harvest_node=null
+		unit.storage_target=null
+		unit.build_target_site=null
+		unit.upgrade_target_building=null
+		released+=1
+	help_label.text="Released %d soldier(s) from Keep." % released if released>0 else "Keep is empty."
+	update_status()
+
+func release_healing_center_units(center:Node2D)->void:
+	if not is_instance_valid(center):return
+	var released:=0
+	for unit in units:
+		if not is_instance_valid(unit) or unit.team!=0 or unit.shelter_tc!=center or (not unit.sheltered and not unit.shelter_pending):continue
+		unit.sheltered=false;unit.shelter_pending=false;unit.shelter_tc=null;unit.visible=true
+		var release_angle:=TAU*float(released)/maxf(1.0,float(units.size()))
+		unit.position=center.position+Vector2(cos(release_angle),sin(release_angle))*72.0
+		unit.moving=false;unit.path_pending=false;unit.route=PackedVector2Array();unit.route_index=0;unit.destination=unit.position
+		released+=1
+	help_label.text="Released %d soldiers from Healing Center." % released if released>0 else "No soldiers inside Healing Center."
+
+func open_building_action_window()->void:
+	if is_instance_valid(building_action_panel) or not is_instance_valid(selected_building):
+		return
+	var b:=selected_building
+	building_action_panel=PanelContainer.new()
+	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	building_action_panel.position=Vector2(-190,-260) if b.building_type=="Generals Hall" else Vector2(-190,-145)
+	building_action_panel.size=Vector2(380,520) if b.building_type=="Generals Hall" else Vector2(380,290)
+	building_action_panel.custom_minimum_size=Vector2(380,520) if b.building_type=="Generals Hall" else Vector2(380,290)
+	building_action_panel.z_index=200
+	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
+	hud.add_child(building_action_panel)
+	var v:=VBoxContainer.new()
+	v.add_theme_constant_override("separation",8)
+	building_action_panel.add_child(v)
+	var title:=Label.new()
+	title.text=b.building_type.to_upper()
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
+	if b.building_type=="Generals Hall":
+		populate_generals_hall(b,v)
+	if b.building_type=="Keep":
+		var garrison_button:=Button.new()
+		garrison_button.text="Garrison Selected Soldiers (8 max)"
+		garrison_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		garrison_button.pressed.connect(func(): garrison_selected_units(b))
+		v.add_child(garrison_button)
+		var release_button:=Button.new()
+		release_button.text="Release Garrison"
+		release_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		release_button.pressed.connect(func(): release_keep_units(b))
+		v.add_child(release_button)
+		var fortify_button:=Button.new()
+		fortify_button.text="Fortify Keep — 150 Wood, 200 Stone, 100 Gold"
+		fortify_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		fortify_button.visible=b.building_upgrade_level>=2 and not b.keep_fortified and not b.keep_fortifying
+		fortify_button.pressed.connect(func(): fortify_selected_keep(b))
+		v.add_child(fortify_button)
+	if b.building_type=="Blacksmith":
+		close_building_action_window()
+		open_blacksmith_window()
+		return
+	if b.building_type=="Barracks":
+		var infantry:=Button.new()
+		infantry.text="Recruit Infantry"
+		infantry.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		infantry.pressed.connect(recruit_soldier)
+		v.add_child(infantry)
+		var heavy:=Button.new()
+		heavy.text="Recruit Heavy Infantry"
+		heavy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		heavy.pressed.connect(recruit_heavy_infantry)
+		v.add_child(heavy)
+		var shield_bearer:=Button.new()
+		shield_bearer.text="Recruit Large Shield Bearer (100 Food, 60 Gold)"
+		shield_bearer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		shield_bearer.pressed.connect(recruit_large_shield_bearer)
+		v.add_child(shield_bearer)
+		var spear:=Button.new()
+		spear.text="Recruit Spearman"
+		spear.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		spear.pressed.connect(recruit_spearman)
+		v.add_child(spear)
+	elif b.building_type=="Stable":
+		var cavalry:=Button.new()
+		cavalry.text="Recruit Cavalry"
+		cavalry.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		cavalry.pressed.connect(recruit_cavalry)
+		v.add_child(cavalry)
+		var light_cavalry:=Button.new()
+		light_cavalry.text="Recruit Light Cavalry (60 Food, 45 Gold)"
+		light_cavalry.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		light_cavalry.pressed.connect(recruit_light_cavalry)
+		v.add_child(light_cavalry)
+		var heavy_cavalry:=Button.new()
+		heavy_cavalry.text="Recruit Heavy Cavalry (100 Food, 90 Gold, 2 Population)"
+		heavy_cavalry.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		heavy_cavalry.pressed.connect(recruit_heavy_cavalry)
+		v.add_child(heavy_cavalry)
+	elif b.building_type=="Siege Workshop":
+		var siege:=Button.new()
+		siege.text="Recruit Catapult"
+		siege.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		siege.text="Recruit Catapult (200 Wood, 100 Gold, 150 Stone)"
+		siege.pressed.connect(recruit_catapult)
+		v.add_child(siege)
+		var ram:=Button.new()
+		ram.text="Recruit Battering Ram (180 Wood, 100 Gold, 100 Stone)"
+		ram.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ram.pressed.connect(recruit_battering_ram)
+		v.add_child(ram)
+		var tower:=Button.new()
+		tower.text="Recruit Siege Tower (250 Wood, 150 Gold, 200 Stone)"
+		tower.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		tower.pressed.connect(recruit_siege_tower)
+		v.add_child(tower)
+	var upgrade:=Button.new()
+	upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
+	upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	upgrade.visible=b.is_complete and not b.is_upgrading and b.building_upgrade_level<2 and find_town_center_level()>=2
+	if b.building_type in ["Archer Tower","Cannon Tower","Beacon Tower"]:
+		upgrade.visible=false
+	if b.is_terrain_work():
+		upgrade.visible=false
+		var terrain_info:=Label.new()
+		terrain_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		if b.is_trap():
+			terrain_info.text="%s — hidden from enemies until detected; triggers once on enemy contact" % b.building_type
+		elif b.building_type=="Trench":
+			terrain_info.text="Trench — slows units 50%% and hurts enemies (%d dmg/s)" % int(TRENCH_DAMAGE_PER_SECOND)
+		else:
+			terrain_info.text="Bridge — %s" % ("Extended: safe crossing for everyone" if b.bridge_extended else "Raised: trench is active")
+		v.add_child(terrain_info)
+		if b.building_type=="Bridge":
+			var bridge_button:=Button.new()
+			bridge_button.text="Raise Bridge" if b.bridge_extended else "Extend Bridge"
+			bridge_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			bridge_button.disabled=not b.is_complete
+			bridge_button.pressed.connect(func():
+				b.set_bridge_extended(not b.bridge_extended)
+				close_building_action_window()
+				open_building_action_window()
+			)
+			v.add_child(bridge_button)
+	if b.building_type=="Wall":
+		var wall_info:=Label.new()
+		wall_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		if b.is_gate:
+			wall_info.text="Gate — %s / %s" % [b.gate_mode.capitalize(), "Open" if b.gate_is_open else "Closed"]
+		else:
+			wall_info.text="Walls: Level %d — %d HP per segment" % [get_wall_level(),WALL_HEALTH_L2 if get_wall_level()>=2 else WALL_HEALTH_L1]
+		v.add_child(wall_info)
+		if b.is_complete:
+			if b.wall_attachment!="":
+				var attachment_label:=Label.new()
+				attachment_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+				attachment_label.text="Fitted: %s" % b.WALL_ATTACHMENTS[b.wall_attachment]["label"]
+				v.add_child(attachment_label)
+				if b.wall_attachment=="boiling_oil":
+					var oil_button:=Button.new()
+					oil_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+					oil_button.disabled=b.oil_cooldown>0.0
+					oil_button.text="Pour Boiling Oil" if b.oil_cooldown<=0.0 else "Recharging: %ds" % int(ceil(b.oil_cooldown))
+					oil_button.pressed.connect(pour_boiling_oil.bind(b))
+					v.add_child(oil_button)
+			elif not b.is_gate:
+				for kind in ["arrow_slit","ballista","walkway","boiling_oil"]:
+					var cost_text:=""
+					for key in WALL_ATTACHMENT_COSTS[kind]:cost_text+="%d %s, " % [WALL_ATTACHMENT_COSTS[kind][key],str(key).capitalize()]
+					var attach_button:=Button.new()
+					attach_button.text="%s — %s" % [b.WALL_ATTACHMENTS[kind]["label"],cost_text.trim_suffix(", ")]
+					attach_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+					attach_button.pressed.connect(install_wall_attachment.bind(b,kind))
+					v.add_child(attach_button)
+		if not b.is_gate:
+			var convert_gate:=Button.new()
+			convert_gate.text="Convert this Wall to Gate"
+			convert_gate.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			convert_gate.disabled=not b.is_complete
+			convert_gate.pressed.connect(func():
+				if b.convert_to_gate():
+					close_building_action_window()
+					open_building_action_window()
+			)
+			v.add_child(convert_gate)
+		else:
+			for gate_mode_option in ["automatic","open","closed"]:
+				var gate_button:=Button.new()
+				gate_button.text="Automatic Mode" if gate_mode_option=="automatic" else "Open (Manual)" if gate_mode_option=="open" else "Close (Manual)"
+				gate_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+				gate_button.disabled=b.gate_mode==gate_mode_option
+				gate_button.pressed.connect(set_gate_mode_from_panel.bind(b,gate_mode_option))
+				v.add_child(gate_button)
+		upgrade.text="Upgrade ALL Walls to Level 2 (+100 HP) — 120 Wood, 80 Gold, 60 Stone"
+		upgrade.visible=upgrade.visible and get_wall_level()<2 and not is_wall_group_upgrading()
+		if get_wall_level()<2 and find_town_center_level()<2:
+			upgrade.visible=true
+			upgrade.disabled=true
+			upgrade.text="Upgrade ALL Walls (L2) — requires Town Center Level 2"
+	upgrade.pressed.connect(func():
+		close_building_action_window()
+		upgrade_selected_building()
+	)
+	v.add_child(upgrade)
+	var demolish:=Button.new()
+	demolish.text="Demolish (15%)"
+	demolish.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	demolish.pressed.connect(func():
+		close_building_action_window()
+		demolish_selected_building()
+	)
+	v.add_child(demolish)
+	var close_button:=Button.new()
+	close_button.text="Close"
+	close_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	close_button.pressed.connect(close_building_action_window)
+	v.add_child(close_button)
+
+func close_building_action_window()->void:
+	if is_instance_valid(building_action_panel):
+		building_action_panel.queue_free()
+	building_action_panel=null
+
+func set_gate_mode_from_panel(gate:Node2D,mode:String)->void:
+	if not is_instance_valid(gate) or not gate.is_gate:
+		return
+	gate.set_gate_mode(mode)
+	close_building_action_window()
+	open_building_action_window()
+
+func open_archery_range_window()->void:
+	if is_instance_valid(archery_panel):
+		return
+	archery_panel=PanelContainer.new()
+	archery_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	archery_panel.position=Vector2(-190,-125)
+	archery_panel.size=Vector2(380,250)
+	archery_panel.custom_minimum_size=Vector2(380,250)
+	archery_panel.z_index=200
+	archery_panel.add_theme_stylebox_override("panel",make_panel_style())
+	hud.add_child(archery_panel)
+	var v:=VBoxContainer.new()
+	v.add_theme_constant_override("separation",10)
+	archery_panel.add_child(v)
+	var title:=Label.new()
+	title.text="ARCHERY RANGE"
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
+	var recruit_button:=Button.new()
+	recruit_button.text="Recruit Archer"
+	recruit_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	recruit_button.pressed.connect(recruit_archer)
+	v.add_child(recruit_button)
+	var crossbow_button:=Button.new()
+	crossbow_button.text="Recruit Crossbowman"
+	crossbow_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	crossbow_button.pressed.connect(recruit_crossbowman)
+	v.add_child(crossbow_button)
+	var upgrade_button:=Button.new()
+	upgrade_button.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
+	upgrade_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	upgrade_button.visible=selected_building.is_complete and not selected_building.is_upgrading and selected_building.building_upgrade_level<2 and find_town_center_level()>=2
+	upgrade_button.pressed.connect(func():
+		close_archery_range_window()
+		upgrade_selected_building()
+	)
+	v.add_child(upgrade_button)
+	var demolish_button:=Button.new()
+	demolish_button.text="Demolish (15%)"
+	demolish_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	demolish_button.pressed.connect(func():
+		close_archery_range_window()
+		demolish_selected_building()
+	)
+	v.add_child(demolish_button)
+	var close_button:=Button.new()
+	close_button.text="Close"
+	close_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	close_button.pressed.connect(close_archery_range_window)
+	v.add_child(close_button)
+
+func close_archery_range_window()->void:
+	if is_instance_valid(archery_panel):
+		archery_panel.queue_free()
+	archery_panel=null
+
+func open_motivation_center_window()->void:
+	if is_instance_valid(motivation_panel):
+		update_motivation_center_display()
+		return
+	motivation_panel=PanelContainer.new()
+	motivation_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	motivation_panel.position=Vector2(-190,-125)
+	motivation_panel.size=Vector2(380,250)
+	motivation_panel.custom_minimum_size=Vector2(380,250)
+	motivation_panel.z_index=200
+	motivation_panel.add_theme_stylebox_override("panel",make_panel_style())
+	hud.add_child(motivation_panel)
+	var v:=VBoxContainer.new()
+	v.add_theme_constant_override("separation",10)
+	motivation_panel.add_child(v)
+	var title:=Label.new()
+	title.text="MOTIVATION CENTER"
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
+	motivation_status_label=Label.new()
+	motivation_status_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	motivation_status_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(motivation_status_label)
+	motivation_activate_button=Button.new()
+	motivation_activate_button.text="Activate"
+	motivation_activate_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	motivation_activate_button.pressed.connect(activate_motivation_effect)
+	v.add_child(motivation_activate_button)
+	motivation_upgrade_button=Button.new()
+	motivation_upgrade_button.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
+	motivation_upgrade_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	motivation_upgrade_button.pressed.connect(func():
+		close_motivation_center_window()
+		upgrade_selected_building()
+	)
+	v.add_child(motivation_upgrade_button)
+	var demolish_button:=Button.new()
+	demolish_button.text="Demolish (15%)"
+	demolish_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	demolish_button.pressed.connect(func():
+		close_motivation_center_window()
+		demolish_selected_building()
+	)
+	v.add_child(demolish_button)
+	var close_button:=Button.new()
+	close_button.text="Close"
+	close_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	close_button.pressed.connect(close_motivation_center_window)
+	v.add_child(close_button)
+	update_motivation_center_display()
+
+func close_motivation_center_window()->void:
+	if is_instance_valid(motivation_panel):
+		motivation_panel.queue_free()
+	motivation_panel=null
+	motivation_status_label=null
+	motivation_activate_button=null
+	motivation_upgrade_button=null
+
+func open_market_window() -> void:
+	market_window.open_market_window()
+
+
+func upgrade_market_from_window() -> void:
+	market_window.upgrade_market_from_window()
+
+
+func close_market_window() -> void:
+	market_window.close_market_window()
+
+
+func market_resource_name(index:int) -> String:
+	return market_window.market_resource_name(index)
+
+
+func adjust_market_amount(delta:int) -> void:
+	market_window.adjust_market_amount(delta)
+
+
+func market_received_amount(sell_type:String,buy_type:String,amount:int) -> int:
+	return market_window.market_received_amount(sell_type,buy_type,amount)
+
+
+func update_market_preview(_value:float) -> void:
+	market_window.update_market_preview(_value)
+
+
+func execute_market_exchange() -> void:
+	market_window.execute_market_exchange()
+
+
