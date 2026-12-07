@@ -13,6 +13,8 @@ var arc_height:float=0.0
 var arc_progress:float=0.0
 var arc_duration:float=0.0
 var arc_start:Vector2=Vector2.ZERO
+var splash_radius:float=0.0
+var splash_factor:float=0.5
 
 func _ready()->void:
 	arc_start=position
@@ -48,31 +50,45 @@ func _process(delta:float)->void:
 		direction=(target.position-position).normalized()
 		rotation=direction.angle()
 		if arc_progress>=1.0:
-			apply_projectile_damage()
+			apply_hit()
 			queue_free()
 		return
 	var offset=target.position-position
 	if offset.length()<=speed*delta+8.0:
 		position=target.position
-		apply_projectile_damage()
+		apply_hit()
 		queue_free()
 		return
 	direction=offset.normalized()
 	position+=direction*speed*delta
 	rotation=direction.angle()
 
-func apply_projectile_damage()->void:
+func apply_hit()->void:
 	if not is_instance_valid(target):
 		return
-	if is_instance_valid(attacker) and attacker_team==0:
-		var parent:=get_parent()
-		if parent!=null and parent.has_method("notify_tactical_attack_hit"):
-			parent.call("notify_tactical_attack_hit",attacker,target)
+	var impact_point:=target.position
+	var hit_parent:=get_parent()
+	if is_instance_valid(attacker) and attacker_team==0 and hit_parent!=null and hit_parent.has_method("notify_tactical_attack_hit"):
+		hit_parent.call("notify_tactical_attack_hit",attacker,target)
 	if target.has_method("is_large_shield_bearer"):
-		target.take_damage(damage, "projectile")
+		target.take_damage(damage,"projectile")
 	else:
 		target.take_damage(damage)
-
+	if splash_radius<=0.0:return
+	var parent:=get_parent()
+	if parent==null:return
+	var splash_damage:=maxi(1,roundi(float(damage)*splash_factor))
+	var all_units=parent.get("units")
+	if all_units!=null:
+		for other in all_units:
+			if is_instance_valid(other) and other!=target and other.health>0 and other.team!=attacker_team and other.position.distance_to(impact_point)<=splash_radius:
+				other.take_damage(splash_damage)
+	if attacker_team==0:
+		var hostile_buildings=parent.get("enemy_buildings")
+		if hostile_buildings!=null:
+			for structure in hostile_buildings:
+				if is_instance_valid(structure) and structure!=target and structure.health>0 and structure.position.distance_to(impact_point)<=splash_radius:
+					structure.take_damage(splash_damage)
 
 func find_shield_interceptor(from_position:Vector2,to_position:Vector2,target_unit:Node2D)->Node2D:
 	if target_unit==null or not is_instance_valid(target_unit):return null

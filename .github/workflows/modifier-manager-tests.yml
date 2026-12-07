@@ -133,4 +133,31 @@ jobs:
       - name: Run Soldier Role IDs tests
         run: godot --headless --path . --script tests/test_soldier_role_ids.gd
 
+      - name: Run Trench tests
+        run: godot --headless --path . --script tests/test_trench.gd
+
+      - name: Run Trap tests
+        run: godot --headless --path . --script tests/test_traps.gd
+
+      - name: Run Tower tests
+        run: godot --headless --path . --script tests/test_towers.gd
+
+      - name: Run Scout tests
+        run: godot --headless --path . --script tests/test_scout.gd
+
+      - name: Run Enemy AI tests
+        run: godot --headless --path . --script tests/test_enemy_ai.gd
+
+      - name: Run Auto-attack tests
+        run: godot --headless --path . --script tests/test_auto_attack.gd
+
+      - name: Run Fog tests
+        run: godot --headless --path . --script tests/test_fog.gd
+
+      - name: Run Command tests
+        run: godot --headless --path . --script tests/test_commands.gd
+
+      - name: Run Minimap tests
+        run: godot --headless --path . --script tests/test_minimap.gd
+
 # This workflow validates all 16 tactic definitions, Shielded Advance and Pincer Flank formation assembly and battlefield event monitor, the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith integration, General foundation, and explicit soldier role IDs.

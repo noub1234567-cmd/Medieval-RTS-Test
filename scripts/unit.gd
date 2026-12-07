@@ -194,6 +194,7 @@ func team_color()->Color:
 		"spearman":return Color(0.2,0.7,0.65) # Teal
 		"crossbowman":return Color(0.95,0.5,0.15) # Orange
 		"large_shield_bearer":return Color(0.45,0.55,0.7) # Steel blue
+		"scout":return Color(0.85,0.85,0.4) # Pale yellow
 		"light_cavalry":return Color(0.9,0.62,0.22) # Amber
 		"heavy_cavalry":return Color(0.55,0.3,0.22) # Dark bronze
 		"battering_ram":return Color(0.38,0.28,0.2) # Timber siege engine
@@ -406,6 +407,9 @@ func move_to(p:Vector2,snap_to_cell:bool=true)->void:
 	if manual_order_parent!=null and manual_order_parent.has_method("notify_volley_focus_manual_order"):
 		manual_order_parent.notify_volley_focus_manual_order(self)
 	formation_group_id=-1
+	auto_engaged=false
+	hold_position=false
+	speed_cap=0.0
 	var movement_parent=get_parent()
 	if movement_parent!=null and movement_parent.has_method("notify_wall_batch_manual_order"):
 		movement_parent.notify_wall_batch_manual_order(self)
@@ -599,6 +603,10 @@ func upgrade_target(site:Node2D)->bool:
 	return true
 
 func attack_target(enemy:Node2D)->void:
+	auto_engaged=false
+	# A unit holding position only fights what is already within weapon reach.
+	if hold_position and is_instance_valid(enemy) and position.distance_to(enemy.position)>attack_range:return
+	speed_cap=0.0
 	if is_general:return
 	if soldier_data!=null and soldier_data.unit_id in ["medic","siege_tower"]:return
 	if soldier_data!=null and soldier_data.unit_id=="battering_ram":
@@ -621,6 +629,48 @@ func attack_target(enemy:Node2D)->void:
 		update_shield_visual()
 	target_path_timer=0.0
 	moving=false
+
+var auto_engaged:=false
+var hold_position:=false
+var speed_cap:=0.0
+var auto_origin:=Vector2.ZERO
+const AUTO_ATTACK_EXCLUDED:=["medic","siege_tower","battering_ram","scout"]
+
+# Idle player soldiers engage enemy units that come within their detection range,
+# then return to where they were standing once the fight is over or drifts too far.
+func can_auto_attack()->bool:
+	if team!=0 or soldier_data==null or is_general or sheltered or shelter_pending or health<=0:return false
+	if soldier_data.unit_id in AUTO_ATTACK_EXCLUDED:return false
+	if moving or path_pending or stunned_timer>0.0:return false
+	if harvest_target_node!=null or storage_target!=null or build_target_site!=null or upgrade_target_building!=null:return false
+	return true
+
+func return_from_auto_engagement()->void:
+	var home:=auto_origin
+	auto_engaged=false
+	target=null
+	move_to(home,false)
+
+func auto_acquire_enemy()->void:
+	var parent=get_parent()
+	if parent==null or parent.get("player_auto_attack")!=true:return
+	if auto_engaged and target==null:
+		return_from_auto_engagement()
+		return
+	if target!=null or not can_auto_attack():return
+	var closest:Node2D=null
+	var nearest:=attack_range if hold_position else detection_range
+	for candidate in parent.units:
+		if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and not candidate.sheltered:
+			var d:=position.distance_to(candidate.position)
+			if d<nearest:
+				nearest=d
+				closest=candidate
+	if closest==null:return
+	var origin:=position
+	attack_target(closest)
+	auto_engaged=not hold_position
+	auto_origin=origin
 
 func acquire_player_target()->void:
 	if sheltered or (soldier_data!=null and soldier_data.unit_id=="medic"):return
@@ -666,8 +716,39 @@ func update_health_bar()->void:
 	health_bar.color=Color(0.2,0.9,0.25) if ratio>0.5 else Color(1,0.65,0.1) if ratio>0.25 else Color(0.95,0.2,0.15)
 
 var shield_refacing_timer:=0.0
+var terrain_check_timer:=0.0
+var stunned_timer:=0.0
+var slow_timer:=0.0
+var slow_factor:=1.0
+var terrain_speed_multiplier:=1.0
+var terrain_harmed:=false
+var terrain_damage_accumulator:=0.0
+
+func update_terrain_effect(delta:float)->void:
+	slow_timer=maxf(0.0,slow_timer-delta)
+	var parent=get_parent()
+	if parent==null or not parent.has_method("get_terrain_effect"):return
+	terrain_check_timer-=delta
+	if terrain_check_timer<=0.0:
+		terrain_check_timer=0.1
+		var effect:Dictionary=parent.get_terrain_effect(position,team) if parent.has_trenches() else {"slow":1.0,"harm":false}
+		terrain_speed_multiplier=float(effect["slow"])
+		terrain_harmed=bool(effect["harm"])
+	if terrain_harmed and not sheltered and health>0:
+		terrain_damage_accumulator+=parent.TRENCH_DAMAGE_PER_SECOND*delta
+		if terrain_damage_accumulator>=1.0:
+			var whole:=int(terrain_damage_accumulator)
+			terrain_damage_accumulator-=float(whole)
+			take_damage(whole)
+	else:
+		terrain_damage_accumulator=0.0
 
 func _process(delta:float)->void:
+	update_terrain_effect(delta)
+	if stunned_timer>0.0:
+		stunned_timer=maxf(0.0,stunned_timer-delta)
+		modulate=Color(1.0,1.0,0.45) if stunned_timer>0.0 else Color.WHITE
+		if stunned_timer>0.0:return
 	# An idle Shield Wall unit keeps turning toward the nearest enemy in range.
 	if shield_wall_active and not moving and not path_pending and not is_instance_valid(target):
 		shield_refacing_timer-=delta
@@ -829,11 +910,18 @@ func _process(delta:float)->void:
 	if team==1 and enemy_active and target==null and acquire_timer<=0.0:
 		acquire_timer=1.5
 		acquire_player_target()
+	elif team==0 and acquire_timer<=0.0 and not volley_focus_managed:
+		acquire_timer=0.8
+		auto_acquire_enemy()
+	if auto_engaged and target!=null and position.distance_to(auto_origin)>detection_range*1.6:
+		return_from_auto_engagement()
 	if not volley_focus_managed and target!=null:
 		if not is_instance_valid(target) or target.health<=0:target=null
 		else:
 			var d=target.position-position
-			if d.length()>attack_range:
+			if hold_position and d.length()>attack_range:
+				target=null
+			elif d.length()>attack_range:
 				var parent=get_parent()
 				target_path_timer-=delta
 				if route.is_empty() or target_path_timer<=0.0:
@@ -954,7 +1042,7 @@ func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
 	if steer.length()>0.01:
 		move_direction=(move_direction+steer*0.5).normalized()
 	var distance_before_move:=position.distance_to(waypoint)
-	var step_length:=minf(speed*delta,direction.length())
+	var step_length:=minf((minf(speed,speed_cap) if speed_cap>0.0 else speed)*terrain_speed_multiplier*(slow_factor if slow_timer>0.0 else 1.0)*delta,direction.length())
 	position+=move_direction*step_length
 	push_out_of_obstacles(parent,move_direction,step_length)
 	if position.distance_to(waypoint)<distance_before_move-0.5:
@@ -1006,7 +1094,7 @@ func push_out_of_obstacles(parent:Node,move_direction:Vector2,step_length:float)
 		if list==null:continue
 		for structure in list:
 			if is_instance_valid(structure) and structure.health>0:
-				if structure.get("is_gate") and structure.get("gate_is_open"):
+				if structure.has_method("is_passable") and structure.is_passable():
 					continue
 				var structure_offset:Vector2=position-structure.position
 				if absf(structure_offset.x)>=BUILDING_COLLISION_RADIUS or absf(structure_offset.y)>=BUILDING_COLLISION_RADIUS:continue
@@ -1048,7 +1136,7 @@ func get_free_destination(p:Vector2)->Vector2:
 			if list==null:continue
 			for structure in list:
 				if not is_instance_valid(structure) or structure.health<=0:continue
-				if structure.get("is_gate") and structure.get("gate_is_open"):
+				if structure.has_method("is_passable") and structure.is_passable():
 					continue
 				var offset:Vector2=p-structure.position
 				var dist:=offset.length()

@@ -8,6 +8,7 @@ const HeavyCavalryData = preload("res://resources/soldiers/heavy_cavalry.tres")
 const LightCavalryData = preload("res://resources/soldiers/light_cavalry.tres")
 const RamData = preload("res://resources/soldiers/battering_ram.tres")
 const TowerData = preload("res://resources/soldiers/siege_tower.tres")
+const ScoutData = preload("res://resources/soldiers/scout.tres")
 
 func expect(condition: bool, message: String) -> bool:
 	if condition:
@@ -32,7 +33,7 @@ func _initialize() -> void:
 		return
 	if not expect(CrossbowmanData.role_ids.has("crossbowman") and CrossbowmanData.role_ids.has("infantry") and CrossbowmanData.role_ids.has("ranged") and CrossbowmanData.role_ids.has("armor_piercing"), "Crossbowman retains all four required roles"):
 		return
-	for data in [CatapultData, CavalryData, CrossbowmanData, ArcherData, HeavyCavalryData, LightCavalryData, RamData, TowerData]:
+	for data in [CatapultData, CavalryData, CrossbowmanData, ArcherData, HeavyCavalryData, LightCavalryData, RamData, TowerData, ScoutData]:
 		if not expect(has_unique_roles(data), data.unit_id + " has no duplicate role IDs"):
 			return
 	if not expect(not CavalryData.role_ids.has("infantry"), "Cavalry is not classified as infantry"):

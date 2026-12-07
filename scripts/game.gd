@@ -5,6 +5,9 @@ const GRID := Vector2i(40, 40)
 const TILE_W := 64.0
 const TILE_H := 32.0
 const UnitScene := preload("res://scenes/unit.tscn")
+const EnemyAIScript := preload("res://scripts/enemy_ai.gd")
+const FogScript := preload("res://scripts/fog_of_war.gd")
+const MinimapScript := preload("res://scripts/minimap.gd")
 const OverlayScene := preload("res://scenes/selection_overlay.tscn")
 const BuildingScript := preload("res://scripts/building.gd")
 const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
@@ -176,6 +179,18 @@ var enemy_attack_level := 0
 var enemy_attack_group: Array[Node2D] = []
 var enemy_attack_active := false
 var enemy_enabled := true
+var enemy_difficulty:="Normal"
+var player_auto_attack:=true
+var formation:="Free"
+const FORMATIONS:=["Free","Line","Column","Box"]
+var hold_button:Button=null
+var formation_button:Button=null
+var rally_setting_building:Node2D=null
+var fog:Node2D=null
+var minimap:Control=null
+var fog_button:Button
+var auto_attack_button:Button
+var enemy_difficulty_button:Button
 var enemy_toggle_button: Button
 var cancel_build_button: Button
 var demolish_building_button: Button
@@ -195,7 +210,7 @@ var resource_nodes: Array[Node2D] = []
 var storage_points: Array[Node2D] = []
 var storage_capacity := 4000
 const ResourceNodeScript := preload("res://scripts/resource_node.gd")
-var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "University": {"wood": 250, "gold": 150, "stone": 150}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}}
+var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "University": {"wood": 250, "gold": 150, "stone": 150}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}, "Trench": {"wood": 20, "gold": 5}, "Bridge": {"wood": 40, "gold": 10}, "Spike Trap": {"wood": 30, "gold": 15}, "Pit Trap": {"wood": 40, "gold": 10}, "Archer Tower": {"wood": 130, "gold": 70}, "Cannon Tower": {"wood": 200, "gold": 140, "stone": 140}, "Beacon Tower": {"wood": 120, "gold": 60, "stone": 40}}
 
 func _ready() -> void:
 	register_general_definitions()
@@ -229,6 +244,10 @@ func _ready() -> void:
 	volley_focus_overlay.set_script(VolleyFocusOverlayScript)
 	volley_focus_overlay.z_index=200
 	add_child(volley_focus_overlay)
+	fog=FogScript.new()
+	fog.name="FogOfWar"
+	add_child(fog)
+	fog.setup(self,GRID,TILE_W,TILE_H)
 	create_hud()
 	update_view()
 	update_status()
@@ -508,6 +527,9 @@ func touch_tap(pos:Vector2)->void:
 	if shielded_advance_target_mode:
 		issue_shielded_advance(pos)
 		return
+	if is_instance_valid(rally_setting_building):
+		finish_setting_rally_point(pos)
+		return
 	if siege_tower_unload_mode:
 		unload_siege_tower_at(pos)
 		return
@@ -635,12 +657,12 @@ func touch_tap(pos:Vector2)->void:
 			open_motivation_center_window();return
 		if structure.building_type=="Archery Range":
 			open_archery_range_window();return
-		if structure.building_type in ["Guard Tower","Watchtower","Keep"]:structure.set_range_visible(true)
+		if structure.is_tower():structure.set_range_visible(true)
 		open_building_action_window();return
 		if is_instance_valid(cancel_build_button):cancel_build_button.visible=false
 		if is_instance_valid(demolish_building_button):demolish_building_button.visible=true
 		if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=(structure.is_complete and not structure.is_upgrading and structure.building_upgrade_level<2 and find_town_center_level()>=2)
-		if structure.building_type in ["Guard Tower","Watchtower","Keep"]:structure.set_range_visible(true)
+		if structure.is_tower():structure.set_range_visible(true)
 		help_label.text="Building selected — demolish or upgrade (Town Center Level 2 unlocks upgrades)";return
 	var unit=find_player_unit_at(pos)
 	if unit!=null:
@@ -812,7 +834,8 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 	frame.position=target.position;frame.z_index=15;add_child(frame);selected_frame=frame
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
-	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button]:
+	if is_instance_valid(minimap) and minimap.get_global_rect().has_point(screen_pos):return true
+	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,volley_focus_button,hold_button,formation_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button]:
 		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
 	return false
 
@@ -1575,7 +1598,102 @@ func process_pending_shielded_advance(delta:float)->void:
 		help_label.text="Shielded Advance cancelled: the formation did not assemble within 30 seconds."
 		disable_shielded_advance()
 
+func apply_rally_point(unit:Node2D,source:Node2D)->void:
+	if is_instance_valid(source) and source.has_rally and is_instance_valid(unit):
+		unit.move_to(source.rally_point,false)
+
+func begin_setting_rally_point(structure:Node2D)->void:
+	rally_setting_building=structure
+	close_building_action_window()
+	help_label.text="Tap the map to set the rally point for new units from this building"
+
+func finish_setting_rally_point(pos:Vector2)->void:
+	var structure:=rally_setting_building
+	rally_setting_building=null
+	if not is_instance_valid(structure):return
+	structure.set_rally_point(pos)
+	help_label.text="Rally point set — new units from this building walk there"
+
+func selected_combat_units()->Array[Node2D]:
+	var result:Array[Node2D]=[]
+	for unit in selected:
+		if is_instance_valid(unit) and unit.team==0 and unit.health>0 and unit.soldier_data!=null and unit.soldier_data.unit_id not in ["siege_tower","battering_ram"]:
+			result.append(unit)
+	return result
+
+func refresh_command_buttons()->void:
+	if not is_instance_valid(hold_button) or not is_instance_valid(formation_button):return
+	var combat:=selected_combat_units()
+	hold_button.visible=not combat.is_empty()
+	formation_button.visible=combat.size()>=2
+	if combat.is_empty():return
+	var all_holding:=true
+	for unit in combat:
+		if not unit.hold_position:
+			all_holding=false
+			break
+	hold_button.text="Release Hold" if all_holding else "Hold Position"
+	formation_button.text="Formation: "+formation
+
+func toggle_selected_hold()->void:
+	var combat:=selected_combat_units()
+	if combat.is_empty():return
+	var enable:=false
+	for unit in combat:
+		if not unit.hold_position:
+			enable=true
+			break
+	for unit in combat:
+		if enable:
+			unit.hold_position=true
+			unit.target=null
+			unit.moving=false
+			unit.auto_engaged=false
+		else:
+			unit.hold_position=false
+	refresh_command_buttons()
+	help_label.text="Holding position: units stay put and only fire at enemies in range" if enable else "Hold released"
+
+func cycle_formation()->void:
+	formation=FORMATIONS[(FORMATIONS.find(formation)+1)%FORMATIONS.size()]
+	refresh_command_buttons()
+	help_label.text="Formation: %s" % formation
+
+# World positions for a group so melee units lead and ranged/support units follow behind.
+func formation_positions(units_in_group:Array[Node2D],target_pos:Vector2,formation_name:String)->Array:
+	var ordered:Array[Node2D]=[]
+	var back:Array[Node2D]=[]
+	var centroid:=Vector2.ZERO
+	for unit in units_in_group:
+		centroid+=unit.position
+		if unit.soldier_data.attack_type=="ranged" or unit.soldier_data.unit_id in ["medic","catapult"]:back.append(unit)
+		else:ordered.append(unit)
+	centroid/=float(units_in_group.size())
+	ordered.append_array(back)
+	var direction:=(target_pos-centroid).normalized()
+	if direction.length()<0.1:direction=Vector2(0.0,1.0)
+	var side:=Vector2(-direction.y,direction.x)
+	var spacing:=44.0
+	var count:=ordered.size()
+	var width:=2 if formation_name=="Column" else clampi(int(ceil(sqrt(float(count)*(2.0 if formation_name=="Line" else 1.0)))),2,10)
+	var result:=[]
+	for i in range(count):
+		var row:=i/width
+		var column:=i%width
+		var offset:=side*(float(column)-float(width-1)*0.5)*spacing-direction*float(row)*spacing
+		result.append([ordered[i],target_pos+offset])
+	return result
+
+func order_formation_move(units_in_group:Array[Node2D],target_pos:Vector2)->void:
+	var slowest:=INF
+	for unit in units_in_group:slowest=minf(slowest,unit.speed)
+	for pair in formation_positions(units_in_group,target_pos,formation):
+		var unit:Node2D=pair[0]
+		unit.move_to(pair[1])
+		unit.speed_cap=slowest
+
 func refresh_shield_wall_button()->void:
+	refresh_command_buttons()
 	if not is_instance_valid(shield_wall_button):return
 	var shield_units:Array[Node2D]=[]
 	for unit in selected:
@@ -1670,7 +1788,7 @@ func begin_siege_tower_unload()->void:
 func siege_tower_crosses_enemy_wall(start_pos:Vector2,end_pos:Vector2)->bool:
 	for structure in enemy_buildings:
 		if not is_instance_valid(structure) or structure.health<=0:continue
-		if structure.building_type!="Wall" and not structure.is_gate:continue
+		if structure.building_type not in ["Wall","Enemy Wall"] and not structure.is_gate:continue
 		if structure.is_gate and structure.gate_is_open:continue
 		var closest:=Geometry2D.get_closest_point_to_segment(structure.position,start_pos,end_pos)
 		if closest.distance_to(structure.position)<38.0:return true
@@ -1763,6 +1881,9 @@ func assign_worker_to_resource_production(worker:Node2D,resource_type:String)->v
 		worker.production_target_building=nearest
 
 func attack_or_move(target_pos:Vector2) -> void:
+	if is_instance_valid(rally_setting_building):
+		finish_setting_rally_point(target_pos)
+		return
 	if selected.is_empty(): return
 	if not active_pincer_flank.is_empty():
 		var controls_formation:=false
@@ -1848,6 +1969,7 @@ func attack_or_move(target_pos:Vector2) -> void:
 		var attackable:=false
 		for soldier in selected:
 			if is_instance_valid(soldier) and soldier.soldier_data!=null and soldier.soldier_data.unit_id!="medic":
+				soldier.hold_position=false
 				soldier.attack_target(enemy)
 				attackable=true
 		if attackable:
@@ -1883,6 +2005,8 @@ func attack_or_move(target_pos:Vector2) -> void:
 		if selected.size()==1:
 			# A single unit should move to the exact point the player clicked.
 			selected[0].move_to(target_pos,false)
+		elif formation!="Free" and selected_combat_units().size()==selected.size():
+			order_formation_move(selected_combat_units(),target_pos)
 		else:
 			# Assign randomized, obstacle-aware arrival positions around the order point.
 			var arrival_slots:=find_random_formation_positions(world_to_grid(target_pos),selected.size())
@@ -1981,6 +2105,11 @@ func create_hud() -> void:
 	recruit_worker_button.custom_minimum_size=Vector2(120,36)
 	recruit_worker_button.pressed.connect(start_worker_training)
 	worker_row.add_child(recruit_worker_button)
+	var scout_button:=Button.new()
+	scout_button.text="Scout (40 Food)"
+	scout_button.custom_minimum_size=Vector2(120,36)
+	scout_button.pressed.connect(recruit_scout)
+	worker_row.add_child(scout_button)
 	var select_idle_button:=Button.new()
 	select_idle_button.text="Select Idle Units"
 	select_idle_button.custom_minimum_size=Vector2(140,36)
@@ -1991,7 +2120,7 @@ func create_hud() -> void:
 	idle_unit_menu.visible=false
 	idle_unit_menu.add_theme_constant_override("separation",2)
 	v.add_child(idle_unit_menu)
-	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Light Cavalry","light_cavalry"],["Heavy Cavalry","heavy_cavalry"],["Medics","medic"],["Catapults","catapult"],["Battering Rams","battering_ram"],["Siege Towers","siege_tower"],["Idle Workers","workers"]]:
+	for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Light Cavalry","light_cavalry"],["Scouts","scout"],["Heavy Cavalry","heavy_cavalry"],["Medics","medic"],["Catapults","catapult"],["Battering Rams","battering_ram"],["Siege Towers","siege_tower"],["Idle Workers","workers"]]:
 		var idle_type_button:=Button.new()
 		idle_type_button.text=entry[0]
 		idle_type_button.custom_minimum_size=Vector2(180,34)
@@ -2027,6 +2156,21 @@ func create_hud() -> void:
 	enemy_toggle_button.custom_minimum_size=Vector2(110,32)
 	enemy_toggle_button.pressed.connect(toggle_enemy)
 	enemy_row.add_child(enemy_toggle_button)
+	enemy_difficulty_button=Button.new()
+	enemy_difficulty_button.text="Difficulty: "+enemy_difficulty
+	enemy_difficulty_button.custom_minimum_size=Vector2(150,32)
+	enemy_difficulty_button.pressed.connect(cycle_enemy_difficulty)
+	enemy_row.add_child(enemy_difficulty_button)
+	auto_attack_button=Button.new()
+	auto_attack_button.text="Auto-Attack: ON"
+	auto_attack_button.custom_minimum_size=Vector2(130,32)
+	auto_attack_button.pressed.connect(toggle_player_auto_attack)
+	enemy_row.add_child(auto_attack_button)
+	fog_button=Button.new()
+	fog_button.text="Fog: ON"
+	fog_button.custom_minimum_size=Vector2(90,32)
+	fog_button.pressed.connect(toggle_fog)
+	enemy_row.add_child(fog_button)
 	cancel_build_button=Button.new()
 	cancel_build_button.text="Cancel Build (60%)"
 	cancel_build_button.custom_minimum_size=Vector2(180,44)
@@ -2155,6 +2299,48 @@ func create_hud() -> void:
 	shield_wall_button.z_index=100
 	shield_wall_button.visible=false
 	shield_wall_button.pressed.connect(toggle_selected_shield_wall)
+	minimap=Control.new()
+	minimap.set_script(MinimapScript)
+	minimap.anchor_left=0.0
+	minimap.anchor_right=0.0
+	minimap.anchor_top=1.0
+	minimap.anchor_bottom=1.0
+	minimap.offset_left=8.0
+	minimap.offset_right=228.0
+	minimap.offset_top=-118.0
+	minimap.offset_bottom=-8.0
+	hud.add_child(minimap)
+	minimap.setup(self)
+	hold_button=Button.new()
+	hold_button.text="Hold Position"
+	hold_button.custom_minimum_size=Vector2(176,44)
+	hold_button.anchor_left=1.0
+	hold_button.anchor_right=1.0
+	hold_button.anchor_top=1.0
+	hold_button.anchor_bottom=1.0
+	hold_button.offset_left=-184.0
+	hold_button.offset_right=-8.0
+	hold_button.offset_top=-112.0
+	hold_button.offset_bottom=-62.0
+	hold_button.z_index=100
+	hold_button.visible=false
+	hold_button.pressed.connect(toggle_selected_hold)
+	hud.add_child(hold_button)
+	formation_button=Button.new()
+	formation_button.text="Formation: Free"
+	formation_button.custom_minimum_size=Vector2(176,44)
+	formation_button.anchor_left=1.0
+	formation_button.anchor_right=1.0
+	formation_button.anchor_top=1.0
+	formation_button.anchor_bottom=1.0
+	formation_button.offset_left=-184.0
+	formation_button.offset_right=-8.0
+	formation_button.offset_top=-166.0
+	formation_button.offset_bottom=-116.0
+	formation_button.z_index=100
+	formation_button.visible=false
+	formation_button.pressed.connect(cycle_formation)
+	hud.add_child(formation_button)
 	hud.add_child(shield_wall_button)
 	siege_tower_load_button=Button.new()
 	siege_tower_load_button.text="Load Selected Infantry"
@@ -2219,7 +2405,7 @@ func show_building_category(category:String)->void:
 	if category=="economy":
 		names=["Farm","House","Wall","Store","Lumber","Quarry","Gold","Mill","Market","Motivation"]
 	elif category=="military":
-		names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith","Keep","Generals Hall"]
+		names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith","Keep","Generals Hall","Trench","Bridge","Spike Trap","Pit Trap","Archers","Cannon","Beacon"]
 	else:
 		names=["Healing Center","University"]
 	for i in range(0,names.size(),2):
@@ -2240,7 +2426,7 @@ func show_building_category(category:String)->void:
 	building_category_panel.add_child(back)
 
 func resolve_building_name(display_name:String)->String:
-	return {"Tower":"Guard Tower","Store":"Warehouse","Lumber":"Lumber Mill","Gold":"Gold Mine","Motivation":"Motivation Center","Archery":"Archery Range","Siege":"Siege Workshop"}.get(display_name,display_name)
+	return {"Tower":"Guard Tower","Store":"Warehouse","Lumber":"Lumber Mill","Gold":"Gold Mine","Motivation":"Motivation Center","Archery":"Archery Range","Siege":"Siege Workshop","Archers":"Archer Tower","Cannon":"Cannon Tower","Beacon":"Beacon Tower"}.get(display_name,display_name)
 
 func close_building_category()->void:
 	current_building_category=""
@@ -2276,6 +2462,19 @@ func make_panel_style() -> StyleBoxFlat:
 	s.content_margin_bottom=4
 	return s
 
+# Production uses the building the player selected when it matches the required type;
+# otherwise it falls back to the first matching player building.
+func find_production_building(building_type:String,require_complete:bool=true)->Node2D:
+	var chosen:=selected_building
+	if is_instance_valid(chosen) and chosen.team==0 and chosen.building_type==building_type and chosen.health>0 and (chosen.is_complete or not require_complete):
+		return chosen
+	for b in buildings:
+		if is_instance_valid(b) and b.team==0 and b.building_type==building_type and b.health>0 and (b.is_complete or not require_complete):
+			return b
+	return null
+
+var worker_training_center:Node2D=null
+
 func start_worker_training()->void:
 	if worker_training_remaining>0.0:
 		return
@@ -2285,14 +2484,11 @@ func start_worker_training()->void:
 	if resources.food<50:
 		help_label.text="Worker recruitment costs 50 Food"
 		return
-	var tc:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Town Center" and b.health>0:
-			tc=b
-			break
+	var tc:Node2D=find_production_building("Town Center",false)
 	if tc==null:
 		help_label.text="Town Center unavailable"
 		return
+	worker_training_center=tc
 	resources.food-=50
 	worker_training_remaining=WORKER_TRAINING_TIME
 	if is_instance_valid(recruit_worker_button):
@@ -2302,11 +2498,10 @@ func start_worker_training()->void:
 	update_status()
 
 func complete_worker_training()->void:
-	var tc:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Town Center" and b.health>0:
-			tc=b
-			break
+	var tc:Node2D=worker_training_center
+	if not is_instance_valid(tc) or tc.health<=0:
+		tc=find_production_building("Town Center",false)
+	worker_training_center=null
 	if tc==null:
 		help_label.text="Worker training cancelled — Town Center destroyed"
 		worker_training_remaining=0.0
@@ -2337,6 +2532,7 @@ const CATAPULT_DATA:Resource=preload("res://resources/soldiers/catapult.tres")
 const BATTERING_RAM_DATA:Resource=preload("res://resources/soldiers/battering_ram.tres")
 const SIEGE_TOWER_DATA:Resource=preload("res://resources/soldiers/siege_tower.tres")
 const MEDIC_DATA:Resource=preload("res://resources/soldiers/medic.tres")
+const SCOUT_DATA:Resource=preload("res://resources/soldiers/scout.tres")
 const SPEARMAN_DATA:Resource=preload("res://resources/soldiers/spearman.tres")
 const CROSSBOWMAN_DATA:Resource=preload("res://resources/soldiers/crossbowman.tres")
 const LARGE_SHIELD_BEARER_DATA:Resource=preload("res://resources/soldiers/large_shield_bearer.tres")
@@ -2476,11 +2672,7 @@ func open_blacksmith_window()->void:
 
 func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_group:String, label:String)->void:
 	if data==null:return
-	var source_building:Node2D=null
-	for building in buildings:
-		if is_instance_valid(building) and building.team==0 and building.building_type==required_building_type and building.is_complete and building.health>0:
-			source_building=building
-			break
+	var source_building:Node2D=find_production_building(required_building_type)
 	if source_building==null:
 		help_label.text="Build and complete a %s first" % required_building_type
 		return
@@ -2499,6 +2691,7 @@ func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_
 	unit.apply_soldier_data(data)
 	unit.position=find_spawn_position(source_building.position)
 	units.append(unit)
+	apply_rally_point(unit,source_building)
 	if blacksmith_group!="":apply_blacksmith_bonuses(unit,blacksmith_group)
 	update_status()
 	help_label.text="%s recruited!" % label
@@ -2574,6 +2767,9 @@ func populate_generals_hall(hall:Node2D,container:VBoxContainer)->void:
 		specialization.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 		list.add_child(specialization)
 
+func recruit_scout()->void:
+	recruit_data_unit(SCOUT_DATA,"Town Center","","Scout")
+
 func recruit_spearman()->void:
 	recruit_data_unit(SPEARMAN_DATA,"Barracks","barracks","Spearman")
 
@@ -2602,15 +2798,14 @@ func recruit_medic(center:Node2D)->void:
 	medic.apply_soldier_data(MEDIC_DATA)
 	medic.position=find_spawn_position(center.position)
 	units.append(medic)
+	apply_rally_point(medic,center)
 	update_status()
 	help_label.text="Medic recruited!"
 
 func recruit_soldier() -> void:
 	var data:Resource=LIGHT_INFANTRY_DATA
-	var has_barracks:=false
-	for b in buildings:
-		if b.building_type=="Barracks" and b.is_complete and b.health>0: has_barracks=true
-	if not has_barracks:
+	var barracks:Node2D=find_production_building("Barracks")
+	if barracks==null:
 		help_label.text="Build a Barracks first"
 		return
 	if population>=population_cap:
@@ -2626,22 +2821,16 @@ func recruit_soldier() -> void:
 	add_child(soldier)
 	soldier.set_team(0)
 	soldier.apply_soldier_data(data)
-	var barracks:Node2D=buildings.filter(func(b): return b.building_type=="Barracks" and b.is_complete and b.health>0)[0]
 	soldier.position=find_spawn_position(barracks.position)
 	units.append(soldier)
+	apply_rally_point(soldier,barracks)
 	apply_blacksmith_bonuses(soldier,"barracks")
 	update_status()
 	help_label.text="Soldier recruited!"
 
 func recruit_archer() -> void:
-	var has_archery_range:=false
-	var archery_range:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Archery Range" and b.is_complete and b.health>0:
-			has_archery_range=true
-			archery_range=b
-			break
-	if not has_archery_range:
+	var archery_range:Node2D=find_production_building("Archery Range")
+	if archery_range==null:
 		help_label.text="Build and complete an Archery Range first"
 		return
 	if population+ARCHER_DATA.population_cost>population_cap:
@@ -2659,16 +2848,13 @@ func recruit_archer() -> void:
 	archer.apply_soldier_data(ARCHER_DATA)
 	archer.position=find_spawn_position(archery_range.position)
 	units.append(archer)
+	apply_rally_point(archer,archery_range)
 	apply_blacksmith_bonuses(archer,"archery")
 	update_status()
 	help_label.text="Archer recruited!"
 
 func recruit_cavalry() -> void:
-	var stable:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Stable" and b.is_complete and b.health>0:
-			stable=b
-			break
+	var stable:Node2D=find_production_building("Stable")
 	if stable==null:
 		help_label.text="Build and complete a Stable first"
 		return
@@ -2687,6 +2873,7 @@ func recruit_cavalry() -> void:
 	cavalry.apply_soldier_data(CAVALRY_DATA)
 	cavalry.position=find_spawn_position(stable.position)
 	units.append(cavalry)
+	apply_rally_point(cavalry,stable)
 	apply_blacksmith_bonuses(cavalry,"stable")
 	update_status()
 	help_label.text="Cavalry recruited!"
@@ -2698,11 +2885,7 @@ func recruit_heavy_cavalry()->void:
 	recruit_data_unit(HEAVY_CAVALRY_DATA,"Stable","stable","Heavy Cavalry")
 
 func recruit_heavy_infantry() -> void:
-	var barracks:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Barracks" and b.is_complete and b.health>0:
-			barracks=b
-			break
+	var barracks:Node2D=find_production_building("Barracks")
 	if barracks==null:
 		help_label.text="Build and complete a Barracks first"
 		return
@@ -2721,6 +2904,7 @@ func recruit_heavy_infantry() -> void:
 	heavy_infantry.apply_soldier_data(HEAVY_INFANTRY_DATA)
 	heavy_infantry.position=find_spawn_position(barracks.position)
 	units.append(heavy_infantry)
+	apply_rally_point(heavy_infantry,barracks)
 	apply_blacksmith_bonuses(heavy_infantry,"barracks")
 	update_status()
 	help_label.text="Heavy Infantry recruited!"
@@ -2735,11 +2919,7 @@ func recruit_siege_tower() -> void:
 	recruit_siege_unit(SIEGE_TOWER_DATA,250,150,200,"Siege Tower")
 
 func recruit_siege_unit(data:Resource,wood_cost:int,gold_cost:int,stone_cost:int,unit_name:String)->void:
-	var workshop:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.team==0 and b.building_type=="Siege Workshop" and b.is_complete and b.health>0:
-			workshop=b
-			break
+	var workshop:Node2D=find_production_building("Siege Workshop")
 	if workshop==null:
 		help_label.text="Build and complete a Siege Workshop first"
 		return
@@ -2759,6 +2939,7 @@ func recruit_siege_unit(data:Resource,wood_cost:int,gold_cost:int,stone_cost:int
 	siege_unit.apply_soldier_data(data)
 	siege_unit.position=find_spawn_position(workshop.position)
 	units.append(siege_unit)
+	apply_rally_point(siege_unit,workshop)
 	update_status()
 	help_label.text=unit_name+" recruited!"
 
@@ -2831,8 +3012,22 @@ func is_building_placement_valid(pos:Vector2)->bool:
 	var cell=world_to_grid(pos)
 	if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return false
 	# Keep existing building spacing rules.
+	var placing_terrain_work:=pending_building=="Trench" or pending_building=="Bridge"
 	for existing in buildings+enemy_buildings:
-		if is_instance_valid(existing) and existing.health>0 and pos.distance_to(existing.position)<54.0:return false
+		if not is_instance_valid(existing) or existing.health<=0:continue
+		if placing_terrain_work:
+			# Terrain works only conflict with solid buildings and with their own kind.
+			var min_gap:=54.0 if not existing.is_passable() and not existing.is_terrain_work() else 28.0 if existing.building_type==pending_building or (existing.is_trap() and pending_building in ["Spike Trap","Pit Trap"]) else 0.0
+			if pos.distance_to(existing.position)<min_gap:return false
+		elif pos.distance_to(existing.position)<54.0 and not existing.is_terrain_work():return false
+		elif existing.is_terrain_work() and pos.distance_to(existing.position)<30.0:return false
+	if pending_building=="Bridge":
+		var spans_trench:=false
+		for existing in buildings:
+			if is_instance_valid(existing) and existing.health>0 and existing.building_type=="Trench" and pos.distance_to(existing.position)<=30.0:
+				spans_trench=true
+				break
+		if not spans_trench:return false
 	# Avoid woodland and all live resource deposits.
 	for tree_pos in tree_positions:
 		if pos.distance_to(tree_pos)<48.0:return false
@@ -3549,7 +3744,7 @@ func place_building(pos:Vector2) -> void:
 	var structure:=Node2D.new()
 	structure.set_script(BuildingScript)
 	structure.team=0
-	structure.max_health=1200 if pending_building=="Keep" else 500 if pending_building=="Guard Tower" else 200 if pending_building=="Wall" else 300
+	structure.max_health=40 if pending_building in ["Spike Trap","Pit Trap"] else 150 if pending_building in ["Trench","Bridge"] else 1200 if pending_building=="Keep" else 450 if pending_building=="Archer Tower" else 600 if pending_building=="Cannon Tower" else 350 if pending_building=="Beacon Tower" else 500 if pending_building=="Guard Tower" else 200 if pending_building=="Wall" else 300
 	structure.health=structure.max_health
 	structure.building_type=pending_building
 	structure.building_upgrade_level=int(building_upgrade_levels.get(pending_building,1))
@@ -3558,9 +3753,11 @@ func place_building(pos:Vector2) -> void:
 	structure.position=pos
 	var shape:=Polygon2D.new()
 	shape.name="Polygon2D"
-	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if pending_building=="Wall" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
-	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36),"Generals Hall":Color(0.62,0.48,0.72),"University":Color(0.38,0.58,0.72)}.get(pending_building,Color(0.5,0.5,0.5))
+	shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if pending_building=="Wall" else PackedVector2Array([Vector2(0,-15),Vector2(30,0),Vector2(0,15),Vector2(-30,0)]) if pending_building=="Trench" else PackedVector2Array([Vector2(-26,-10),Vector2(26,-10),Vector2(26,10),Vector2(-26,10)]) if pending_building=="Bridge" else PackedVector2Array([Vector2(0,-12),Vector2(5,-4),Vector2(13,0),Vector2(5,4),Vector2(0,12),Vector2(-5,4),Vector2(-13,0),Vector2(-5,-4)]) if pending_building=="Spike Trap" else PackedVector2Array([Vector2(0,-11),Vector2(20,0),Vector2(0,11),Vector2(-20,0)]) if pending_building=="Pit Trap" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
+	shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36),"Generals Hall":Color(0.62,0.48,0.72),"University":Color(0.38,0.58,0.72),"Trench":Color(0.22,0.15,0.09),"Bridge":Color(0.62,0.45,0.25),"Spike Trap":Color(0.5,0.5,0.55),"Pit Trap":Color(0.28,0.2,0.12),"Archer Tower":Color(0.3,0.6,0.35),"Cannon Tower":Color(0.35,0.35,0.4),"Beacon Tower":Color(0.8,0.45,0.2)}.get(pending_building,Color(0.5,0.5,0.5))
 	structure.add_child(shape)
+	if pending_building=="Trench" or structure.is_trap():structure.z_index=-1
+	if structure.is_trap():structure.modulate.a=0.7
 	var label:=Label.new()
 	label.name="BuildingNameLabel"
 	label.text=pending_building
@@ -3719,7 +3916,7 @@ func player_unit_died(unit:Node2D)->void:
 
 func enemy_unit_died(unit:Node2D)->void:
 	if unit!=null and unit.team==1:
-		enemy_population=max(0,enemy_population-1)
+		enemy_population=max(0,enemy_population-maxi(1,unit.population_cost))
 
 func player_building_destroyed(b:Node2D)->void:
 	# Buildings destroyed in combat must give back the capacity they provided.
@@ -3885,6 +4082,40 @@ func building_upgrade_completed(b:Node2D)->void:
 		help_label.text="All walls upgraded to Level 2 (+100 HP each)"
 	update_status()
 
+func beacon_ignited(_beacon:Node2D,enemy_count_detected:int)->void:
+	if is_instance_valid(help_label):
+		help_label.text="BEACON LIT: %d enemy unit(s) near — nearby towers and wall weapons fire faster!" % enemy_count_detected
+
+func pour_boiling_oil(wall:Node2D)->void:
+	if not is_instance_valid(wall):return
+	if wall.pour_oil():
+		help_label.text="Boiling oil poured!"
+	else:
+		help_label.text="Boiling oil is recharging"
+	close_building_action_window()
+	open_building_action_window()
+
+func install_wall_attachment(wall:Node2D,kind:String)->void:
+	if not is_instance_valid(wall) or wall.building_type!="Wall" or not wall.is_complete or wall.wall_attachment!="":return
+	var cost:Dictionary=WALL_ATTACHMENT_COSTS.get(kind,{})
+	for key in cost:
+		if resources.get(key,0)<int(cost[key]):
+			help_label.text="Not enough resources for %s" % wall.WALL_ATTACHMENTS[kind]["label"]
+			return
+	for key in cost:resources[key]-=int(cost[key])
+	wall.set_wall_attachment(kind)
+	help_label.text="%s installed" % wall.WALL_ATTACHMENTS[kind]["label"]
+	update_status()
+	close_building_action_window()
+	open_building_action_window()
+
+const WALL_ATTACHMENT_COSTS:={
+	"arrow_slit":{"wood":30,"gold":15},
+	"ballista":{"wood":80,"gold":50,"stone":30},
+	"walkway":{"wood":40,"gold":10},
+	"boiling_oil":{"wood":60,"gold":40,"stone":20}
+}
+
 func watchtower_alert(tower:Node2D, enemy_count_detected:int)->void:
 	if watchtower_alert_cooldown>0.0:
 		return
@@ -3931,6 +4162,25 @@ func toggle_pause()->void:
 	if is_instance_valid(help_label):
 		help_label.text="Game paused — press Resume to continue" if game_paused else "Game resumed"
 
+func toggle_fog()->void:
+	if fog==null:return
+	fog.set_enabled(not fog.enabled)
+	fog_button.text="Fog: ON" if fog.enabled else "Fog: OFF"
+	help_label.text="Fog of war enabled — scouts and towers reveal the map" if fog.enabled else "Fog of war disabled"
+
+func toggle_player_auto_attack()->void:
+	player_auto_attack=not player_auto_attack
+	if is_instance_valid(auto_attack_button):
+		auto_attack_button.text="Auto-Attack: ON" if player_auto_attack else "Auto-Attack: OFF"
+	help_label.text="Your idle soldiers will %s enemies in range" % ("attack" if player_auto_attack else "ignore")
+
+func cycle_enemy_difficulty()->void:
+	var order:Array=EnemyAIScript.DIFFICULTY_ORDER
+	enemy_difficulty=order[(order.find(enemy_difficulty)+1)%order.size()]
+	if is_instance_valid(enemy_difficulty_button):
+		enemy_difficulty_button.text="Difficulty: "+enemy_difficulty
+	help_label.text="Enemy difficulty: %s (applies to what the enemy builds and sends from now on)" % enemy_difficulty
+
 func toggle_enemy()->void:
 	enemy_enabled=not enemy_enabled
 	if is_instance_valid(enemy_toggle_button):
@@ -3968,6 +4218,7 @@ func _process(delta:float) -> void:
 	process_pending_volley_focus(delta)
 	process_pending_pincer_flank(delta)
 	process_pincer_area_queue()
+	process_traps(delta)
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:
 		worker_training_remaining=max(0.0,worker_training_remaining-delta)
@@ -4017,7 +4268,7 @@ func _process(delta:float) -> void:
 		if enemy_attack_timer >= enemy_attack_cooldown:
 			enemy_attack_timer = 0.0
 			enemy_attack_level = min(enemy_attack_level + 1, 5)
-			enemy_attack_cooldown = max(20.0, 42.0 - enemy_attack_level * 4.0)
+			enemy_attack_cooldown = EnemyAIScript.attack_cooldown_for(enemy_attack_level,enemy_difficulty)
 			if not enemy_attack_active:
 				begin_enemy_attack()
 	income_timer+=delta
@@ -4055,14 +4306,14 @@ func create_enemy_building(building_name:String, pos:Vector2) -> void:
 	structure.set_script(BuildingScript)
 	structure.team=1
 	structure.building_type=building_name
-	structure.max_health=500 if building_name=="Enemy Town Center" else 300
+	structure.max_health=int(EnemyAIScript.CATALOG[building_name]["hp"]) if EnemyAIScript.CATALOG.has(building_name) else 500 if building_name=="Enemy Town Center" else 300
 	structure.health=structure.max_health
 	structure.name=building_name
 	structure.position=pos
 	var shape:=Polygon2D.new()
 	shape.name="Polygon2D"
-	shape.polygon=PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
-	shape.color=Color(0.72,0.24,0.18)
+	shape.polygon=PackedVector2Array([Vector2(0,-12),Vector2(5,-4),Vector2(13,0),Vector2(5,4),Vector2(0,12),Vector2(-5,4),Vector2(-13,0),Vector2(-5,-4)]) if building_name=="Spike Trap" else PackedVector2Array([Vector2(0,-11),Vector2(20,0),Vector2(0,11),Vector2(-20,0)]) if building_name=="Pit Trap" else PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if building_name=="Enemy Wall" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
+	shape.color=EnemyAIScript.COLORS.get(building_name,Color(0.72,0.24,0.18))
 	structure.add_child(shape)
 	var label:=Label.new()
 	label.text=building_name
@@ -4071,35 +4322,13 @@ func create_enemy_building(building_name:String, pos:Vector2) -> void:
 	structure.add_child(label)
 	add_child(structure)
 	enemy_buildings.append(structure)
+	if structure.is_trap():structure.update_trap_visibility()
+
+var enemy_ai:=EnemyAIScript.new()
 
 func enemy_ai_step() -> void:
 	if not enemy_enabled:return
-	# Basic resource gathering, expansion, and periodic recruitment.
-	enemy_resources.food+=18
-	enemy_resources.gold+=8
-	enemy_resources.wood+=12
-	if enemy_buildings.size()<5 and enemy_resources.wood>=100 and enemy_resources.gold>=40:
-		enemy_resources.wood-=100
-		enemy_resources.gold-=40
-		create_enemy_building("Enemy Farm", grid_to_screen(Vector2i(27+enemy_buildings.size()%3,30+enemy_buildings.size()/3)))
-	if enemy_population_cap<14 and enemy_resources.wood>=100 and enemy_resources.gold>=50:
-		enemy_resources.wood-=100
-		enemy_resources.gold-=50
-		enemy_population_cap+=4
-		create_enemy_building("Enemy House",grid_to_screen(Vector2i(30,26+enemy_buildings.size()%4)))
-	if enemy_population<enemy_population_cap and enemy_resources.food>=45 and enemy_resources.gold>=20 and enemy_has_barracks():
-		enemy_resources.food-=45
-		enemy_resources.gold-=20
-		enemy_population+=1
-		var soldier:Node2D=UnitScene.instantiate()
-		add_child(soldier)
-		soldier.set_team(1)
-		soldier.position=grid_to_screen(Vector2i(25,27))+Vector2(20*enemy_population%60,16)
-		units.append(soldier)
-		if enemy_population>=10 and enemy_buildings.size()<7 and enemy_resources.wood>=150 and enemy_resources.gold>=70:
-			enemy_resources.wood-=150
-			enemy_resources.gold-=70
-			create_enemy_building("Enemy Barracks",grid_to_screen(Vector2i(30,29)))
+	enemy_ai.step(self)
 	update_status()
 
 func enemy_has_barracks() -> bool:
@@ -4113,7 +4342,7 @@ func begin_enemy_attack() -> void:
 	for u in units:
 		if is_instance_valid(u) and u.team==1 and u.health>0:
 			squad.append(u)
-	var required:int = min(3+enemy_attack_level,6)
+	var required:int=EnemyAIScript.squad_size_for(enemy_attack_level,enemy_difficulty)
 	if squad.size()<required: return
 	enemy_attack_group=squad
 	enemy_attack_active=true
@@ -4123,10 +4352,7 @@ func begin_enemy_attack() -> void:
 	for i in range(squad.size()): squad[i].move_to(muster+Vector2((i%3)*22,(i/3)*20))
 	await get_tree().create_timer(3.0).timeout
 	if not is_inside_tree() or not enemy_attack_active: return
-	var target_structure:Node2D=null
-	for b in buildings:
-		if is_instance_valid(b) and b.health>0:
-			if target_structure==null or b.building_type=="Barracks": target_structure=b
+	var target_structure:Node2D=EnemyAIScript.pick_attack_target(self)
 	if target_structure!=null:
 		for soldier in enemy_attack_group:
 			if is_instance_valid(soldier) and soldier.health>0: soldier.attack_target(target_structure)
@@ -4210,15 +4436,19 @@ func world_to_grid(pos:Vector2)->Vector2i:
 
 var blocked_cell_cache:Dictionary={}
 var blocked_cell_cache_frame:=-1
+# Cells around revealed enemy traps: the player's units path around them (traps cannot hurt their owner).
+var trap_danger_cache:Dictionary={}
+const TRAP_AVOID_RADIUS:=40.0
 
-func stamp_blocked_cells(center_pos:Vector2,radius:float)->void:
+func stamp_blocked_cells(center_pos:Vector2,radius:float,into=null)->void:
+	var target_cells:Dictionary=blocked_cell_cache if into==null else into
 	var center_cell:=world_to_grid(center_pos)
 	for dx in range(-3,4):
 		for dy in range(-3,4):
 			var cell:=center_cell+Vector2i(dx,dy)
 			if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:continue
 			if grid_to_screen(cell).distance_to(center_pos)<radius:
-				blocked_cell_cache[cell]=true
+				target_cells[cell]=true
 
 func refresh_blocked_cell_cache()->void:
 	# Rebuilt at most once per frame, only when pathfinding actually asks for it.
@@ -4226,10 +4456,13 @@ func refresh_blocked_cell_cache()->void:
 	if blocked_cell_cache_frame==frame:return
 	blocked_cell_cache_frame=frame
 	blocked_cell_cache.clear()
+	trap_danger_cache.clear()
+	for b in buildings+enemy_buildings:
+		if is_instance_valid(b) and b.health>0 and b.team!=0 and b.is_trap() and b.trap_revealed:stamp_blocked_cells(b.position,TRAP_AVOID_RADIUS,trap_danger_cache)
 	for b in buildings:
-		if is_instance_valid(b) and b.health>0 and not (b.is_gate and b.gate_is_open):stamp_blocked_cells(b.position,42.0)
+		if is_instance_valid(b) and b.health>0 and not b.is_passable():stamp_blocked_cells(b.position,42.0)
 	for b in enemy_buildings:
-		if is_instance_valid(b) and b.health>0 and not (b.is_gate and b.gate_is_open):stamp_blocked_cells(b.position,42.0)
+		if is_instance_valid(b) and b.health>0 and not b.is_passable():stamp_blocked_cells(b.position,42.0)
 	for t in tree_positions:
 		stamp_blocked_cells(t,30.0)
 
@@ -4237,6 +4470,7 @@ func is_cell_blocked(cell:Vector2i,mover:Node2D)->bool:
 	if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return true
 	refresh_blocked_cell_cache()
 	if blocked_cell_cache.has(cell):return true
+	if mover!=null and mover.team==0 and trap_danger_cache.has(cell):return true
 	# Units are dynamic: do not bake their temporary positions into A* paths.
 	# Soft separation and local steering are handled during movement instead.
 	return false
@@ -4366,12 +4600,96 @@ func is_route_clear(start_pos:Vector2,points:PackedVector2Array,mover:Node2D)->b
 		previous=waypoint
 	return true
 
+const TRENCH_RADIUS:=30.0
+const TRENCH_SPEED_MULTIPLIER:=0.5
+const TRENCH_DAMAGE_PER_SECOND:=4.0
+
+# Returns {"slow":float,"harm_team":int}. A trench slows everyone; only enemies of its owner are hurt.
+# A trench covered by an extended, completed Bridge has no effect.
+func get_terrain_effect(pos:Vector2,unit_team:int)->Dictionary:
+	var effect:={"slow":1.0,"harm":false}
+	for trench in buildings+enemy_buildings:
+		if not is_instance_valid(trench) or trench.health<=0 or trench.building_type!="Trench" or not trench.is_complete:continue
+		if pos.distance_to(trench.position)>=TRENCH_RADIUS:continue
+		var bridged:=false
+		for bridge in buildings+enemy_buildings:
+			if is_instance_valid(bridge) and bridge.health>0 and bridge.building_type=="Bridge" and bridge.is_complete and bridge.bridge_extended and bridge.team==trench.team and pos.distance_to(bridge.position)<TRENCH_RADIUS+4.0:
+				bridged=true
+				break
+		if bridged:continue
+		effect["slow"]=TRENCH_SPEED_MULTIPLIER
+		if trench.team!=unit_team:effect["harm"]=true
+		return effect
+	return effect
+
+var trench_presence_frame:=-1
+var trench_presence:=false
+
+const SPIKE_TRAP_DAMAGE:=60
+const PIT_TRAP_DAMAGE:=35
+const PIT_TRAP_STUN:=3.0
+const TRAP_TRIGGER_RADIUS:=24.0
+const TRAP_DETECTION_TOWER_RANGE:=220.0
+const TRAP_DETECTION_SCOUT_RANGE:=120.0
+var trap_timer:=0.0
+
+func process_traps(delta:float)->void:
+	trap_timer-=delta
+	if trap_timer>0.0:return
+	trap_timer=0.1
+	var traps:Array[Node2D]=[]
+	for structure in buildings+enemy_buildings:
+		if is_instance_valid(structure) and structure.health>0 and structure.is_trap():traps.append(structure)
+	if traps.is_empty():return
+	for trap in traps:
+		# Enemy traps stay hidden until a Watchtower, Guard Tower or Light Cavalry scout is close.
+		var was_revealed:bool=trap.trap_revealed
+		if trap.team!=0 and not trap.trap_revealed:
+			for detector in buildings:
+				if is_instance_valid(detector) and detector.health>0 and detector.is_complete and detector.is_tower() and detector.building_type!="Keep" and trap.position.distance_to(detector.position)<=TRAP_DETECTION_TOWER_RANGE:
+					trap.trap_revealed=true
+					break
+			if not trap.trap_revealed:
+				for scout in units:
+					if is_instance_valid(scout) and scout.team==0 and scout.health>0 and scout.soldier_data!=null and scout.soldier_data.unit_id in ["light_cavalry","scout"] and trap.position.distance_to(scout.position)<=(TRAP_DETECTION_SCOUT_RANGE*1.5 if scout.soldier_data.unit_id=="scout" else TRAP_DETECTION_SCOUT_RANGE):
+						trap.trap_revealed=true
+						break
+		if trap.trap_revealed and not was_revealed:
+			replan_moving_player_units()
+		trap.update_trap_visibility()
+		if not trap.is_complete:continue
+		for victim in units:
+			if not is_instance_valid(victim) or victim.team==trap.team or victim.health<=0 or victim.sheltered:continue
+			if victim.position.distance_to(trap.position)>TRAP_TRIGGER_RADIUS:continue
+			victim.take_damage(SPIKE_TRAP_DAMAGE if trap.building_type=="Spike Trap" else PIT_TRAP_DAMAGE)
+			if trap.building_type=="Pit Trap" and victim.health>0:victim.stunned_timer=PIT_TRAP_STUN
+			help_label.text="Your %s caught an enemy!" % trap.building_type if trap.team==0 else "A hidden %s caught your unit!" % trap.building_type
+			trap.take_damage(9999)
+			break
+
+# A newly revealed trap changes safe routes: units already walking recompute their path.
+func replan_moving_player_units()->void:
+	blocked_cell_cache_frame=-1
+	for unit in units:
+		if is_instance_valid(unit) and unit.team==0 and unit.moving and unit.health>0:unit.set_route(unit.destination)
+
+func has_trenches()->bool:
+	var frame:=Engine.get_process_frames()
+	if trench_presence_frame!=frame:
+		trench_presence_frame=frame
+		trench_presence=false
+		for b in buildings+enemy_buildings:
+			if is_instance_valid(b) and b.building_type=="Trench":
+				trench_presence=true
+				break
+	return trench_presence
+
 func is_route_point_blocked(pos:Vector2)->bool:
 	for structure in buildings:
-		if is_instance_valid(structure) and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
+		if is_instance_valid(structure) and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
 			return true
 	for structure in enemy_buildings:
-		if is_instance_valid(structure) and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
+		if is_instance_valid(structure) and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
 			return true
 	for tree_pos in tree_positions:
 		if pos.distance_to(tree_pos)<26.0:
@@ -4405,10 +4723,10 @@ func find_gate_crossed_by_route(start_pos:Vector2,points:PackedVector2Array)->No
 func is_unit_position_blocked(pos:Vector2, mover:Node2D, attack_target:Node2D=null) -> bool:
 	# Buildings block movement; the active target is exempt so units can approach it.
 	for structure in buildings:
-		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
+		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
 			return true
 	for structure in enemy_buildings:
-		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not (structure.is_gate and structure.gate_is_open) and pos.distance_to(structure.position)<34.0:
+		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
 			return true
 	# Trees are solid obstacles for movement.
 	for tree_pos in tree_positions:
@@ -4621,9 +4939,11 @@ func open_building_action_window()->void:
 	var b:=selected_building
 	building_action_panel=PanelContainer.new()
 	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	building_action_panel.position=Vector2(-190,-260) if b.building_type=="Generals Hall" else Vector2(-190,-145)
-	building_action_panel.size=Vector2(380,520) if b.building_type=="Generals Hall" else Vector2(380,290)
-	building_action_panel.custom_minimum_size=Vector2(380,520) if b.building_type=="Generals Hall" else Vector2(380,290)
+	var has_rally_controls:bool=b.building_type in ["Barracks","Archery Range","Stable","Siege Workshop","Healing Center","Town Center"] and b.is_complete
+	var panel_height:int=520 if b.building_type=="Generals Hall" else (400 if has_rally_controls and b.has_rally else 350 if has_rally_controls else 290)
+	building_action_panel.position=Vector2(-190,-260 if b.building_type=="Generals Hall" else -float(panel_height)/2.0)
+	building_action_panel.size=Vector2(380,panel_height)
+	building_action_panel.custom_minimum_size=Vector2(380,panel_height)
 	building_action_panel.z_index=200
 	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
 	hud.add_child(building_action_panel)
@@ -4636,6 +4956,21 @@ func open_building_action_window()->void:
 	v.add_child(title)
 	if b.building_type=="Generals Hall":
 		populate_generals_hall(b,v)
+	if b.building_type in ["Barracks","Archery Range","Stable","Siege Workshop","Healing Center","Town Center"] and b.is_complete:
+		var rally_button:=Button.new()
+		rally_button.text="Set Rally Point"
+		rally_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		rally_button.pressed.connect(begin_setting_rally_point.bind(b))
+		v.add_child(rally_button)
+		if b.has_rally:
+			var clear_rally_button:=Button.new()
+			clear_rally_button.text="Clear Rally Point"
+			clear_rally_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			clear_rally_button.pressed.connect(func():
+				b.clear_rally_point()
+				close_building_action_window()
+			)
+			v.add_child(clear_rally_button)
 	if b.building_type=="Keep":
 		var garrison_button:=Button.new()
 		garrison_button.text="Garrison Selected Soldiers (8 max)"
@@ -4715,6 +5050,30 @@ func open_building_action_window()->void:
 	upgrade.text="Upgrade to Level 2 — 120 Wood, 80 Gold, 60 Stone"
 	upgrade.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	upgrade.visible=b.is_complete and not b.is_upgrading and b.building_upgrade_level<2 and find_town_center_level()>=2
+	if b.building_type in ["Archer Tower","Cannon Tower","Beacon Tower"]:
+		upgrade.visible=false
+	if b.is_terrain_work():
+		upgrade.visible=false
+		var terrain_info:=Label.new()
+		terrain_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		if b.is_trap():
+			terrain_info.text="%s — hidden from enemies until detected; triggers once on enemy contact" % b.building_type
+		elif b.building_type=="Trench":
+			terrain_info.text="Trench — slows units 50%% and hurts enemies (%d dmg/s)" % int(TRENCH_DAMAGE_PER_SECOND)
+		else:
+			terrain_info.text="Bridge — %s" % ("Extended: safe crossing for everyone" if b.bridge_extended else "Raised: trench is active")
+		v.add_child(terrain_info)
+		if b.building_type=="Bridge":
+			var bridge_button:=Button.new()
+			bridge_button.text="Raise Bridge" if b.bridge_extended else "Extend Bridge"
+			bridge_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			bridge_button.disabled=not b.is_complete
+			bridge_button.pressed.connect(func():
+				b.set_bridge_extended(not b.bridge_extended)
+				close_building_action_window()
+				open_building_action_window()
+			)
+			v.add_child(bridge_button)
 	if b.building_type=="Wall":
 		var wall_info:=Label.new()
 		wall_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -4723,6 +5082,28 @@ func open_building_action_window()->void:
 		else:
 			wall_info.text="Walls: Level %d — %d HP per segment" % [get_wall_level(),WALL_HEALTH_L2 if get_wall_level()>=2 else WALL_HEALTH_L1]
 		v.add_child(wall_info)
+		if b.is_complete:
+			if b.wall_attachment!="":
+				var attachment_label:=Label.new()
+				attachment_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+				attachment_label.text="Fitted: %s" % b.WALL_ATTACHMENTS[b.wall_attachment]["label"]
+				v.add_child(attachment_label)
+				if b.wall_attachment=="boiling_oil":
+					var oil_button:=Button.new()
+					oil_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+					oil_button.disabled=b.oil_cooldown>0.0
+					oil_button.text="Pour Boiling Oil" if b.oil_cooldown<=0.0 else "Recharging: %ds" % int(ceil(b.oil_cooldown))
+					oil_button.pressed.connect(pour_boiling_oil.bind(b))
+					v.add_child(oil_button)
+			elif not b.is_gate:
+				for kind in ["arrow_slit","ballista","walkway","boiling_oil"]:
+					var cost_text:=""
+					for key in WALL_ATTACHMENT_COSTS[kind]:cost_text+="%d %s, " % [WALL_ATTACHMENT_COSTS[kind][key],str(key).capitalize()]
+					var attach_button:=Button.new()
+					attach_button.text="%s — %s" % [b.WALL_ATTACHMENTS[kind]["label"],cost_text.trim_suffix(", ")]
+					attach_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+					attach_button.pressed.connect(install_wall_attachment.bind(b,kind))
+					v.add_child(attach_button)
 		if not b.is_gate:
 			var convert_gate:=Button.new()
 			convert_gate.text="Convert this Wall to Gate"

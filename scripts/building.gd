@@ -34,13 +34,99 @@ var death_notified:bool=false
 var population_bonus:int=0
 var storage_bonus:int=0
 var is_gate:bool=false
+# Terrain fortifications: Trench slows (and hurts enemies of its owner); Bridge spans a trench.
+var bridge_extended:bool=true
+
+var trap_revealed:bool=false
+
+func is_trap()->bool:
+	return building_type=="Spike Trap" or building_type=="Pit Trap"
+
+func is_terrain_work()->bool:
+	return building_type=="Trench" or building_type=="Bridge" or is_trap()
+
+# Traps are camouflaged: only their owner sees them until an enemy detector reveals them.
+func update_trap_visibility()->void:
+	if is_trap():
+		visible=team==0 or trap_revealed
+
+# Passable structures never block movement or pathfinding.
+func is_passable()->bool:
+	return is_terrain_work() or (is_gate and gate_is_open)
+
+func set_bridge_extended(extended:bool)->void:
+	if building_type!="Bridge" or bridge_extended==extended:return
+	bridge_extended=extended
+	var shape:=get_node_or_null("Polygon2D") as Polygon2D
+	if shape!=null:
+		shape.color=Color(0.62,0.45,0.25) if extended else Color(0.3,0.2,0.12,0.45)
+	var label:=get_node_or_null("BuildingNameLabel") as Label
+	if label!=null:
+		label.text="Bridge" if extended else "Bridge (Raised)"
 var gate_mode:String="automatic"
 var gate_is_open:bool=false
 var gate_close_pending:bool=false
 var gate_auto_close_timer:float=0.0
 
+const TOWER_STATS:={
+	"Archer Tower":{"range":260.0,"damage":12,"cooldown":0.7},
+	"Cannon Tower":{"range":340.0,"damage":85,"cooldown":4.0}
+}
+const BEACON_RANGE:=420.0
+const BEACON_ALARM_RADIUS:=480.0
+const BEACON_DURATION:=20.0
+const BEACON_COOLDOWN:=45.0
+const WALL_ATTACHMENTS:={
+	"arrow_slit":{"label":"Arrow Slit","range":200.0,"damage":8,"cooldown":1.2},
+	"ballista":{"label":"Wall Ballista","range":320.0,"damage":45,"cooldown":3.0},
+	"walkway":{"label":"Guard Walkway"},
+	"boiling_oil":{"label":"Boiling Oil"}
+}
+const OilPoolScript:=preload("res://scripts/oil_pool.gd")
+const OIL_RADIUS:=70.0
+const OIL_INITIAL_DAMAGE:=40
+const OIL_SIEGE_MULTIPLIER:=2.0
+const OIL_RECHARGE:=25.0
+var oil_cooldown:float=0.0
+var alarm_timer:float=0.0
+var beacon_cooldown:float=0.0
+var beacon_active_timer:float=0.0
+var beacon_scan_timer:float=0.0
+var wall_attachment:String=""
+var has_rally:bool=false
+var rally_point:Vector2=Vector2.ZERO
+
+func set_rally_point(point:Vector2)->void:
+	has_rally=true
+	rally_point=point
+	var flag:=get_node_or_null("RallyFlag") as Polygon2D
+	if flag==null:
+		flag=Polygon2D.new()
+		flag.name="RallyFlag"
+		flag.polygon=PackedVector2Array([Vector2(0,0),Vector2(0,-26),Vector2(14,-20),Vector2(0,-14)])
+		flag.color=Color(0.95,0.8,0.2,0.9)
+		flag.top_level=true
+		flag.z_index=8
+		add_child(flag)
+	flag.global_position=get_parent().to_global(point) if get_parent()!=null else point
+
+func clear_rally_point()->void:
+	has_rally=false
+	var flag:=get_node_or_null("RallyFlag")
+	if flag!=null:flag.queue_free()
+
+func is_tower()->bool:
+	return building_type in ["Guard Tower","Watchtower","Archer Tower","Cannon Tower","Beacon Tower","Keep"]
+
+func get_effective_cooldown(base_cooldown:float)->float:
+	return base_cooldown/1.3 if alarm_timer>0.0 else base_cooldown
+
 func _ready()->void:
-	if building_type in ["Guard Tower","Watchtower","Healing Center","Keep"] and team==0:
+	if TOWER_STATS.has(building_type):
+		attack_range=float(TOWER_STATS[building_type]["range"])
+		attack_damage=int(TOWER_STATS[building_type]["damage"])
+		attack_cooldown=float(TOWER_STATS[building_type]["cooldown"])
+	if is_tower() and team==0:
 		create_range_indicator()
 	health_bar=Polygon2D.new()
 	health_bar.position=Vector2(0,-36)
@@ -52,7 +138,7 @@ func _ready()->void:
 
 func create_range_indicator()->void:
 	var points:=PackedVector2Array()
-	var indicator_range:=get_watchtower_range() if building_type=="Watchtower" else 180.0 if building_type=="Healing Center" else 350.0 if building_type=="Keep" else attack_range
+	var indicator_range:=get_watchtower_range() if building_type=="Watchtower" else BEACON_RANGE if building_type=="Beacon Tower" else 180.0 if building_type=="Healing Center" else 350.0 if building_type=="Keep" else attack_range
 	for i in range(97):
 		var angle=TAU*float(i)/96.0
 		points.append(Vector2(cos(angle),sin(angle))*indicator_range)
@@ -78,7 +164,7 @@ func get_watchtower_range()->float:
 func update_range_indicator_geometry()->void:
 	if not is_instance_valid(range_indicator) or not is_instance_valid(range_fill):return
 	var points:=PackedVector2Array()
-	var indicator_range:=get_watchtower_range() if building_type=="Watchtower" else 180.0 if building_type=="Healing Center" else attack_range
+	var indicator_range:=get_watchtower_range() if building_type=="Watchtower" else BEACON_RANGE if building_type=="Beacon Tower" else 180.0 if building_type=="Healing Center" else attack_range
 	for i in range(97):
 		var angle=TAU*float(i)/96.0
 		points.append(Vector2(cos(angle),sin(angle))*indicator_range)
@@ -86,7 +172,7 @@ func update_range_indicator_geometry()->void:
 	range_fill.polygon=points
 
 func set_range_visible(value:bool)->void:
-	var show_range:=value and is_complete and building_type in ["Guard Tower","Watchtower","Healing Center","Keep"] and team==0
+	var show_range:=value and is_complete and (is_tower() or building_type=="Healing Center") and team==0
 	if is_instance_valid(range_indicator):
 		range_indicator.visible=show_range
 	if is_instance_valid(range_fill):
@@ -418,9 +504,14 @@ var watchtower_alert_timer:=0.0
 
 func _process(delta:float)->void:
 	process_gate(delta)
+	alarm_timer=maxf(0.0,alarm_timer-delta)
+	oil_cooldown=maxf(0.0,oil_cooldown-delta)
 	if is_instance_valid(production_worker) and (production_worker.health<=0 or production_worker.production_target_building!=self):
 		production_worker=null
-	if not is_complete or team!=0:return
+	if not is_complete:return
+	if team!=0:
+		process_enemy_tower(delta)
+		return
 	var parent=get_parent()
 	if building_type=="Watchtower":
 		watchtower_alert_timer=max(0.0,watchtower_alert_timer-delta)
@@ -433,7 +524,13 @@ func _process(delta:float)->void:
 				parent.watchtower_alert(self,detected)
 				watchtower_alert_timer=15.0
 		return
-	if building_type not in ["Guard Tower","Keep"]:return
+	if building_type=="Beacon Tower":
+		process_beacon(delta,parent)
+		return
+	if building_type=="Wall":
+		process_wall_defense(delta,parent)
+		return
+	if building_type not in ["Guard Tower","Keep","Archer Tower","Cannon Tower"]:return
 	if building_type=="Keep":
 		attack_range=350.0
 		attack_damage=30
@@ -451,6 +548,13 @@ func _process(delta:float)->void:
 			if d<nearest:
 				nearest=d
 				target=u
+	if building_type=="Cannon Tower":
+		for enemy_structure in parent.enemy_buildings:
+			if is_instance_valid(enemy_structure) and enemy_structure.health>0:
+				var structure_distance:=position.distance_to(enemy_structure.position)
+				if structure_distance<nearest:
+					nearest=structure_distance
+					target=enemy_structure
 	if target!=null:
 		var projectile := Node2D.new()
 		projectile.set_script(ProjectileScript)
@@ -458,8 +562,143 @@ func _process(delta:float)->void:
 		projectile.damage=attack_damage
 		projectile.attacker_team=team
 		projectile.position=position+Vector2(0,-24)
+		if building_type=="Cannon Tower":
+			projectile.speed=300.0
+			projectile.arc_height=70.0
+			projectile.splash_radius=60.0
 		parent.add_child(projectile)
-		attack_timer=attack_cooldown
+		attack_timer=get_effective_cooldown(attack_cooldown)
+
+# The AI's Guard Towers shoot the player's units like the player's own Guard Tower does.
+func process_enemy_tower(delta:float)->void:
+	if building_type!="Enemy Guard Tower":return
+	attack_timer=maxf(0.0,attack_timer-delta)
+	if attack_timer>0.0:return
+	var parent:=get_parent()
+	if parent==null or parent.get("units")==null:return
+	var target:Node2D=null
+	var nearest:=attack_range
+	for u in parent.units:
+		if is_instance_valid(u) and u.team==0 and u.health>0 and not u.sheltered:
+			var d:=position.distance_to(u.position)
+			if d<nearest:
+				nearest=d
+				target=u
+	if target==null:return
+	var projectile:=Node2D.new()
+	projectile.set_script(ProjectileScript)
+	projectile.target=target
+	projectile.damage=attack_damage
+	projectile.attacker_team=team
+	projectile.position=position+Vector2(0,-24)
+	parent.add_child(projectile)
+	attack_timer=attack_cooldown
+
+func process_beacon(delta:float,parent:Node)->void:
+	beacon_cooldown=maxf(0.0,beacon_cooldown-delta)
+	beacon_active_timer=maxf(0.0,beacon_active_timer-delta)
+	update_beacon_visual()
+	if beacon_cooldown>0.0 or parent==null or parent.get("units")==null:return
+	beacon_scan_timer-=delta
+	if beacon_scan_timer>0.0:return
+	beacon_scan_timer=0.5
+	var detected:=0
+	for enemy_unit in parent.units:
+		if is_instance_valid(enemy_unit) and enemy_unit.team==1 and enemy_unit.health>0 and position.distance_to(enemy_unit.position)<=BEACON_RANGE:
+			detected+=1
+	if detected==0:return
+	# Light the beacon: every friendly tower and wall weapon nearby fires faster for a while.
+	beacon_active_timer=BEACON_DURATION
+	beacon_cooldown=BEACON_COOLDOWN
+	for structure in parent.buildings:
+		if is_instance_valid(structure) and structure.team==0 and structure.is_complete and structure.health>0 and structure!=self and (structure.is_tower() or structure.wall_attachment!="") and position.distance_to(structure.position)<=BEACON_ALARM_RADIUS:
+			structure.alarm_timer=BEACON_DURATION
+	if parent.has_method("beacon_ignited"):
+		parent.beacon_ignited(self,detected)
+	update_beacon_visual()
+
+func update_beacon_visual()->void:
+	var flame:=get_node_or_null("BeaconFlame") as Polygon2D
+	if flame==null:
+		flame=Polygon2D.new()
+		flame.name="BeaconFlame"
+		flame.polygon=PackedVector2Array([Vector2(0,-62),Vector2(7,-44),Vector2(-7,-44)])
+		flame.color=Color(1.0,0.5,0.1,0.95)
+		flame.z_index=6
+		add_child(flame)
+	flame.visible=beacon_active_timer>0.0
+
+func process_wall_defense(delta:float,parent:Node)->void:
+	if not WALL_ATTACHMENTS.has(wall_attachment) or not WALL_ATTACHMENTS[wall_attachment].has("range"):return
+	attack_timer=maxf(0.0,attack_timer-delta)
+	if attack_timer>0.0 or parent==null or parent.get("units")==null:return
+	var weapon:Dictionary=WALL_ATTACHMENTS[wall_attachment]
+	var target:Node2D=null
+	var nearest:float=float(weapon["range"])
+	for u in parent.units:
+		if is_instance_valid(u) and u.team==1 and u.health>0:
+			var d:=position.distance_to(u.position)
+			if d<nearest:
+				nearest=d
+				target=u
+	if target==null:return
+	var projectile:=Node2D.new()
+	projectile.set_script(ProjectileScript)
+	projectile.target=target
+	projectile.damage=int(weapon["damage"])
+	projectile.attacker_team=team
+	projectile.position=position+Vector2(0,-14)
+	parent.add_child(projectile)
+	# A Guard Walkway within reach keeps defenders on the wall: weapons nearby fire 25% faster.
+	var cooldown:=get_effective_cooldown(float(weapon["cooldown"]))
+	for other in parent.buildings:
+		if is_instance_valid(other) and other!=self and other.building_type=="Wall" and other.wall_attachment=="walkway" and other.is_complete and other.health>0 and position.distance_to(other.position)<=150.0:
+			cooldown/=1.25
+			break
+	attack_timer=cooldown
+
+# Manual defense: scalds everything hostile at the foot of the wall, then leaves a burning pool.
+func pour_oil()->bool:
+	if building_type!="Wall" or wall_attachment!="boiling_oil" or not is_complete or health<=0 or oil_cooldown>0.0:return false
+	var parent:=get_parent()
+	if parent==null or parent.get("units")==null:return false
+	for unit in parent.units:
+		if is_instance_valid(unit) and unit.team!=team and unit.health>0 and not unit.sheltered and position.distance_to(unit.position)<=OIL_RADIUS:
+			var multiplier:=OIL_SIEGE_MULTIPLIER if unit.soldier_data!=null and unit.soldier_data.unit_class=="siege" else 1.0
+			unit.take_damage(roundi(float(OIL_INITIAL_DAMAGE)*multiplier))
+			unit.slow_timer=0.8
+			unit.slow_factor=0.6
+	var pool:=Node2D.new()
+	pool.set_script(OilPoolScript)
+	pool.team=team
+	pool.radius=OIL_RADIUS
+	pool.position=position
+	parent.add_child(pool)
+	oil_cooldown=OIL_RECHARGE
+	return true
+
+func set_wall_attachment(kind:String)->void:
+	if building_type!="Wall" or not WALL_ATTACHMENTS.has(kind) or wall_attachment!="":return
+	wall_attachment=kind
+	var marker:=Polygon2D.new()
+	marker.name="WallAttachment"
+	marker.z_index=3
+	if kind=="arrow_slit":
+		marker.polygon=PackedVector2Array([Vector2(-3,-12),Vector2(3,-12),Vector2(3,-2),Vector2(-3,-2)])
+		marker.color=Color(0.1,0.1,0.1,0.95)
+	elif kind=="boiling_oil":
+		marker.polygon=PackedVector2Array([Vector2(-7,-14),Vector2(0,-17),Vector2(7,-14),Vector2(7,-6),Vector2(0,-3),Vector2(-7,-6)])
+		marker.color=Color(0.85,0.4,0.1,0.98)
+	elif kind=="ballista":
+		marker.polygon=PackedVector2Array([Vector2(0,-16),Vector2(8,-4),Vector2(-8,-4)])
+		marker.color=Color(0.65,0.45,0.2,0.98)
+	else:
+		marker.polygon=PackedVector2Array([Vector2(-14,-9),Vector2(14,-9),Vector2(14,-5),Vector2(-14,-5)])
+		marker.color=Color(0.75,0.65,0.45,0.98)
+		max_health+=100
+		health+=100
+		update_health_bar()
+	add_child(marker)
 
 func process_keep_stone_attack(delta:float,parent:Node)->void:
 	stone_attack_timer=maxf(0.0,stone_attack_timer-delta)
