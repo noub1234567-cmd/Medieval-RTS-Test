@@ -602,6 +602,8 @@ func attack_target(enemy:Node2D)->void:
 	if soldier_data!=null and soldier_data.unit_id=="battering_ram":
 		if is_instance_valid(enemy) and (enemy.has_method("apply_soldier_data") or (enemy.get("building_type")!="Wall" and not bool(enemy.get("is_gate")))):return
 	var command_parent=get_parent()
+	if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
+		command_parent.notify_volley_focus_manual_order(self)
 	if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
 		command_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()

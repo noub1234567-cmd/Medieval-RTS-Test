@@ -64,6 +64,7 @@ var volley_focus_visible:=false
 var volley_focus_overlay:Node2D=null
 var pending_volley_focus:Dictionary={}
 const VOLLEY_FOCUS_RADIUS:=220.0
+const PINCER_AREA_RADIUS:=220.0
 const VOLLEY_FOCUS_MIN_UNITS:=6
 const VOLLEY_FOCUS_RING_MARGIN:=42.0
 var pending_pincer_flank:Dictionary={}
