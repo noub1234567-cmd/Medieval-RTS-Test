@@ -45,7 +45,6 @@ var shielded_advance_enabled:=false
 var active_shielded_formation:Dictionary={}
 var active_shield_units:Array[Node2D]=[]
 var pincer_flank_button:Button=null
-var pincer_flank_target_mode:=false
 var pending_pincer_flank:Dictionary={}
 var active_pincer_flank:Dictionary={}
 var pincer_flank_monitor = PincerFlankMonitorScript.new()
@@ -351,11 +350,6 @@ func screen_to_world(p:Vector2) -> Vector2:
 func _input(event:InputEvent) -> void:
 	if is_instance_valid(motivation_panel) or is_instance_valid(archery_panel) or is_instance_valid(building_action_panel) or market_window_open:return
 	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
-		if pincer_flank_target_mode:
-			pincer_flank_target_mode=false
-			refresh_pincer_flank_button()
-			help_label.text="Pincer Flank target selection cancelled."
-			return
 		if shielded_advance_target_mode:
 			shielded_advance_target_mode=false
 			refresh_shielded_advance_button()
@@ -463,9 +457,6 @@ func find_resource_node_at(pos:Vector2)->Node2D:
 	return null
 
 func touch_tap(pos:Vector2)->void:
-	if pincer_flank_target_mode:
-		issue_pincer_flank_at(pos)
-		return
 	if shielded_advance_target_mode:
 		issue_shielded_advance(pos)
 		return
@@ -870,7 +861,7 @@ func refresh_pincer_flank_button()->void:
 	else:pincer_flank_button.text="Pincer Flank: OFF"
 
 
-func begin_pincer_flank_targeting()->void:
+func toggle_pincer_flank()->void:
 	if not active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty():
 		cancel_pincer_flank()
 		help_label.text="Pincer Flank OFF: normal unit control restored."
@@ -1100,7 +1091,6 @@ func cancel_pincer_flank()->void:
 			unit.formation_group_id=-1
 	pending_pincer_flank.clear()
 	active_pincer_flank.clear()
-	pincer_flank_target_mode=false
 	pincer_flank_monitor.clear()
 	refresh_pincer_flank_button()
 
@@ -1787,7 +1777,7 @@ func create_hud() -> void:
 	pincer_flank_button.offset_bottom=-8.0
 	pincer_flank_button.z_index=100
 	pincer_flank_button.visible=false
-	pincer_flank_button.pressed.connect(begin_pincer_flank_targeting)
+	pincer_flank_button.pressed.connect(toggle_pincer_flank)
 	hud.add_child(pincer_flank_button)
 	shielded_advance_button=Button.new()
 	shielded_advance_button.text="Shielded Advance (2+2)"
