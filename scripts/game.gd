@@ -951,15 +951,40 @@ func issue_pincer_formation_move(target_pos:Vector2)->bool:
 
 func issue_pincer_formation_attack(enemy:Node2D)->bool:
 	if active_pincer_flank.is_empty() or not is_instance_valid(enemy) or enemy.health<=0:return false
+	var participants:Array=active_pincer_flank.get("participants",[])
 	var center:Array=active_pincer_flank.get("center",[])
-	if center.size()<2:return false
+	var left:Array=active_pincer_flank.get("left",[])
+	var right:Array=active_pincer_flank.get("right",[])
+	var group_id:=int(active_pincer_flank.get("group_id",-1))
+	if center.size()<2 or participants.is_empty() or group_id<0:return false
+	var current_center:=Vector2.ZERO
+	for unit in participants:
+		if not is_instance_valid(unit) or unit.health<=0:return false
+		current_center+=unit.position
+	current_center/=float(participants.size())
+	var forward:Vector2=(enemy.position-current_center).normalized()
+	if forward.length()<0.1:forward=active_pincer_flank.get("forward",Vector2.RIGHT)
+	var layout:Dictionary=PincerFlankFormationScript.build_layout(center,left,right,enemy.position,forward)
+	if layout.is_empty():return false
+	var positions:Dictionary=layout["positions"]
+	var safe_positions:Dictionary={}
+	for unit in participants:
+		if not positions.has(unit):return false
+		safe_positions[unit]=unit.get_free_destination(positions[unit])
+	if not PincerFlankFormationScript.positions_are_separated(safe_positions):return false
+	var destinations:Dictionary={}
+	for unit in participants:
+		unit.target=null
+		unit.move_to_formation(safe_positions[unit],group_id)
+		destinations[unit]=unit.destination
 	pincer_flank_monitor.clear()
-	if not pincer_flank_monitor.begin_formation(0,center,active_pincer_flank.get("left",[]),active_pincer_flank.get("right",[])):return false
+	if not pincer_flank_monitor.begin_formation(0,center,left,right):return false
+	active_pincer_flank["destinations"]=destinations
+	active_pincer_flank["forward"]=forward
 	active_pincer_flank["target"]=enemy
+	active_pincer_flank["attack_pending"]=true
 	active_pincer_flank["cavalry_release_timer"]=-1.0
-	for infantry in center:
-		if is_instance_valid(infantry):infantry.attack_target(enemy)
-	help_label.text="Central infantry engaging. The cavalry will launch automatically one second after their first hit."
+	help_label.text="Pincer attack approach: the whole formation is taking its positions before infantry engages."
 	return true
 
 
@@ -993,6 +1018,13 @@ func process_pending_pincer_flank(delta:float)->void:
 			return
 	var target:Node2D=active_pincer_flank.get("target")
 	if is_instance_valid(target) and target.health>0:
+		if bool(active_pincer_flank.get("attack_pending",false)):
+			var destinations:Dictionary=active_pincer_flank.get("destinations",{})
+			if PincerFlankFormationScript.all_units_arrived(participants,destinations):
+				active_pincer_flank["attack_pending"]=false
+				for infantry in active_pincer_flank.get("center",[]):
+					if is_instance_valid(infantry):infantry.attack_target(target)
+				help_label.text="Infantry has engaged. Cavalry will launch one second after the first confirmed hit."
 		pincer_flank_monitor.process(delta)
 		var release_timer:=float(active_pincer_flank.get("cavalry_release_timer",-1.0))
 		if release_timer>0.0:
