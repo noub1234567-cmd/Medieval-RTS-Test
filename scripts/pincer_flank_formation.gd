@@ -7,6 +7,33 @@ const ARRIVAL_TOLERANCE := 12.0
 const MIN_SLOT_DISTANCE := 24.0
 
 
+static func split_cavalry_wings(all_cavalry: Array, anchor: Vector2, forward: Vector2) -> Dictionary:
+	var direction := forward.normalized()
+	if direction.length() < 0.1 or all_cavalry.size() < 4:
+		return {}
+	var lateral := Vector2(-direction.y, direction.x)
+	var ordered: Array = all_cavalry.duplicate()
+	ordered.sort_custom(func(a: Node2D, b: Node2D) -> bool:
+		var a_side: float = (a.position - anchor).dot(lateral)
+		var b_side: float = (b.position - anchor).dot(lateral)
+		if not is_equal_approx(a_side, b_side):
+			return a_side < b_side
+		var a_depth: float = (a.position - anchor).dot(direction)
+		var b_depth: float = (b.position - anchor).dot(direction)
+		if not is_equal_approx(a_depth, b_depth):
+			return a_depth < b_depth
+		return a.get_instance_id() < b.get_instance_id()
+	)
+	var left_count := int(ceil(float(ordered.size()) / 2.0))
+	var right_count := ordered.size() - left_count
+	if left_count < 2 or right_count < 2:
+		return {}
+	return {
+		"left": ordered.slice(0, left_count),
+		"right": ordered.slice(left_count, ordered.size())
+	}
+
+
 static func build_layout(
 	center_infantry: Array,
 	left_cavalry: Array,
@@ -22,8 +49,18 @@ static func build_layout(
 	var lateral := Vector2(-direction.y, direction.x)
 	var positions: Dictionary = {}
 	var wing_by_unit: Dictionary = {}
-	var center_ordered := center_infantry.duplicate()
-	center_ordered.sort_custom(func(a, b): return a.position.dot(lateral) < b.position.dot(lateral))
+	var center_ordered: Array = center_infantry.duplicate()
+	center_ordered.sort_custom(func(a: Node2D, b: Node2D) -> bool:
+		var a_side: float = a.position.dot(lateral)
+		var b_side: float = b.position.dot(lateral)
+		if not is_equal_approx(a_side, b_side):
+			return a_side < b_side
+		var a_depth: float = a.position.dot(direction)
+		var b_depth: float = b.position.dot(direction)
+		if not is_equal_approx(a_depth, b_depth):
+			return a_depth < b_depth
+		return a.get_instance_id() < b.get_instance_id()
+	)
 	for index in range(center_ordered.size()):
 		var side_offset := (float(index) - float(center_ordered.size() - 1) / 2.0) * spacing
 		positions[center_ordered[index]] = anchor - direction * 24.0 + lateral * side_offset
@@ -31,11 +68,23 @@ static func build_layout(
 		{"units": left_cavalry, "side": -1, "wing": "left"},
 		{"units": right_cavalry, "side": 1, "wing": "right"}
 	]
+	var sorted_wings: Dictionary = {}
 	for wing_data in wing_sets:
 		var ordered: Array = wing_data["units"].duplicate()
-		ordered.sort_custom(func(a, b): return a.position.dot(direction) < b.position.dot(direction))
+		ordered.sort_custom(func(a: Node2D, b: Node2D) -> bool:
+			var a_depth: float = a.position.dot(direction)
+			var b_depth: float = b.position.dot(direction)
+			if not is_equal_approx(a_depth, b_depth):
+				return a_depth < b_depth
+			var a_side: float = a.position.dot(lateral)
+			var b_side: float = b.position.dot(lateral)
+			if not is_equal_approx(a_side, b_side):
+				return a_side < b_side
+			return a.get_instance_id() < b.get_instance_id()
+		)
+		sorted_wings[str(wing_data["wing"])] = ordered
 		for index in range(ordered.size()):
-			var rank := index / 2
+			var rank := int(index / 2)
 			var inner_offset := (float(index % 2) - 0.5) * spacing * 0.70
 			positions[ordered[index]] = anchor - direction * (48.0 + float(rank) * spacing) + lateral * (float(wing_data["side"]) * wing_offset + inner_offset)
 			wing_by_unit[ordered[index]] = str(wing_data["wing"])
@@ -43,14 +92,13 @@ static func build_layout(
 		"positions": positions,
 		"wing_by_unit": wing_by_unit,
 		"center_infantry": center_ordered,
-		"left_cavalry": left_cavalry.duplicate(),
-		"right_cavalry": right_cavalry.duplicate(),
+		"left_cavalry": sorted_wings["left"],
+		"right_cavalry": sorted_wings["right"],
 		"forward": direction
 	}
 
 
-static func slots_are_separated(layout: Dictionary, minimum_distance: float = MIN_SLOT_DISTANCE) -> bool:
-	var positions: Dictionary = layout.get("positions", {})
+static func positions_are_separated(positions: Dictionary, minimum_distance: float = MIN_SLOT_DISTANCE) -> bool:
 	var units: Array = positions.keys()
 	if units.size() < 6:
 		return false
@@ -59,6 +107,10 @@ static func slots_are_separated(layout: Dictionary, minimum_distance: float = MI
 			if positions[units[first_index]].distance_to(positions[units[second_index]]) < minimum_distance:
 				return false
 	return true
+
+
+static func slots_are_separated(layout: Dictionary, minimum_distance: float = MIN_SLOT_DISTANCE) -> bool:
+	return positions_are_separated(layout.get("positions", {}), minimum_distance)
 
 
 static func all_units_arrived(units: Array, destinations: Dictionary, tolerance: float = ARRIVAL_TOLERANCE) -> bool:

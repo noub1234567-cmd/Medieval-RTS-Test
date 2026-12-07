@@ -908,34 +908,59 @@ func issue_pincer_flank_at(pos:Vector2)->void:
 		refresh_pincer_flank_button()
 		return
 	var center:Array=composition["center"]
-	var left:Array=composition["left"]
-	var right:Array=composition["right"]
-	var participants:Array=composition["participants"]
+	var all_cavalry:Array=[]
+	all_cavalry.append_array(composition["left"])
+	all_cavalry.append_array(composition["right"])
 	var center_position:=Vector2.ZERO
 	for unit in center:
 		center_position+=unit.position
 	center_position/=float(center.size())
 	var direction_to_center:Vector2=(center_position-enemy.position).normalized()
-	if not enemy.has_facing_order and direction_to_center.length()>0.1:
-		enemy.facing_direction=direction_to_center
-		enemy.has_facing_order=true
-	if not enemy.has_facing_order or enemy.facing_direction.dot(direction_to_center)<0.5:
-		help_label.text="Choose an enemy whose front faces the central infantry."
+	# Never fabricate an enemy facing direction: the tactic requires a real facing order.
+	if not enemy.has_facing_order or direction_to_center.length()<0.1 or enemy.facing_direction.normalized().dot(direction_to_center)<0.5:
+		help_label.text="Choose an enemy whose front is actually facing the central infantry."
 		refresh_pincer_flank_button()
 		return
 	var forward:Vector2=(enemy.position-center_position).normalized()
-	if forward.length()<0.1:forward=Vector2.RIGHT
-	var layout:Dictionary=PincerFlankFormationScript.build_layout(center,left,right,enemy.position,forward)
-	if layout.is_empty() or not PincerFlankFormationScript.slots_are_separated(layout):
-		help_label.text="Pincer Flank could not create safe, separated formation slots."
+	if forward.length()<0.1:
+		help_label.text="Pincer Flank could not determine the attack direction."
 		refresh_pincer_flank_button()
 		return
-	var destinations:Dictionary={}
+	# Reassign the combined cavalry pool geometrically, independent of selection order.
+	var wings:Dictionary=PincerFlankFormationScript.split_cavalry_wings(all_cavalry,enemy.position,forward)
+	if wings.is_empty():
+		help_label.text="Pincer Flank requires at least two cavalry on each wing."
+		refresh_pincer_flank_button()
+		return
+	var left:Array=wings["left"]
+	var right:Array=wings["right"]
+	var participants:Array=[]
+	participants.append_array(center)
+	participants.append_array(left)
+	participants.append_array(right)
+	var layout:Dictionary=PincerFlankFormationScript.build_layout(center,left,right,enemy.position,forward)
+	if layout.is_empty():
+		help_label.text="Pincer Flank could not create a formation layout."
+		refresh_pincer_flank_button()
+		return
+	# Resolve building/tree interference before issuing any movement order.
+	var positions:Dictionary=layout["positions"]
+	var safe_positions:Dictionary={}
+	for unit in participants:
+		if not is_instance_valid(unit) or unit.health<=0 or not positions.has(unit):
+			help_label.text="Pincer Flank cancelled: a selected unit is no longer available."
+			refresh_pincer_flank_button()
+			return
+		safe_positions[unit]=unit.get_free_destination(positions[unit])
+	if not PincerFlankFormationScript.positions_are_separated(safe_positions):
+		help_label.text="Pincer Flank slots overlap after obstacle clearance; move closer to open ground."
+		refresh_pincer_flank_button()
+		return
 	var group_id:=next_formation_group_id
 	next_formation_group_id+=1
-	var positions:Dictionary=layout["positions"]
+	var destinations:Dictionary={}
 	for unit in participants:
-		unit.move_to_formation(positions[unit],group_id)
+		unit.move_to_formation(safe_positions[unit],group_id)
 		destinations[unit]=unit.destination
 	pending_pincer_flank={
 		"target":enemy,

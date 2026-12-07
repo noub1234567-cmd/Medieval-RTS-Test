@@ -29,17 +29,39 @@ func _make_units(count: int, start_x: float) -> Array:
 		units.append(unit)
 	return units
 
+func _same_units(first: Array, second: Array) -> bool:
+	if first.size() != second.size():
+		return false
+	for index in range(first.size()):
+		if first[index] != second[index]:
+			return false
+	return true
+
 func _run_tests() -> void:
 	var infantry := _make_units(3, 0.0)
-	var left := _make_units(4, 100.0)
-	var right := _make_units(4, 200.0)
+	var cavalry: Array = []
+	for index in range(6):
+		var unit = MockUnit.new()
+		root.add_child(unit)
+		unit.position = Vector2(float(index % 2) * 8.0, float(index - 3) * 30.0)
+		cavalry.append(unit)
 	var anchor := Vector2(500, 400)
 	var forward := Vector2.RIGHT
+	var wings := Formation.split_cavalry_wings(cavalry, anchor, forward)
+	_check(not wings.is_empty(), "split a cavalry pool into two valid wings")
+	var reordered: Array = [cavalry[5], cavalry[1], cavalry[4], cavalry[0], cavalry[3], cavalry[2]]
+	var reordered_wings := Formation.split_cavalry_wings(reordered, anchor, forward)
+	_check(_same_units(wings.left, reordered_wings.left) and _same_units(wings.right, reordered_wings.right), "keep wing membership unchanged when selection order changes")
+	_check(wings.left.size() == 3 and wings.right.size() == 3, "balance odd/even cavalry pools across both wings")
+	var left: Array = wings.left
+	var right: Array = wings.right
 	var layout := Formation.build_layout(infantry, left, right, anchor, forward)
+	var reordered_layout := Formation.build_layout(infantry.duplicate().reversed(), left.duplicate().reversed(), right.duplicate().reversed(), anchor, forward)
 	_check(not layout.is_empty(), "build a Pincer Flank layout with minimum groups")
 	var positions: Dictionary = layout.get("positions", {})
-	_check(positions.size() == 11, "assign a unique destination to every selected participant")
+	_check(positions.size() == 9, "assign a unique destination to every selected participant")
 	_check(Formation.slots_are_separated(layout), "keep center and wing slots from overlapping")
+	_check(positions == reordered_layout.get("positions", {}), "preserve exact destination slots when input arrays are reordered")
 	var lateral := Vector2(-forward.y, forward.x)
 	var wing_map: Dictionary = layout.get("wing_by_unit", {})
 	var left_correct := true
@@ -49,10 +71,10 @@ func _run_tests() -> void:
 	for unit in right:
 		right_correct = right_correct and wing_map.get(unit, "") == "right" and (positions[unit] - anchor).dot(lateral) > 0.0
 	_check(left_correct and right_correct, "place cavalry on their assigned left and right flanks")
+	_check(Formation.split_cavalry_wings(cavalry.slice(0, 3), anchor, forward).is_empty(), "reject fewer than four cavalry")
 	_check(Formation.build_layout(infantry.slice(0, 1), left, right, anchor, forward).is_empty(), "reject fewer than two center infantry")
 	_check(Formation.build_layout(infantry, left.slice(0, 1), right, anchor, forward).is_empty(), "reject fewer than two cavalry on the left wing")
 	_check(Formation.build_layout(infantry, left, right.slice(0, 1), anchor, forward).is_empty(), "reject fewer than two cavalry on the right wing")
-	var arrived := true
 	var destinations: Dictionary = {}
 	for unit in positions:
 		unit.position = positions[unit]
