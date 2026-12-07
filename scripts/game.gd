@@ -14,6 +14,7 @@ const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
 const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
 const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
 const PincerFlankMonitorScript := preload("res://scripts/pincer_flank_monitor.gd")
+const PincerAttackAreaScript := preload("res://scripts/pincer_attack_area.gd")
 const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
 const GENERAL_DATA_PATHS: Array[String] = [
 	"res://resources/generals/ironclad_vanguard.tres",
@@ -45,6 +46,13 @@ var shielded_advance_enabled:=false
 var active_shielded_formation:Dictionary={}
 var active_shield_units:Array[Node2D]=[]
 var pincer_flank_button:Button=null
+var pincer_attack_area_button:Button=null
+var pincer_area_target_mode:=false
+var pincer_area_center:=Vector2.ZERO
+var pincer_area_visible:=false
+var pincer_area_targets:Array[Node2D]=[]
+var pincer_area_target_index:=0
+const PINCER_AREA_RADIUS:=220.0
 var pending_pincer_flank:Dictionary={}
 var active_pincer_flank:Dictionary={}
 var pincer_flank_monitor = PincerFlankMonitorScript.new()
@@ -350,6 +358,11 @@ func screen_to_world(p:Vector2) -> Vector2:
 func _input(event:InputEvent) -> void:
 	if is_instance_valid(motivation_panel) or is_instance_valid(archery_panel) or is_instance_valid(building_action_panel) or market_window_open:return
 	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+		if pincer_area_target_mode:
+			pincer_area_target_mode=false
+			refresh_pincer_flank_button()
+			help_label.text="Pincer attack-area selection cancelled."
+			return
 		if shielded_advance_target_mode:
 			shielded_advance_target_mode=false
 			refresh_shielded_advance_button()
@@ -457,6 +470,9 @@ func find_resource_node_at(pos:Vector2)->Node2D:
 	return null
 
 func touch_tap(pos:Vector2)->void:
+	if pincer_area_target_mode:
+		issue_pincer_area_attack(pos)
+		return
 	if shielded_advance_target_mode:
 		issue_shielded_advance(pos)
 		return
@@ -853,12 +869,17 @@ func get_selected_pincer_flank_composition()->Dictionary:
 
 
 func refresh_pincer_flank_button()->void:
-	if not is_instance_valid(pincer_flank_button):return
-	var composition:=get_selected_pincer_flank_composition()
-	pincer_flank_button.visible=not composition.is_empty() or not active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty()
-	if not active_pincer_flank.is_empty():pincer_flank_button.text="Pincer Flank: ON"
-	elif not pending_pincer_flank.is_empty():pincer_flank_button.text="Pincer Flank: FORMING"
-	else:pincer_flank_button.text="Pincer Flank: OFF"
+	if is_instance_valid(pincer_flank_button):
+		var composition:=get_selected_pincer_flank_composition()
+		pincer_flank_button.visible=not composition.is_empty() or not active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty()
+		if not active_pincer_flank.is_empty():pincer_flank_button.text="Pincer Flank: ON"
+		elif not pending_pincer_flank.is_empty():pincer_flank_button.text="Pincer Flank: FORMING"
+		else:pincer_flank_button.text="Pincer Flank: OFF"
+	if is_instance_valid(pincer_attack_area_button):
+		pincer_attack_area_button.visible=not active_pincer_flank.is_empty() and pending_pincer_flank.is_empty()
+		if pincer_area_target_mode:pincer_attack_area_button.text="Pincer Area: TAP MAP"
+		elif not pincer_area_targets.is_empty():pincer_attack_area_button.text="Pincer Area: ACTIVE"
+		else:pincer_attack_area_button.text="Pincer Area: SELECT"
 
 
 func toggle_pincer_flank()->void:
@@ -907,6 +928,67 @@ func toggle_pincer_flank()->void:
 		destinations[unit]=unit.destination
 	pending_pincer_flank={"center":center.duplicate(),"left":layout["left_cavalry"].duplicate(),"right":layout["right_cavalry"].duplicate(),"participants":participants.duplicate(),"destinations":destinations,"forward":forward,"group_id":group_id,"elapsed":0.0}
 	help_label.text="Pincer Flank ON: infantry center, cavalry on both wings. Issue a move or attack order."
+	refresh_pincer_flank_button()
+
+
+func begin_pincer_area_targeting()->void:
+	if active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty():
+		help_label.text="Pincer Flank must be fully assembled first."
+		return
+	if not pincer_area_targets.is_empty():
+		help_label.text="The current Pincer attack-area order is still running."
+		return
+	pincer_area_target_mode=true
+	refresh_pincer_flank_button()
+	help_label.text="Tap the map to choose the center of the Pincer attack area (radius 220)."
+
+
+func issue_pincer_area_attack(center:Vector2)->void:
+	pincer_area_target_mode=false
+	var targets:Array[Node2D]=PincerAttackAreaScript.collect_enemy_units_in_radius(units,0,center,PINCER_AREA_RADIUS)
+	if targets.is_empty():
+		pincer_area_visible=false
+		pincer_area_targets.clear()
+		pincer_area_target_index=0
+		queue_redraw()
+		refresh_pincer_flank_button()
+		help_label.text="No enemy soldiers inside this area. The formation did not move."
+		return
+	pincer_area_center=center
+	pincer_area_targets=targets
+	pincer_area_target_index=0
+	pincer_area_visible=true
+	queue_redraw()
+	refresh_pincer_flank_button()
+	help_label.text="Pincer area selected: %d enemy soldiers queued." % targets.size()
+	process_pincer_area_queue()
+
+
+func process_pincer_area_queue()->void:
+	if pincer_area_targets.is_empty():return
+	if active_pincer_flank.is_empty():
+		clear_pincer_attack_area()
+		return
+	var current_target:Node2D=active_pincer_flank.get("target")
+	if is_instance_valid(current_target) and current_target.health>0:return
+	if tactic_manager.is_tactic_active("pincer_flank",0) or pincer_tactic_group_id>=0:return
+	while pincer_area_target_index<pincer_area_targets.size():
+		var next_target:Node2D=pincer_area_targets[pincer_area_target_index]
+		pincer_area_target_index+=1
+		if not is_instance_valid(next_target) or next_target.health<=0:continue
+		if issue_pincer_formation_attack(next_target):
+			help_label.text="Pincer area attack: engaging enemy %d of %d." % [pincer_area_target_index,pincer_area_targets.size()]
+			return
+		help_label.text="Could not approach one enemy in the selected area; continuing to the next target."
+	clear_pincer_attack_area()
+
+
+func clear_pincer_attack_area()->void:
+	pincer_area_target_mode=false
+	pincer_area_targets.clear()
+	pincer_area_target_index=0
+	pincer_area_visible=false
+	queue_redraw()
 	refresh_pincer_flank_button()
 
 
@@ -1077,6 +1159,11 @@ func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
 
 
 func cancel_pincer_flank()->void:
+	pincer_area_target_mode=false
+	pincer_area_targets.clear()
+	pincer_area_target_index=0
+	pincer_area_visible=false
+	queue_redraw()
 	var affected:Array=[]
 	affected.append_array(pending_pincer_flank.get("participants",[]))
 	affected.append_array(active_pincer_flank.get("participants",[]))
@@ -1616,6 +1703,14 @@ func find_random_formation_positions(center_cell:Vector2i,unit_count:int)->Array
 func update_view() -> void:
 	position=camera_offset
 	scale=Vector2(zoom_level,zoom_level)
+	queue_redraw()
+
+
+func _draw()->void:
+	if not pincer_area_visible:return
+	draw_circle(pincer_area_center,PINCER_AREA_RADIUS,Color(1.0,0.35,0.12,0.10))
+	draw_arc(pincer_area_center,PINCER_AREA_RADIUS,0.0,TAU,96,Color(1.0,0.45,0.18,0.95),3.0,true)
+	draw_circle(pincer_area_center,5.0,Color(1.0,0.9,0.35,1.0))
 
 func create_hud() -> void:
 	hud=CanvasLayer.new()
@@ -1779,6 +1874,21 @@ func create_hud() -> void:
 	pincer_flank_button.visible=false
 	pincer_flank_button.pressed.connect(toggle_pincer_flank)
 	hud.add_child(pincer_flank_button)
+	pincer_attack_area_button=Button.new()
+	pincer_attack_area_button.text="Pincer Area: SELECT"
+	pincer_attack_area_button.custom_minimum_size=Vector2(176,44)
+	pincer_attack_area_button.anchor_left=1.0
+	pincer_attack_area_button.anchor_right=1.0
+	pincer_attack_area_button.anchor_top=1.0
+	pincer_attack_area_button.anchor_bottom=1.0
+	pincer_attack_area_button.offset_left=-552.0
+	pincer_attack_area_button.offset_right=-376.0
+	pincer_attack_area_button.offset_top=-58.0
+	pincer_attack_area_button.offset_bottom=-8.0
+	pincer_attack_area_button.z_index=100
+	pincer_attack_area_button.visible=false
+	pincer_attack_area_button.pressed.connect(begin_pincer_area_targeting)
+	hud.add_child(pincer_attack_area_button)
 	shielded_advance_button=Button.new()
 	shielded_advance_button.text="Shielded Advance (2+2)"
 	shielded_advance_button.custom_minimum_size=Vector2(176,44)
@@ -3619,6 +3729,7 @@ func _process(delta:float) -> void:
 	tactic_manager.process(delta)
 	process_pending_shielded_advance(delta)
 	process_pending_pincer_flank(delta)
+	process_pincer_area_queue()
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:
 		worker_training_remaining=max(0.0,worker_training_remaining-delta)
