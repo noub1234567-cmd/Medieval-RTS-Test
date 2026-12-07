@@ -19,6 +19,10 @@ const PincerFlankMonitorScript := preload("res://scripts/pincer_flank_monitor.gd
 const PincerAttackAreaScript := preload("res://scripts/pincer_attack_area.gd")
 const PincerAttackAreaOverlayScript := preload("res://scripts/pincer_attack_area_overlay.gd")
 const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
+const MarketWindowScript := preload("res://scripts/market_window.gd")
+const PathfinderScript := preload("res://scripts/pathfinding.gd")
+const WallGeometryScript := preload("res://scripts/wall_geometry.gd")
+const IsoMathScript := preload("res://scripts/iso_math.gd")
 const GENERAL_DATA_PATHS: Array[String] = [
 	"res://resources/generals/ironclad_vanguard.tres",
 	"res://resources/generals/storm_marshal.tres",
@@ -75,6 +79,12 @@ func register_shield_unit(unit:Node2D,active:bool)->void:
 		if not active_shield_units.has(unit):active_shield_units.append(unit)
 	else:
 		active_shield_units.erase(unit)
+var wall_geometry
+
+var pathfinder
+
+var market_window
+
 var drag_start := Vector2.ZERO
 var dragging := false
 var camera_offset := Vector2(0, -640)
@@ -194,6 +204,12 @@ const ResourceNodeScript := preload("res://scripts/resource_node.gd")
 var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "University": {"wood": 250, "gold": 150, "stone": 150}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}, "Trench": {"wood": 20, "gold": 5}, "Bridge": {"wood": 40, "gold": 10}, "Spike Trap": {"wood": 30, "gold": 15}, "Pit Trap": {"wood": 40, "gold": 10}, "Archer Tower": {"wood": 130, "gold": 70}, "Cannon Tower": {"wood": 200, "gold": 140, "stone": 140}, "Beacon Tower": {"wood": 120, "gold": 60, "stone": 40}}
 
 func _ready() -> void:
+	market_window=MarketWindowScript.new()
+	market_window.game=self
+	pathfinder=PathfinderScript.new()
+	pathfinder.game=self
+	wall_geometry=WallGeometryScript.new()
+	wall_geometry.game=self
 	register_general_definitions()
 	var overlay := OverlayScene.instantiate()
 	overlay.name = "SelectionOverlay"
@@ -363,16 +379,16 @@ func create_resource_nodes() -> void:
 		resource_nodes.append(node)
 
 func tile_color(x:int,y:int) -> Color:
-	var v := float((x*17+y*31)%11)/100.0
-	if (x+y)%9==0:
-		return Color(0.28+v,0.39+v,0.2+v*0.5)
-	return Color(0.23+v,0.42+v,0.22+v*0.5)
+	return IsoMathScript.tile_color(x,y)
+
 
 func grid_to_screen(cell:Vector2i) -> Vector2:
-	return Vector2((cell.x-cell.y)*TILE_W/2,(cell.x+cell.y)*TILE_H/2)
+	return IsoMathScript.grid_to_screen(cell,TILE_W,TILE_H)
+
 
 func screen_to_world(p:Vector2) -> Vector2:
-	return (p-camera_offset)/zoom_level
+	return IsoMathScript.screen_to_world(p,camera_offset,zoom_level)
+
 
 func _input(event:InputEvent) -> void:
 	if is_instance_valid(motivation_panel) or is_instance_valid(archery_panel) or is_instance_valid(building_action_panel) or market_window_open:return
@@ -2698,307 +2714,65 @@ func create_wall_preview_cancel_button()->void:
 	preview_cancel_button.position=Vector2(20,100)
 	create_wall_preview_confirm_button()
 
-func get_wall_preview_angle()->float:
-	return (wall_preview_end_pos-wall_preview_start_pos).angle()
+func get_wall_preview_angle() -> float:
+	return wall_geometry.get_wall_preview_angle()
+
 
 func distance_to_segment(point:Vector2,a:Vector2,b:Vector2)->float:
-	var ab:=b-a
-	var length_squared:=ab.length_squared()
-	if length_squared<0.001:return point.distance_to(a)
-	var t:=clampf((point-a).dot(ab)/length_squared,0.0,1.0)
-	return point.distance_to(a+ab*t)
+	return IsoMathScript.distance_to_segment(point,a,b)
 
-func find_wall_anchor(pos:Vector2)->Dictionary:
-	# Nearest existing wall end (preferred) or point along a wall within snapping range.
-	var radius:=WALL_SNAP_RADIUS/maxf(zoom_level,0.5)
-	var best:Dictionary={}
-	var best_distance:=INF
-	for wall in buildings:
-		if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or wall.health<=0:continue
-		var axis:=Vector2.RIGHT.rotated(wall.rotation)
-		var wall_start:Vector2=wall.position-axis*WALL_HALF_LENGTH
-		var wall_end:Vector2=wall.position+axis*WALL_HALF_LENGTH
-		for end_point in [wall_start,wall_end]:
-			var end_distance:float=pos.distance_to(end_point)
-			if end_distance<=radius and end_distance<best_distance:
-				best_distance=end_distance
-				best={"pos":end_point,"wall":wall,"is_end":true}
-	if not best.is_empty():return best
-	for wall in buildings:
-		if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or wall.health<=0:continue
-		var wall_axis:=Vector2.RIGHT.rotated(wall.rotation)
-		var a:Vector2=wall.position-wall_axis*WALL_HALF_LENGTH
-		var b:Vector2=wall.position+wall_axis*WALL_HALF_LENGTH
-		var ratio:=clampf((pos-a).dot(wall_axis)/(2.0*WALL_HALF_LENGTH),0.0,1.0)
-		var projected:=a+wall_axis*(ratio*2.0*WALL_HALF_LENGTH)
-		var line_distance:=pos.distance_to(projected)
-		if line_distance<=radius and line_distance<best_distance:
-			best_distance=line_distance
-			best={"pos":projected,"wall":wall,"is_end":false}
-	return best
 
-func add_wall_marker(marker_pos:Vector2,snapped_to_wall:bool)->void:
-	var marker:=Polygon2D.new()
-	var points:=PackedVector2Array()
-	for k in range(12):
-		var marker_angle:=TAU*float(k)/12.0
-		points.append(Vector2(cos(marker_angle),sin(marker_angle))*7.0)
-	marker.polygon=points
-	marker.position=marker_pos
-	marker.z_index=25
-	marker.color=Color(1.0,0.85,0.2,0.95) if snapped_to_wall else Color(1,1,1,0.85)
-	add_child(marker)
-	wall_preview_nodes.append(marker)
+func find_wall_anchor(pos:Vector2) -> Dictionary:
+	return wall_geometry.find_wall_anchor(pos)
 
-func calculate_wall_preview_positions()->Array[Vector2]:
-	var positions:Array[Vector2]=[]
-	var start_pos:=wall_preview_start_pos
-	var end_pos:=wall_preview_end_pos
-	var line_vector:=end_pos-start_pos
-	var line_length:=line_vector.length()
-	if line_length<0.01:
-		positions.append(start_pos)
-		return positions
-	var direction:=line_vector/line_length
-	var angle:=line_vector.angle()
-	# When an end is joined to an existing wall, the segment's tip (not its centre) sits on the joint.
-	if wall_preview_start_snapped:
-		start_pos+=direction*WALL_HALF_LENGTH
-	if wall_preview_end_snapped:
-		end_pos-=direction*WALL_HALF_LENGTH
-	line_vector=end_pos-start_pos
-	if line_vector.dot(direction)<0.0:
-		positions.append((wall_preview_start_pos+wall_preview_end_pos)*0.5)
-		return positions
-	line_length=line_vector.length()
-	if line_length<0.01:
-		positions.append(start_pos)
-		return positions
-	var wall_shape:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
-	var support_radius:=0.0
-	for vertex in wall_shape:
-		support_radius=maxf(support_radius,vertex.rotated(angle).dot(direction))
-	var center_spacing:=maxf(1.0,2.0*support_radius)
-	var segment_count:=maxi(1,ceili(line_length/center_spacing))
-	for i in range(segment_count+1):
-		positions.append(start_pos+line_vector*(float(i)/float(segment_count)))
-	return positions
 
-func wall_connection_is_valid(wall_center:Vector2,wall_angle:float,existing_wall:Node2D)->bool:
-	if not is_instance_valid(existing_wall) or existing_wall.health<=0 or existing_wall.building_type!="Wall" or existing_wall.team!=0:
-		return false
-	var candidate_axis:=Vector2.RIGHT.rotated(wall_angle).normalized()
-	var existing_axis:=Vector2.RIGHT.rotated(existing_wall.rotation).normalized()
-	var candidate_start:=wall_center-candidate_axis*33.0
-	var candidate_end:=wall_center+candidate_axis*33.0
-	var existing_start:=existing_wall.position-existing_axis*33.0
-	var existing_end:=existing_wall.position+existing_axis*33.0
-	var parallel_alignment:=absf(candidate_axis.dot(existing_axis))
-	var tolerance:=WALL_CONNECTION_TOLERANCE
-	# Nearly parallel walls may only continue end-to-end; side-by-side overlap stays invalid.
-	if parallel_alignment>=cos(deg_to_rad(15.0)):
-		return candidate_start.distance_to(existing_start)<=tolerance or candidate_start.distance_to(existing_end)<=tolerance or candidate_end.distance_to(existing_start)<=tolerance or candidate_end.distance_to(existing_end)<=tolerance
-	# Any other angle (corner, diagonal, T): an end of one wall must touch the other wall's body or end.
-	for endpoint in [candidate_start,candidate_end]:
-		if distance_to_segment(endpoint,existing_start,existing_end)<=tolerance:
-			return true
-	for endpoint in [existing_start,existing_end]:
-		if distance_to_segment(endpoint,candidate_start,candidate_end)<=tolerance:
-			return true
-	return false
+func add_wall_marker(marker_pos:Vector2,snapped_to_wall:bool) -> void:
+	wall_geometry.add_wall_marker(marker_pos,snapped_to_wall)
 
-func wall_segment_overlaps_building(wall_center:Vector2, wall_angle:float, building:Node2D)->bool:
-	if not is_instance_valid(building) or building.health<=0:
-		return false
-	var wall_polygon:=PackedVector2Array()
-	var wall_local:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
-	for vertex in wall_local:
-		wall_polygon.append(wall_center+vertex.rotated(wall_angle))
-	var building_shape:=building.get_node_or_null("Polygon2D") as Polygon2D
-	if building_shape==null or building_shape.polygon.size()<3:
-		var fallback_radius:=58.0 if building.building_type=="Town Center" else 38.0
-		return wall_center.distance_to(building.position)<fallback_radius+33.0
-	var building_polygon:=PackedVector2Array()
-	for vertex in building_shape.polygon:
-		building_polygon.append(to_local(building_shape.to_global(vertex)))
-	return wall_polygons_overlap(wall_polygon,building_polygon)
 
-func wall_polygons_overlap(a:PackedVector2Array,b:PackedVector2Array)->bool:
-	if a.size()<3 or b.size()<3:
-		return false
-	for polygon in [a,b]:
-		for i in range(polygon.size()):
-			var edge:Vector2=polygon[(i+1)%polygon.size()]-polygon[i]
-			if edge.length_squared()<0.0001:
-				continue
-			var axis:=Vector2(-edge.y,edge.x).normalized()
-			var min_a:=INF
-			var max_a:=-INF
-			var min_b:=INF
-			var max_b:=-INF
-			for point in a:
-				var projection:=point.dot(axis)
-				min_a=minf(min_a,projection)
-				max_a=maxf(max_a,projection)
-			for point in b:
-				var projection:=point.dot(axis)
-				min_b=minf(min_b,projection)
-				max_b=maxf(max_b,projection)
-			if max_a<=min_b or max_b<=min_a:
-				return false
-	return true
+func calculate_wall_preview_positions() -> Array[Vector2]:
+	return wall_geometry.calculate_wall_preview_positions()
 
-func wall_segment_overlaps_resource(wall_center:Vector2,wall_angle:float,node:Node2D)->bool:
-	if not is_instance_valid(node) or node.amount<=0:
-		return false
-	var resource_shape:=node.get_node_or_null("Polygon2D") as Polygon2D
-	if resource_shape==null or resource_shape.polygon.size()<3:
-		return wall_center.distance_to(node.position)<25.0+33.0
-	var wall_polygon:=PackedVector2Array()
-	for vertex in PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]):
-		wall_polygon.append(wall_center+vertex.rotated(wall_angle))
-	var resource_polygon:=PackedVector2Array()
-	for vertex in resource_shape.polygon:
-		resource_polygon.append(to_local(resource_shape.to_global(vertex)))
-	return wall_polygons_overlap(wall_polygon,resource_polygon)
 
-func wall_segment_overlaps_tree(wall_center:Vector2,wall_angle:float,tree_position:Vector2)->bool:
-	var wall_polygon:=PackedVector2Array()
-	for vertex in PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]):
-		wall_polygon.append(wall_center+vertex.rotated(wall_angle))
-	var tree_polygon:=PackedVector2Array()
-	var tree_local:=PackedVector2Array([Vector2(0,-22),Vector2(12,-6),Vector2(8,7),Vector2(0,12),Vector2(-8,7),Vector2(-12,-6)])
-	var actual_tree_center:=tree_position+Vector2(0,-10)
-	for vertex in tree_local:
-		tree_polygon.append(actual_tree_center+vertex)
-	return wall_polygons_overlap(wall_polygon,tree_polygon)
+func wall_connection_is_valid(wall_center:Vector2,wall_angle:float,existing_wall:Node2D) -> bool:
+	return wall_geometry.wall_connection_is_valid(wall_center,wall_angle,existing_wall)
 
-func wall_segment_overlaps_unit(wall_center:Vector2,wall_angle:float,unit:Node2D)->bool:
-	if not is_instance_valid(unit) or unit.health<=0 or unit.sheltered:
-		return false
-	var unit_body:=unit.get_node_or_null("Body") as Polygon2D
-	var wall_polygon:=PackedVector2Array()
-	var wall_local:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
-	for vertex in wall_local:
-		wall_polygon.append(wall_center+vertex.rotated(wall_angle))
-	if unit_body==null or unit_body.polygon.size()<3:
-		return wall_center.distance_to(unit.position)<16.0+33.0
-	var unit_polygon:=PackedVector2Array()
-	for vertex in unit_body.polygon:
-		unit_polygon.append(to_local(unit_body.to_global(vertex)))
-	return wall_polygons_overlap(wall_polygon,unit_polygon)
 
-func update_wall_preview()->void:
-	clear_wall_preview_nodes()
-	if not wall_preview_mode or not wall_preview_has_start:return
-	add_wall_marker(wall_preview_start_pos,wall_preview_start_snapped)
-	if wall_preview_end_pos.distance_to(wall_preview_start_pos)>1.0:
-		add_wall_marker(wall_preview_end_pos,wall_preview_end_snapped)
-	var positions:=calculate_wall_preview_positions()
-	var angle:=get_wall_preview_angle()
-	var wall_polygon:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)])
-	var outline_points:=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0),Vector2(0,-17)])
-	var has_building_overlap:=false
-	var has_existing_wall_overlap:=false
-	var has_resource_overlap:=false
-	var has_tree_overlap:=false
-	var has_unit_overlap:=false
-	for pos in positions:
-		var cell:=world_to_grid(pos)
-		if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:
-			help_label.text="Wall preview exceeds map bounds"
-			clear_wall_preview_nodes()
-			return
-		var segment_valid:=true
-		for building in buildings+enemy_buildings:
-			if wall_segment_overlaps_building(pos,angle,building):
-				if building.building_type=="Wall" and wall_connection_is_valid(pos,angle,building):
-					continue
-				segment_valid=false
-				if building.building_type=="Wall":
-					has_existing_wall_overlap=true
-				else:
-					has_building_overlap=true
-				break
-		if segment_valid:
-			for resource_node in resource_nodes:
-				if wall_segment_overlaps_resource(pos,angle,resource_node):
-					segment_valid=false
-					has_resource_overlap=true
-					break
-		if segment_valid:
-			for tree_position in tree_positions:
-				if wall_segment_overlaps_tree(pos,angle,tree_position):
-					segment_valid=false
-					has_tree_overlap=true
-					break
-		if segment_valid:
-			for unit in units:
-				if wall_segment_overlaps_unit(pos,angle,unit):
-					segment_valid=false
-					has_unit_overlap=true
-					break
-		var ghost:=Node2D.new()
-		ghost.position=pos
-		ghost.rotation=angle
-		ghost.z_index=20
-		var shape:=Polygon2D.new()
-		shape.name="Polygon2D"
-		shape.polygon=wall_polygon
-		shape.color=Color(0.2,0.85,1.0,0.55) if segment_valid else Color(1.0,0.08,0.08,0.62)
-		ghost.add_child(shape)
-		var outline:=Line2D.new()
-		outline.points=outline_points
-		outline.width=2.0
-		outline.default_color=Color(0.1,0.9,1.0,0.9) if segment_valid else Color(1.0,0.05,0.05,1.0)
-		ghost.add_child(outline)
-		add_child(ghost)
-		wall_preview_nodes.append(ghost)
-	if has_building_overlap:
-		help_label.text="Invalid wall segments: overlapping a building"
-	elif has_existing_wall_overlap:
-		help_label.text="Invalid wall segments: overlapping an existing wall"
-	elif has_resource_overlap:
-		help_label.text="Invalid wall segments: overlapping a resource"
-	elif has_tree_overlap:
-		help_label.text="Invalid wall segments: overlapping a tree"
-	elif has_unit_overlap:
-		help_label.text="Invalid wall segments: overlapping a unit"
-	else:
-		help_label.text="Wall preview clear of all obstacles"
+func wall_segment_overlaps_building(wall_center:Vector2,wall_angle:float,building:Node2D) -> bool:
+	return wall_geometry.wall_segment_overlaps_building(wall_center,wall_angle,building)
 
-func clear_wall_preview_nodes()->void:
-	for ghost in wall_preview_nodes:
-		if is_instance_valid(ghost):ghost.queue_free()
-	wall_preview_nodes.clear()
 
-func cancel_wall_preview()->void:
-	clear_wall_preview_nodes()
-	wall_preview_mode=false
-	wall_preview_has_start=false
-	if is_instance_valid(preview_cancel_button):preview_cancel_button.queue_free()
-	preview_cancel_button=null
-	if is_instance_valid(wall_preview_confirm_button):wall_preview_confirm_button.queue_free()
-	wall_preview_confirm_button=null
-	help_label.text="Wall preview cancelled"
+func wall_polygons_overlap(a:PackedVector2Array,b:PackedVector2Array) -> bool:
+	return wall_geometry.wall_polygons_overlap(a,b)
 
-func wall_preview_positions_valid(positions:Array[Vector2],angle:float)->bool:
-	if positions.is_empty():return false
-	for pos in positions:
-		var cell:=world_to_grid(pos)
-		if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return false
-		for building in buildings+enemy_buildings:
-			if wall_segment_overlaps_building(pos,angle,building):
-				if building.building_type=="Wall" and wall_connection_is_valid(pos,angle,building):
-					continue
-				return false
-		for resource_node in resource_nodes:
-			if wall_segment_overlaps_resource(pos,angle,resource_node):return false
-		for tree_position in tree_positions:
-			if wall_segment_overlaps_tree(pos,angle,tree_position):return false
-		for unit in units:
-			if wall_segment_overlaps_unit(pos,angle,unit):return false
-	return true
+
+func wall_segment_overlaps_resource(wall_center:Vector2,wall_angle:float,node:Node2D) -> bool:
+	return wall_geometry.wall_segment_overlaps_resource(wall_center,wall_angle,node)
+
+
+func wall_segment_overlaps_tree(wall_center:Vector2,wall_angle:float,tree_position:Vector2) -> bool:
+	return wall_geometry.wall_segment_overlaps_tree(wall_center,wall_angle,tree_position)
+
+
+func wall_segment_overlaps_unit(wall_center:Vector2,wall_angle:float,unit:Node2D) -> bool:
+	return wall_geometry.wall_segment_overlaps_unit(wall_center,wall_angle,unit)
+
+
+func update_wall_preview() -> void:
+	wall_geometry.update_wall_preview()
+
+
+func clear_wall_preview_nodes() -> void:
+	wall_geometry.clear_wall_preview_nodes()
+
+
+func cancel_wall_preview() -> void:
+	wall_geometry.cancel_wall_preview()
+
+
+func wall_preview_positions_valid(positions:Array[Vector2],angle:float) -> bool:
+	return wall_geometry.wall_preview_positions_valid(positions,angle)
+
 
 func create_wall_preview_confirm_button()->void:
 	if is_instance_valid(wall_preview_confirm_button):wall_preview_confirm_button.queue_free()
@@ -3337,14 +3111,12 @@ func update_building_ghost()->void:
 	position_placement_buttons()
 
 func is_position_inside_map(pos:Vector2)->bool:
-	var cell=world_to_grid(pos)
-	return cell.x>=0 and cell.y>=0 and cell.x<GRID.x and cell.y<GRID.y
+	return IsoMathScript.is_position_inside_map(pos,GRID)
+
 
 func snap_to_map_cell(pos:Vector2)->Vector2:
-	var cell=world_to_grid(pos)
-	cell.x=clampi(cell.x,0,GRID.x-1)
-	cell.y=clampi(cell.y,0,GRID.y-1)
-	return grid_to_screen(cell)
+	return IsoMathScript.snap_to_map_cell(pos,GRID)
+
 
 func place_building(pos:Vector2) -> void:
 	if not placing_building: return
@@ -3992,10 +3764,9 @@ func monitor_enemy_attack() -> void:
 		enemy_attack_active=false
 		enemy_attack_group.clear()
 
-func request_path(unit:Node2D,to_pos:Vector2)->void:
-	if not pathfinding_queue.has(unit):
-		pathfinding_queue.append(unit)
-	unit.pending_path_destination=to_pos
+func request_path(unit:Node2D,to_pos:Vector2) -> void:
+	pathfinder.request_path(unit,to_pos)
+
 
 func gate_state_changed(_gate:Node2D)->void:
 	blocked_cell_cache.clear()
@@ -4005,203 +3776,44 @@ func prepare_gate_for_move(unit:Node2D,_to_pos:Vector2)->void:
 	if is_instance_valid(unit):
 		unit.planned_gate=null
 
-func process_pathfinding_queue()->void:
-	var count=min(pathfinding_budget,pathfinding_queue.size())
-	for i in range(count):
-		var unit=pathfinding_queue.pop_front()
-		if is_instance_valid(unit):
-			unit.execute_pending_path()
+func process_pathfinding_queue() -> void:
+	pathfinder.process_pathfinding_queue()
 
-func calculate_wall_cells(start_cell:Vector2i,end_cell:Vector2i)->Array[Vector2i]:
-	# Snap the tapped endpoint to the closest of four straight screen-space grid directions.
-	# Candidate directions are evaluated by their perpendicular screen-space error.
-	var directions:Array[Vector2i]=[Vector2i(1,0),Vector2i(0,1),Vector2i(1,1),Vector2i(1,-1)]
-	var target_screen:=grid_to_screen(end_cell)-grid_to_screen(start_cell)
-	var best_error:=INF
-	var best_direction:=Vector2i(1,0)
-	var best_steps:=0
-	for direction in directions:
-		var screen_step:=grid_to_screen(direction)
-		var steps:=roundi(target_screen.dot(screen_step)/screen_step.length_squared())
-		var projected_cell:=start_cell+direction*steps
-		if projected_cell.x<0 or projected_cell.y<0 or projected_cell.x>=GRID.x or projected_cell.y>=GRID.y:
-			continue
-		var projected_screen:=screen_step*steps
-		var error:=target_screen.distance_squared_to(projected_screen)
-		if error<best_error:
-			best_error=error
-			best_direction=direction
-			best_steps=steps
-	var cells:Array[Vector2i]=[]
-	cells.append(start_cell)
-	if best_steps==0:return cells
-	var signed_step:=1 if best_steps>0 else -1
-	for i in range(absi(best_steps)):
-		cells.append(cells[-1]+best_direction*signed_step)
-	return cells
+
+func calculate_wall_cells(start_cell:Vector2i,end_cell:Vector2i) -> Array[Vector2i]:
+	return wall_geometry.calculate_wall_cells(start_cell,end_cell)
+
 
 func world_to_grid(pos:Vector2)->Vector2i:
-	var sx=pos.x/32.0
-	var sy=pos.y/16.0
-	return Vector2i(roundi((sx+sy)/2.0),roundi((sy-sx)/2.0))
+	return IsoMathScript.world_to_grid(pos)
+
 
 var blocked_cell_cache:Dictionary={}
 var blocked_cell_cache_frame:=-1
 
-func stamp_blocked_cells(center_pos:Vector2,radius:float)->void:
-	var center_cell:=world_to_grid(center_pos)
-	for dx in range(-3,4):
-		for dy in range(-3,4):
-			var cell:=center_cell+Vector2i(dx,dy)
-			if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:continue
-			if grid_to_screen(cell).distance_to(center_pos)<radius:
-				blocked_cell_cache[cell]=true
+func stamp_blocked_cells(center_pos:Vector2,radius:float) -> void:
+	pathfinder.stamp_blocked_cells(center_pos,radius)
 
-func refresh_blocked_cell_cache()->void:
-	# Rebuilt at most once per frame, only when pathfinding actually asks for it.
-	var frame:=Engine.get_process_frames()
-	if blocked_cell_cache_frame==frame:return
-	blocked_cell_cache_frame=frame
-	blocked_cell_cache.clear()
-	for b in buildings:
-		if is_instance_valid(b) and b.health>0 and not b.is_passable():stamp_blocked_cells(b.position,42.0)
-	for b in enemy_buildings:
-		if is_instance_valid(b) and b.health>0 and not b.is_passable():stamp_blocked_cells(b.position,42.0)
-	for t in tree_positions:
-		stamp_blocked_cells(t,30.0)
 
-func is_cell_blocked(cell:Vector2i,mover:Node2D)->bool:
-	if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return true
-	refresh_blocked_cell_cache()
-	if blocked_cell_cache.has(cell):return true
-	# Units are dynamic: do not bake their temporary positions into A* paths.
-	# Soft separation and local steering are handled during movement instead.
-	return false
+func refresh_blocked_cell_cache() -> void:
+	pathfinder.refresh_blocked_cell_cache()
 
-func find_path_basic(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVector2Array:
-	var start=world_to_grid(start_pos)
-	var finish=world_to_grid(end_pos)
-	if start==finish:return PackedVector2Array([end_pos])
-	# Keep the search local to a small rectangle around the order.
-	var margin=8
-	var min_x=max(0,min(start.x,finish.x)-margin)
-	var max_x=min(GRID.x-1,max(start.x,finish.x)+margin)
-	var min_y=max(0,min(start.y,finish.y)-margin)
-	var max_y=min(GRID.y-1,max(start.y,finish.y)+margin)
-	var open:Array[Vector2i]=[start]
-	var closed:Dictionary={}
-	var came_from:Dictionary={}
-	var costs:Dictionary={start:0.0}
-	var scores:Dictionary={start:float(start.distance_to(finish))}
-	var visited=0
-	while not open.is_empty() and visited<600:
-		# Find the lowest score without repeatedly sorting the whole open list.
-		var best_index=0
-		var best_score=float(scores.get(open[0],INF))
-		for oi in range(1,open.size()):
-			var candidate_score=float(scores.get(open[oi],INF))
-			if candidate_score<best_score:
-				best_score=candidate_score
-				best_index=oi
-		var current=open.pop_at(best_index)
-		if closed.has(current):continue
-		closed[current]=true
-		visited+=1
-		if current==finish:break
-		for delta in [Vector2i(1,0),Vector2i(-1,0),Vector2i(0,1),Vector2i(0,-1),Vector2i(1,1),Vector2i(1,-1),Vector2i(-1,1),Vector2i(-1,-1)]:
-			var next=current+delta
-			if next.x<min_x or next.x>max_x or next.y<min_y or next.y>max_y:continue
-			if closed.has(next):continue
-			if next!=finish and is_cell_blocked(next,mover):continue
-			var step=1.0 if abs(delta.x)+abs(delta.y)==1 else 1.4
-			var new_cost=costs[current]+step
-			if new_cost<costs.get(next,INF):
-				came_from[next]=current
-				costs[next]=new_cost
-				scores[next]=new_cost+float(next.distance_to(finish))
-				if not open.has(next):open.append(next)
-	if not came_from.has(finish):return PackedVector2Array([end_pos])
-	var cells:Array[Vector2i]=[]
-	var cell=finish
-	while cell!=start:
-		cells.push_front(cell)
-		if not came_from.has(cell):break
-		cell=came_from[cell]
-	var points:=PackedVector2Array()
-	for cell_point in cells:
-		points.append(grid_to_screen(cell_point))
-	points.append(end_pos)
-	return points
 
-func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D,reserve_gate:bool=true)->PackedVector2Array:
-	var base_route:=find_path_basic(start_pos,end_pos,mover)
-	var base_clear:=is_route_clear(start_pos,base_route,mover)
-	var best_route:=base_route if base_clear else PackedVector2Array()
-	var best_gate:Node2D=null
-	if not base_clear and mover!=null and mover.team==0:
-		var gate_candidates:Array[Node2D]=[]
-		for gate in buildings:
-			if not is_instance_valid(gate) or not gate.is_gate or gate.team!=0 or gate.health<=0 or not gate.is_complete or gate.gate_mode=="closed":
-				continue
-			var start_local:Vector2=(start_pos-gate.position).rotated(-gate.rotation)
-			var end_local:Vector2=(end_pos-gate.position).rotated(-gate.rotation)
-			if absf(start_local.y)<8.0 or absf(end_local.y)<8.0 or start_local.y*end_local.y>=0.0:
-				continue
-			gate_candidates.append(gate)
-		# Geographic selection: nearest gate to the unit first, independent of route length.
-		gate_candidates.sort_custom(func(a:Node2D,b:Node2D)->bool:
-			return start_pos.distance_squared_to(a.position)<start_pos.distance_squared_to(b.position)
-		)
-		for gate in gate_candidates:
-			var start_local:Vector2=(start_pos-gate.position).rotated(-gate.rotation)
-			var start_side:=signf(start_local.y)
-			var approach:Vector2=gate.to_global(Vector2(0.0,start_side*52.0))
-			var exit_point:Vector2=gate.to_global(Vector2(0.0,-start_side*52.0))
-			var was_open:bool=gate.gate_is_open
-			gate.gate_is_open=true
-			blocked_cell_cache.clear()
-			blocked_cell_cache_frame=-1
-			var approach_route:=find_path_basic(start_pos,approach,mover)
-			var exit_route:=find_path_basic(exit_point,end_pos,mover)
-			var candidate_clear:=is_route_clear(start_pos,approach_route,mover)
-			candidate_clear=candidate_clear and is_route_clear(approach,PackedVector2Array([exit_point]),mover)
-			candidate_clear=candidate_clear and is_route_clear(exit_point,exit_route,mover)
-			gate.gate_is_open=was_open
-			blocked_cell_cache.clear()
-			blocked_cell_cache_frame=-1
-			if candidate_clear:
-				best_route=PackedVector2Array()
-				for point in approach_route:
-					best_route.append(point)
-				best_route.append(exit_point)
-				for point in exit_route:
-					best_route.append(point)
-				best_gate=gate
-				break
-	if reserve_gate and mover!=null and mover.team==0:
-		if best_gate==null and base_clear:
-			best_gate=find_gate_crossed_by_route(start_pos,best_route)
-		if best_gate!=null:
-			mover.planned_gate=best_gate
-			if best_gate.gate_mode=="automatic":
-				best_gate.open_gate_for_auto_passage()
-		else:
-			mover.planned_gate=null
-	return best_route if not best_route.is_empty() else base_route
+func is_cell_blocked(cell:Vector2i,mover:Node2D) -> bool:
+	return pathfinder.is_cell_blocked(cell,mover)
 
-func is_route_clear(start_pos:Vector2,points:PackedVector2Array,mover:Node2D)->bool:
-	if points.is_empty():
-		return false
-	var previous:=start_pos
-	for waypoint in points:
-		var segment_length:=previous.distance_to(waypoint)
-		var sample_count:int=maxi(1,int(ceil(segment_length/12.0)))
-		for sample_index in range(1,sample_count+1):
-			var sample_pos:=previous.lerp(waypoint,float(sample_index)/float(sample_count))
-			if is_route_point_blocked(sample_pos):
-				return false
-		previous=waypoint
-	return true
+
+func find_path_basic(start_pos:Vector2,end_pos:Vector2,mover:Node2D) -> PackedVector2Array:
+	return pathfinder.find_path_basic(start_pos,end_pos,mover)
+
+
+func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D,reserve_gate:bool=true) -> PackedVector2Array:
+	return pathfinder.find_path(start_pos,end_pos,mover,reserve_gate)
+
+
+func is_route_clear(start_pos:Vector2,points:PackedVector2Array,mover:Node2D) -> bool:
+	return pathfinder.is_route_clear(start_pos,points,mover)
+
 
 const TRENCH_RADIUS:=30.0
 const TRENCH_SPEED_MULTIPLIER:=0.5
@@ -4278,59 +3890,21 @@ func has_trenches()->bool:
 				break
 	return trench_presence
 
-func is_route_point_blocked(pos:Vector2)->bool:
-	for structure in buildings:
-		if is_instance_valid(structure) and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
-			return true
-	for structure in enemy_buildings:
-		if is_instance_valid(structure) and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
-			return true
-	for tree_pos in tree_positions:
-		if pos.distance_to(tree_pos)<26.0:
-			return true
-	return false
+func is_route_point_blocked(pos:Vector2) -> bool:
+	return pathfinder.is_route_point_blocked(pos)
 
-func route_length(start_pos:Vector2,points:PackedVector2Array)->float:
-	var total:=0.0
-	var previous:=start_pos
-	for waypoint in points:
-		total+=previous.distance_to(waypoint)
-		previous=waypoint
-	return total
 
-func find_gate_crossed_by_route(start_pos:Vector2,points:PackedVector2Array)->Node2D:
-	var previous:=start_pos
-	for waypoint in points:
-		for gate in buildings:
-			if not is_instance_valid(gate) or not gate.is_gate or gate.team!=0 or gate.health<=0:
-				continue
-			var local_start:Vector2=(previous-gate.position).rotated(-gate.rotation)
-			var local_end:Vector2=(waypoint-gate.position).rotated(-gate.rotation)
-			if local_start.y*local_end.y>0.0 or absf(local_start.y-local_end.y)<0.001:
-				continue
-			var ratio:=clampf(-local_start.y/(local_end.y-local_start.y),0.0,1.0)
-			if absf(lerpf(local_start.x,local_end.x,ratio))<=43.0:
-				return gate
-		previous=waypoint
-	return null
+func route_length(start_pos:Vector2,points:PackedVector2Array) -> float:
+	return pathfinder.route_length(start_pos,points)
 
-func is_unit_position_blocked(pos:Vector2, mover:Node2D, attack_target:Node2D=null) -> bool:
-	# Buildings block movement; the active target is exempt so units can approach it.
-	for structure in buildings:
-		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
-			return true
-	for structure in enemy_buildings:
-		if is_instance_valid(structure) and structure!=attack_target and structure.health>0 and not structure.is_passable() and pos.distance_to(structure.position)<34.0:
-			return true
-	# Trees are solid obstacles for movement.
-	for tree_pos in tree_positions:
-		if pos.distance_to(tree_pos)<26.0:
-			return true
-	# Unit collisions are soft: only prevent near-exact overlap, so crowds can flow past each other.
-	for other in units:
-		if is_instance_valid(other) and other!=mover and other.health>0 and pos.distance_to(other.position)<12.0:
-			return true
-	return false
+
+func find_gate_crossed_by_route(start_pos:Vector2,points:PackedVector2Array) -> Node2D:
+	return pathfinder.find_gate_crossed_by_route(start_pos,points)
+
+
+func is_unit_position_blocked(pos:Vector2,mover:Node2D,attack_target:Node2D=null) -> bool:
+	return pathfinder.is_unit_position_blocked(pos,mover,attack_target)
+
 func get_motivation_center()->Node2D:
 	for building in buildings:
 		if is_instance_valid(building) and building.team==0 and building.health>0 and building.building_type=="Motivation Center" and building.is_complete:
@@ -4852,164 +4426,35 @@ func close_motivation_center_window()->void:
 	motivation_activate_button=null
 	motivation_upgrade_button=null
 
-func open_market_window()->void:
-	if market_window_open:return
-	market_window_open=true
-	market_panel=PanelContainer.new()
-	market_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	market_panel.position=Vector2(-210,-175)
-	market_panel.size=Vector2(420,350)
-	market_panel.custom_minimum_size=Vector2(420,350)
-	market_panel.z_index=200
-	market_panel.add_theme_stylebox_override("panel",make_panel_style())
-	hud.add_child(market_panel)
-	var v:=VBoxContainer.new()
-	v.add_theme_constant_override("separation",8)
-	market_panel.add_child(v)
-	var title:=Label.new()
-	var market_level=selected_building.building_upgrade_level if is_instance_valid(selected_building) else 1
-	title.text="MARKET — LEVEL %d" % market_level
-	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(title)
-	var market_info:=Label.new()
-	market_info.text="Level 2 bonus: +20% when buying Gold or Stone." if market_level>=2 else "Standard exchange rates."
-	market_info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(market_info)
-	var sell_row:=HBoxContainer.new()
-	v.add_child(sell_row)
-	var sell_label:=Label.new()
-	sell_label.text="Sell:"
-	sell_row.add_child(sell_label)
-	market_sell_option=OptionButton.new()
-	for resource in ["food","wood","stone","gold"]:
-		market_sell_option.add_item(resource.capitalize())
-	sell_row.add_child(market_sell_option)
-	var buy_row:=HBoxContainer.new()
-	v.add_child(buy_row)
-	var buy_label:=Label.new()
-	buy_label.text="Buy:"
-	buy_row.add_child(buy_label)
-	market_buy_option=OptionButton.new()
-	for resource in ["food","wood","stone","gold"]:
-		market_buy_option.add_item(resource.capitalize())
-	market_buy_option.select(1)
-	buy_row.add_child(market_buy_option)
-	var amount_row:=HBoxContainer.new()
-	v.add_child(amount_row)
-	var amount_label:=Label.new()
-	amount_label.text="Amount to sell (min 10):"
-	amount_row.add_child(amount_label)
-	market_amount_spin=SpinBox.new()
-	market_amount_spin.min_value=10
-	market_amount_spin.max_value=max(10,resources["food"])
-	market_amount_spin.value=10
-	market_amount_spin.step=1
-	market_amount_spin.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	amount_row.add_child(market_amount_spin)
-	var subtract_10_button:=Button.new()
-	subtract_10_button.text="-10"
-	subtract_10_button.pressed.connect(func(): adjust_market_amount(-10))
-	amount_row.add_child(subtract_10_button)
-	var add_10_button:=Button.new()
-	add_10_button.text="+10"
-	add_10_button.pressed.connect(func(): adjust_market_amount(10))
-	amount_row.add_child(add_10_button)
-	var subtract_100_button:=Button.new()
-	subtract_100_button.text="-100"
-	subtract_100_button.pressed.connect(func(): adjust_market_amount(-100))
-	amount_row.add_child(subtract_100_button)
-	var add_100_button:=Button.new()
-	add_100_button.text="+100"
-	add_100_button.pressed.connect(func(): adjust_market_amount(100))
-	amount_row.add_child(add_100_button)
-	market_preview_label=Label.new()
-	market_preview_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(market_preview_label)
-	var market_upgrade_button:=Button.new()
-	market_upgrade_button.text="Upgrade Market (L2) — 120W 80G 60S"
-	market_upgrade_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	market_upgrade_button.visible=market_level<2 and is_instance_valid(selected_building) and selected_building.is_complete and not selected_building.is_upgrading and find_town_center_level()>=2
-	market_upgrade_button.pressed.connect(upgrade_market_from_window)
-	v.add_child(market_upgrade_button)
-	var action_row:=HBoxContainer.new()
-	v.add_child(action_row)
-	var exchange_button:=Button.new()
-	exchange_button.text="Exchange"
-	exchange_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	exchange_button.pressed.connect(execute_market_exchange)
-	action_row.add_child(exchange_button)
-	var close_button:=Button.new()
-	close_button.text="Close"
-	close_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	close_button.pressed.connect(close_market_window)
-	action_row.add_child(close_button)
-	market_sell_option.item_selected.connect(update_market_preview)
-	market_buy_option.item_selected.connect(update_market_preview)
-	market_amount_spin.value_changed.connect(update_market_preview)
-	update_market_preview(0)
+func open_market_window() -> void:
+	market_window.open_market_window()
 
-func upgrade_market_from_window()->void:
-	close_market_window()
-	upgrade_selected_building()
 
-func close_market_window()->void:
-	market_window_open=false
-	if is_instance_valid(market_panel):
-		market_panel.queue_free()
-	market_panel=null
+func upgrade_market_from_window() -> void:
+	market_window.upgrade_market_from_window()
 
-func market_resource_name(index:int)->String:
-	return ["food","wood","stone","gold"][index]
 
-func adjust_market_amount(delta:int)->void:
-	if not is_instance_valid(market_amount_spin):return
-	var sell_type=market_resource_name(market_sell_option.selected)
-	market_amount_spin.max_value=max(10,int(resources[sell_type]))
-	market_amount_spin.value=clamp(market_amount_spin.value+delta,10,market_amount_spin.max_value)
-	update_market_preview(0)
+func close_market_window() -> void:
+	market_window.close_market_window()
 
-func market_received_amount(sell_type:String,buy_type:String,amount:int)->int:
-	var received=float(amount)*MARKET_PRICES[sell_type]/MARKET_PRICES[buy_type]
-	if is_instance_valid(selected_building) and selected_building.building_type=="Market" and selected_building.building_upgrade_level>=2 and buy_type in ["gold","stone"]:
-		received*=1.2
-	return int(floor(received))
 
-func update_market_preview(_value:float)->void:
-	if not is_instance_valid(market_preview_label):return
-	var sell_type=market_resource_name(market_sell_option.selected)
-	var buy_type=market_resource_name(market_buy_option.selected)
-	var amount=int(market_amount_spin.value)
-	if sell_type==buy_type:
-		market_preview_label.text="Choose two different resources."
-		return
-	var received=market_received_amount(sell_type,buy_type,amount)
-	market_preview_label.text="You receive: %d %s\nOwned: %d %s" % [received,buy_type.capitalize(),resources[sell_type],sell_type.capitalize()]
-	market_amount_spin.max_value=max(10,int(resources[sell_type]))
+func market_resource_name(index:int) -> String:
+	return market_window.market_resource_name(index)
 
-func execute_market_exchange()->void:
-	var sell_type=market_resource_name(market_sell_option.selected)
-	var buy_type=market_resource_name(market_buy_option.selected)
-	var amount=int(market_amount_spin.value)
-	if sell_type==buy_type:
-		market_preview_label.text="Choose two different resources."
-		return
-	if amount<MARKET_MIN_AMOUNT:
-		market_preview_label.text="Minimum sale is 10 units."
-		return
-	if amount>int(resources.get(sell_type,0)):
-		market_preview_label.text="Not enough %s." % sell_type.capitalize()
-		return
-	var received=market_received_amount(sell_type,buy_type,amount)
-	if received<1:
-		market_preview_label.text="Exchange amount is too small."
-		return
-	var total=int(resources.food)+int(resources.wood)+int(resources.gold)+int(resources.stone)
-	if total-amount+received>storage_capacity:
-		market_preview_label.text="Storage limit would be exceeded."
-		return
-	resources[sell_type]-=amount
-	resources[buy_type]+=received
-	update_status()
-	update_market_preview(0)
-	market_preview_label.text="Exchange successful: %d %s for %d %s." % [amount,sell_type.capitalize(),received,buy_type.capitalize()]
+
+func adjust_market_amount(delta:int) -> void:
+	market_window.adjust_market_amount(delta)
+
+
+func market_received_amount(sell_type:String,buy_type:String,amount:int) -> int:
+	return market_window.market_received_amount(sell_type,buy_type,amount)
+
+
+func update_market_preview(_value:float) -> void:
+	market_window.update_market_preview(_value)
+
+
+func execute_market_exchange() -> void:
+	market_window.execute_market_exchange()
+
 
