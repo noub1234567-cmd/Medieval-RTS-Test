@@ -872,28 +872,28 @@ func refresh_volley_focus_button()->void:
 	elif not pending_volley_focus.is_empty():volley_focus_button.text="Volley Focus: ACTIVE"
 	else:volley_focus_button.text="Volley Focus (6+)"
 
-func begin_volley_focus_targeting()->void:
-	volley_focus_visible=false
-	update_volley_focus_overlay()
+func get_volley_focus_targeting_units()->Array[Node2D]:
 	if not pending_volley_focus.is_empty():
-		help_label.text="Volley Focus is already active. Give a new order to cancel it."
-		return
-	var participants:=get_selected_volley_focus_units()
+		return VolleyFocusFormationScript.collect_ranged_units(pending_volley_focus.get("participants",[]),0)
+	return get_selected_volley_focus_units()
+
+func begin_volley_focus_targeting()->void:
+	var participants:=get_volley_focus_targeting_units()
 	if participants.size()<VOLLEY_FOCUS_MIN_UNITS:
 		help_label.text="Volley Focus requires at least 6 Archers or Crossbowmen."
 		return
-	volley_focus_visible=false
-	update_volley_focus_overlay()
+	# Keep the previous circle and order intact until a replacement area is accepted.
 	volley_focus_target_mode=true
 	refresh_volley_focus_button()
-	help_label.text="Tap an enemy or ground point. The fixed bombardment radius is 220."
+	help_label.text="Tap a new enemy or ground point to reposition the Volley Focus circle."
 
 func issue_volley_focus(center:Vector2)->void:
-	volley_focus_target_mode=false
-	var participants:=get_selected_volley_focus_units()
+	var participants:=get_volley_focus_targeting_units()
 	if participants.size()<VOLLEY_FOCUS_MIN_UNITS:
+		volley_focus_target_mode=false
 		refresh_volley_focus_button()
-		help_label.text="Volley Focus cancelled: select at least 6 Archers or Crossbowmen."
+		update_volley_focus_overlay()
+		help_label.text="Volley Focus requires at least 6 living Archers or Crossbowmen."
 		return
 	var explicit_target:Node2D=null
 	var nearest_target_distance:=58.0
@@ -921,13 +921,17 @@ func issue_volley_focus(center:Vector2)->void:
 	else:
 		targets=VolleyFocusFormationScript.collect_targets(units,enemy_buildings,0,center,VOLLEY_FOCUS_RADIUS)
 	if targets.is_empty():
+		volley_focus_target_mode=false
 		refresh_volley_focus_button()
-		help_label.text="No enemy units or buildings inside the selected bombardment circle."
+		update_volley_focus_overlay()
+		help_label.text="No enemy units or buildings inside the selected bombardment circle. Previous Volley Focus order preserved."
 		return
 	var assignments:Dictionary=VolleyFocusFormationScript.build_assignments(participants,targets,center,VOLLEY_FOCUS_RADIUS,VOLLEY_FOCUS_RING_MARGIN)
 	if assignments.size()!=participants.size():
+		volley_focus_target_mode=false
 		refresh_volley_focus_button()
-		help_label.text="Target is out of range from outside the circle. Choose a reachable target or another area."
+		update_volley_focus_overlay()
+		help_label.text="Target is out of range from outside the circle. Previous Volley Focus order preserved."
 		return
 	var group_id:=next_formation_group_id
 	next_formation_group_id+=1
@@ -945,6 +949,7 @@ func issue_volley_focus(center:Vector2)->void:
 		unit.moving=true
 		unit.set_route(unit.destination)
 		destinations[unit]=unit.destination
+	volley_focus_target_mode=false
 	volley_focus_center=center
 	volley_focus_visible=true
 	pending_volley_focus={"participants":participants.duplicate(),"targets":targets.duplicate(),"assignments":assignments,"destinations":destinations,"group_id":group_id,"phase":"moving","elapsed":0.0}
@@ -953,7 +958,7 @@ func issue_volley_focus(center:Vector2)->void:
 	help_label.text="Volley Focus: moving %d ranged units to firing positions outside the circle." % participants.size()
 
 func process_pending_volley_focus(delta:float)->void:
-	if pending_volley_focus.is_empty():return
+	if pending_volley_focus.is_empty() or volley_focus_target_mode:return
 	var participants:Array=pending_volley_focus.get("participants",[])
 	var assignments:Dictionary=pending_volley_focus.get("assignments",{})
 	var destinations:Dictionary=pending_volley_focus.get("destinations",{})
