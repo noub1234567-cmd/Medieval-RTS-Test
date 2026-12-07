@@ -3,6 +3,7 @@ extends Node2D
 var target:Node2D=null
 var damage:int=20
 var attacker_team:int=-1
+var attacker:Node2D=null
 var source_position:=Vector2.ZERO
 var speed:float=520.0
 var direction:=Vector2.RIGHT
@@ -63,8 +64,17 @@ func _process(delta:float)->void:
 	rotation=direction.angle()
 
 func apply_hit()->void:
+	if not is_instance_valid(target):
+		return
 	var impact_point:=target.position
-	target.take_damage(damage)
+	if is_instance_valid(attacker) and attacker_team==0:
+		var tactic_parent:=get_parent()
+		if tactic_parent!=null and tactic_parent.has_method("notify_tactical_attack_hit"):
+			tactic_parent.call("notify_tactical_attack_hit",attacker,target)
+	if target.has_method("is_large_shield_bearer"):
+		target.take_damage(damage,"projectile")
+	else:
+		target.take_damage(damage)
 	if splash_radius<=0.0:return
 	var parent:=get_parent()
 	if parent==null:return
@@ -80,6 +90,7 @@ func apply_hit()->void:
 			for structure in hostile_buildings:
 				if is_instance_valid(structure) and structure!=target and structure.health>0 and structure.position.distance_to(impact_point)<=splash_radius:
 					structure.take_damage(splash_damage)
+
 
 func find_shield_interceptor(from_position:Vector2,to_position:Vector2,target_unit:Node2D)->Node2D:
 	if target_unit==null or not is_instance_valid(target_unit):return null
