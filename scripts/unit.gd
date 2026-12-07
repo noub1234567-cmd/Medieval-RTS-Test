@@ -393,6 +393,8 @@ func is_working_for_production(site:Node2D)->bool:
 
 func move_to(p:Vector2,snap_to_cell:bool=true)->void:
 	auto_engaged=false
+	hold_position=false
+	speed_cap=0.0
 	var movement_parent=get_parent()
 	if movement_parent!=null and movement_parent.has_method("notify_wall_batch_manual_order"):
 		movement_parent.notify_wall_batch_manual_order(self)
@@ -583,6 +585,9 @@ func upgrade_target(site:Node2D)->bool:
 
 func attack_target(enemy:Node2D)->void:
 	auto_engaged=false
+	# A unit holding position only fights what is already within weapon reach.
+	if hold_position and is_instance_valid(enemy) and position.distance_to(enemy.position)>attack_range:return
+	speed_cap=0.0
 	if is_general:return
 	if soldier_data!=null and soldier_data.unit_id in ["medic","siege_tower"]:return
 	if soldier_data!=null and soldier_data.unit_id=="battering_ram":
@@ -605,6 +610,8 @@ func attack_target(enemy:Node2D)->void:
 	moving=false
 
 var auto_engaged:=false
+var hold_position:=false
+var speed_cap:=0.0
 var auto_origin:=Vector2.ZERO
 const AUTO_ATTACK_EXCLUDED:=["medic","siege_tower","battering_ram","scout"]
 
@@ -631,7 +638,7 @@ func auto_acquire_enemy()->void:
 		return
 	if target!=null or not can_auto_attack():return
 	var closest:Node2D=null
-	var nearest:=detection_range
+	var nearest:=attack_range if hold_position else detection_range
 	for candidate in parent.units:
 		if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and not candidate.sheltered:
 			var d:=position.distance_to(candidate.position)
@@ -641,7 +648,7 @@ func auto_acquire_enemy()->void:
 	if closest==null:return
 	var origin:=position
 	attack_target(closest)
-	auto_engaged=true
+	auto_engaged=not hold_position
 	auto_origin=origin
 
 func acquire_player_target()->void:
@@ -886,7 +893,9 @@ func _process(delta:float)->void:
 		if not is_instance_valid(target) or target.health<=0:target=null
 		else:
 			var d=target.position-position
-			if d.length()>attack_range:
+			if hold_position and d.length()>attack_range:
+				target=null
+			elif d.length()>attack_range:
 				var parent=get_parent()
 				target_path_timer-=delta
 				if route.is_empty() or target_path_timer<=0.0:
@@ -1000,7 +1009,7 @@ func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
 	if steer.length()>0.01:
 		move_direction=(move_direction+steer*0.5).normalized()
 	var distance_before_move:=position.distance_to(waypoint)
-	var step_length:=minf(speed*terrain_speed_multiplier*(slow_factor if slow_timer>0.0 else 1.0)*delta,direction.length())
+	var step_length:=minf((minf(speed,speed_cap) if speed_cap>0.0 else speed)*terrain_speed_multiplier*(slow_factor if slow_timer>0.0 else 1.0)*delta,direction.length())
 	position+=move_direction*step_length
 	push_out_of_obstacles(parent,move_direction,step_length)
 	if position.distance_to(waypoint)<distance_before_move-0.5:

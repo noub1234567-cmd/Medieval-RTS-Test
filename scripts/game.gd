@@ -136,6 +136,11 @@ var enemy_attack_active := false
 var enemy_enabled := true
 var enemy_difficulty:="Normal"
 var player_auto_attack:=true
+var formation:="Free"
+const FORMATIONS:=["Free","Line","Column","Box"]
+var hold_button:Button=null
+var formation_button:Button=null
+var rally_setting_building:Node2D=null
 var fog:Node2D=null
 var fog_button:Button
 var auto_attack_button:Button
@@ -442,6 +447,9 @@ func find_resource_node_at(pos:Vector2)->Node2D:
 	return null
 
 func touch_tap(pos:Vector2)->void:
+	if is_instance_valid(rally_setting_building):
+		finish_setting_rally_point(pos)
+		return
 	if siege_tower_unload_mode:
 		unload_siege_tower_at(pos)
 		return
@@ -737,7 +745,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 	frame.position=target.position;frame.z_index=15;add_child(frame);selected_frame=frame
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
-	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,siege_tower_load_button,siege_tower_unload_button]:
+	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,hold_button,formation_button,siege_tower_load_button,siege_tower_unload_button]:
 		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
 	return false
 
@@ -777,7 +785,102 @@ func add_selection(u:Node2D) -> void:
 	refresh_shield_wall_button()
 	refresh_siege_tower_buttons()
 
+func apply_rally_point(unit:Node2D,source:Node2D)->void:
+	if is_instance_valid(source) and source.has_rally and is_instance_valid(unit):
+		unit.move_to(source.rally_point,false)
+
+func begin_setting_rally_point(structure:Node2D)->void:
+	rally_setting_building=structure
+	close_building_action_window()
+	help_label.text="Tap the map to set the rally point for new units from this building"
+
+func finish_setting_rally_point(pos:Vector2)->void:
+	var structure:=rally_setting_building
+	rally_setting_building=null
+	if not is_instance_valid(structure):return
+	structure.set_rally_point(pos)
+	help_label.text="Rally point set — new units from this building walk there"
+
+func selected_combat_units()->Array[Node2D]:
+	var result:Array[Node2D]=[]
+	for unit in selected:
+		if is_instance_valid(unit) and unit.team==0 and unit.health>0 and unit.soldier_data!=null and unit.soldier_data.unit_id not in ["siege_tower","battering_ram"]:
+			result.append(unit)
+	return result
+
+func refresh_command_buttons()->void:
+	if not is_instance_valid(hold_button) or not is_instance_valid(formation_button):return
+	var combat:=selected_combat_units()
+	hold_button.visible=not combat.is_empty()
+	formation_button.visible=combat.size()>=2
+	if combat.is_empty():return
+	var all_holding:=true
+	for unit in combat:
+		if not unit.hold_position:
+			all_holding=false
+			break
+	hold_button.text="Release Hold" if all_holding else "Hold Position"
+	formation_button.text="Formation: "+formation
+
+func toggle_selected_hold()->void:
+	var combat:=selected_combat_units()
+	if combat.is_empty():return
+	var enable:=false
+	for unit in combat:
+		if not unit.hold_position:
+			enable=true
+			break
+	for unit in combat:
+		if enable:
+			unit.hold_position=true
+			unit.target=null
+			unit.moving=false
+			unit.auto_engaged=false
+		else:
+			unit.hold_position=false
+	refresh_command_buttons()
+	help_label.text="Holding position: units stay put and only fire at enemies in range" if enable else "Hold released"
+
+func cycle_formation()->void:
+	formation=FORMATIONS[(FORMATIONS.find(formation)+1)%FORMATIONS.size()]
+	refresh_command_buttons()
+	help_label.text="Formation: %s" % formation
+
+# World positions for a group so melee units lead and ranged/support units follow behind.
+func formation_positions(units_in_group:Array[Node2D],target_pos:Vector2,formation_name:String)->Array:
+	var ordered:Array[Node2D]=[]
+	var back:Array[Node2D]=[]
+	var centroid:=Vector2.ZERO
+	for unit in units_in_group:
+		centroid+=unit.position
+		if unit.soldier_data.attack_type=="ranged" or unit.soldier_data.unit_id in ["medic","catapult"]:back.append(unit)
+		else:ordered.append(unit)
+	centroid/=float(units_in_group.size())
+	ordered.append_array(back)
+	var direction:=(target_pos-centroid).normalized()
+	if direction.length()<0.1:direction=Vector2(0.0,1.0)
+	var side:=Vector2(-direction.y,direction.x)
+	var spacing:=44.0
+	var count:=ordered.size()
+	var width:=2 if formation_name=="Column" else clampi(int(ceil(sqrt(float(count)*(2.0 if formation_name=="Line" else 1.0)))),2,10)
+	var result:=[]
+	for i in range(count):
+		var row:=i/width
+		var column:=i%width
+		var offset:=side*(float(column)-float(width-1)*0.5)*spacing-direction*float(row)*spacing
+		result.append([ordered[i],target_pos+offset])
+	return result
+
+func order_formation_move(units_in_group:Array[Node2D],target_pos:Vector2)->void:
+	var slowest:=INF
+	for unit in units_in_group:slowest=minf(slowest,unit.speed)
+	for pair in formation_positions(units_in_group,target_pos,formation):
+		var unit:Node2D=pair[0]
+		unit.move_to(pair[1])
+		unit.speed_cap=slowest
+
 func refresh_shield_wall_button()->void:
+	refresh_command_buttons()
 	if not is_instance_valid(shield_wall_button):return
 	var shield_units:Array[Node2D]=[]
 	for unit in selected:
@@ -965,6 +1068,9 @@ func assign_worker_to_resource_production(worker:Node2D,resource_type:String)->v
 		worker.production_target_building=nearest
 
 func attack_or_move(target_pos:Vector2) -> void:
+	if is_instance_valid(rally_setting_building):
+		finish_setting_rally_point(target_pos)
+		return
 	if selected.is_empty(): return
 	var resource_node:Node2D=null
 	var resource_distance:=55.0
@@ -1019,6 +1125,7 @@ func attack_or_move(target_pos:Vector2) -> void:
 		var attackable:=false
 		for soldier in selected:
 			if is_instance_valid(soldier) and soldier.soldier_data!=null and soldier.soldier_data.unit_id!="medic":
+				soldier.hold_position=false
 				soldier.attack_target(enemy)
 				attackable=true
 		if attackable:
@@ -1031,6 +1138,8 @@ func attack_or_move(target_pos:Vector2) -> void:
 		if selected.size()==1:
 			# A single unit should move to the exact point the player clicked.
 			selected[0].move_to(target_pos,false)
+		elif formation!="Free" and selected_combat_units().size()==selected.size():
+			order_formation_move(selected_combat_units(),target_pos)
 		else:
 			# Assign randomized, obstacle-aware arrival positions around the order point.
 			var arrival_slots:=find_random_formation_positions(world_to_grid(target_pos),selected.size())
@@ -1240,6 +1349,36 @@ func create_hud() -> void:
 	shield_wall_button.z_index=100
 	shield_wall_button.visible=false
 	shield_wall_button.pressed.connect(toggle_selected_shield_wall)
+	hold_button=Button.new()
+	hold_button.text="Hold Position"
+	hold_button.custom_minimum_size=Vector2(176,44)
+	hold_button.anchor_left=1.0
+	hold_button.anchor_right=1.0
+	hold_button.anchor_top=1.0
+	hold_button.anchor_bottom=1.0
+	hold_button.offset_left=-184.0
+	hold_button.offset_right=-8.0
+	hold_button.offset_top=-112.0
+	hold_button.offset_bottom=-62.0
+	hold_button.z_index=100
+	hold_button.visible=false
+	hold_button.pressed.connect(toggle_selected_hold)
+	hud.add_child(hold_button)
+	formation_button=Button.new()
+	formation_button.text="Formation: Free"
+	formation_button.custom_minimum_size=Vector2(176,44)
+	formation_button.anchor_left=1.0
+	formation_button.anchor_right=1.0
+	formation_button.anchor_top=1.0
+	formation_button.anchor_bottom=1.0
+	formation_button.offset_left=-184.0
+	formation_button.offset_right=-8.0
+	formation_button.offset_top=-166.0
+	formation_button.offset_bottom=-116.0
+	formation_button.z_index=100
+	formation_button.visible=false
+	formation_button.pressed.connect(cycle_formation)
+	hud.add_child(formation_button)
 	hud.add_child(shield_wall_button)
 	siege_tower_load_button=Button.new()
 	siege_tower_load_button.text="Load Selected Infantry"
@@ -1590,6 +1729,7 @@ func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_
 	unit.apply_soldier_data(data)
 	unit.position=find_spawn_position(source_building.position)
 	units.append(unit)
+	apply_rally_point(unit,source_building)
 	if blacksmith_group!="":apply_blacksmith_bonuses(unit,blacksmith_group)
 	update_status()
 	help_label.text="%s recruited!" % label
@@ -1696,6 +1836,7 @@ func recruit_medic(center:Node2D)->void:
 	medic.apply_soldier_data(MEDIC_DATA)
 	medic.position=find_spawn_position(center.position)
 	units.append(medic)
+	apply_rally_point(medic,center)
 	update_status()
 	help_label.text="Medic recruited!"
 
@@ -1720,6 +1861,7 @@ func recruit_soldier() -> void:
 	soldier.apply_soldier_data(data)
 	soldier.position=find_spawn_position(barracks.position)
 	units.append(soldier)
+	apply_rally_point(soldier,barracks)
 	apply_blacksmith_bonuses(soldier,"barracks")
 	update_status()
 	help_label.text="Soldier recruited!"
@@ -1744,6 +1886,7 @@ func recruit_archer() -> void:
 	archer.apply_soldier_data(ARCHER_DATA)
 	archer.position=find_spawn_position(archery_range.position)
 	units.append(archer)
+	apply_rally_point(archer,archery_range)
 	apply_blacksmith_bonuses(archer,"archery")
 	update_status()
 	help_label.text="Archer recruited!"
@@ -1768,6 +1911,7 @@ func recruit_cavalry() -> void:
 	cavalry.apply_soldier_data(CAVALRY_DATA)
 	cavalry.position=find_spawn_position(stable.position)
 	units.append(cavalry)
+	apply_rally_point(cavalry,stable)
 	apply_blacksmith_bonuses(cavalry,"stable")
 	update_status()
 	help_label.text="Cavalry recruited!"
@@ -1798,6 +1942,7 @@ func recruit_heavy_infantry() -> void:
 	heavy_infantry.apply_soldier_data(HEAVY_INFANTRY_DATA)
 	heavy_infantry.position=find_spawn_position(barracks.position)
 	units.append(heavy_infantry)
+	apply_rally_point(heavy_infantry,barracks)
 	apply_blacksmith_bonuses(heavy_infantry,"barracks")
 	update_status()
 	help_label.text="Heavy Infantry recruited!"
@@ -1832,6 +1977,7 @@ func recruit_siege_unit(data:Resource,wood_cost:int,gold_cost:int,stone_cost:int
 	siege_unit.apply_soldier_data(data)
 	siege_unit.position=find_spawn_position(workshop.position)
 	units.append(siege_unit)
+	apply_rally_point(siege_unit,workshop)
 	update_status()
 	help_label.text=unit_name+" recruited!"
 
@@ -3807,9 +3953,11 @@ func open_building_action_window()->void:
 	var b:=selected_building
 	building_action_panel=PanelContainer.new()
 	building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	building_action_panel.position=Vector2(-190,-260) if b.building_type=="Generals Hall" else Vector2(-190,-145)
-	building_action_panel.size=Vector2(380,520) if b.building_type=="Generals Hall" else Vector2(380,290)
-	building_action_panel.custom_minimum_size=Vector2(380,520) if b.building_type=="Generals Hall" else Vector2(380,290)
+	var has_rally_controls:bool=b.building_type in ["Barracks","Archery Range","Stable","Siege Workshop","Healing Center","Town Center"] and b.is_complete
+	var panel_height:int=520 if b.building_type=="Generals Hall" else (400 if has_rally_controls and b.has_rally else 350 if has_rally_controls else 290)
+	building_action_panel.position=Vector2(-190,-260 if b.building_type=="Generals Hall" else -float(panel_height)/2.0)
+	building_action_panel.size=Vector2(380,panel_height)
+	building_action_panel.custom_minimum_size=Vector2(380,panel_height)
 	building_action_panel.z_index=200
 	building_action_panel.add_theme_stylebox_override("panel",make_panel_style())
 	hud.add_child(building_action_panel)
@@ -3822,6 +3970,21 @@ func open_building_action_window()->void:
 	v.add_child(title)
 	if b.building_type=="Generals Hall":
 		populate_generals_hall(b,v)
+	if b.building_type in ["Barracks","Archery Range","Stable","Siege Workshop","Healing Center","Town Center"] and b.is_complete:
+		var rally_button:=Button.new()
+		rally_button.text="Set Rally Point"
+		rally_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		rally_button.pressed.connect(begin_setting_rally_point.bind(b))
+		v.add_child(rally_button)
+		if b.has_rally:
+			var clear_rally_button:=Button.new()
+			clear_rally_button.text="Clear Rally Point"
+			clear_rally_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			clear_rally_button.pressed.connect(func():
+				b.clear_rally_point()
+				close_building_action_window()
+			)
+			v.add_child(clear_rally_button)
 	if b.building_type=="Keep":
 		var garrison_button:=Button.new()
 		garrison_button.text="Garrison Selected Soldiers (8 max)"

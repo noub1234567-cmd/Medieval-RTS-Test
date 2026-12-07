@@ -93,6 +93,27 @@ var beacon_cooldown:float=0.0
 var beacon_active_timer:float=0.0
 var beacon_scan_timer:float=0.0
 var wall_attachment:String=""
+var has_rally:bool=false
+var rally_point:Vector2=Vector2.ZERO
+
+func set_rally_point(point:Vector2)->void:
+	has_rally=true
+	rally_point=point
+	var flag:=get_node_or_null("RallyFlag") as Polygon2D
+	if flag==null:
+		flag=Polygon2D.new()
+		flag.name="RallyFlag"
+		flag.polygon=PackedVector2Array([Vector2(0,0),Vector2(0,-26),Vector2(14,-20),Vector2(0,-14)])
+		flag.color=Color(0.95,0.8,0.2,0.9)
+		flag.top_level=true
+		flag.z_index=8
+		add_child(flag)
+	flag.global_position=get_parent().to_global(point) if get_parent()!=null else point
+
+func clear_rally_point()->void:
+	has_rally=false
+	var flag:=get_node_or_null("RallyFlag")
+	if flag!=null:flag.queue_free()
 
 func is_tower()->bool:
 	return building_type in ["Guard Tower","Watchtower","Archer Tower","Cannon Tower","Beacon Tower","Keep"]
