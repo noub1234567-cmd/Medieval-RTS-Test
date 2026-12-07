@@ -57,7 +57,7 @@ static func build_assignments(participants:Array, targets:Array, center:Vector2,
 				if not is_instance_valid(target) or int(target.get("health"))<=0:continue
 				var target_distance:=candidate.distance_to(target.position)
 				if target_distance>float(unit.get("attack_range")):continue
-				var score:=unit.position.distance_to(candidate)+target_distance*0.05
+				var score: float = unit.position.distance_to(candidate) + target_distance * 0.05
 				if score<best_score:
 					best_score=score
 					best_position=candidate
