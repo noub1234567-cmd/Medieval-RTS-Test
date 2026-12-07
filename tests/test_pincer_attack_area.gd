@@ -1,6 +1,8 @@
 extends SceneTree
 
 const AttackArea = preload("res://scripts/pincer_attack_area.gd")
+const Game = preload("res://scripts/game.gd")
+const AreaOverlay = preload("res://scripts/pincer_attack_area_overlay.gd")
 
 class MockUnit:
 	extends Node2D
@@ -42,6 +44,22 @@ func _run_tests()->void:
 	_check(not targets.has(friendly) and not targets.has(dead),"exclude friendly and dead units")
 	var empty:Array[Node2D]=AttackArea.collect_enemy_units_in_radius(candidates,0,Vector2.ZERO,0.0)
 	_check(empty.is_empty(),"reject a non-positive radius")
+
+	var game:=Game.new()
+	game.active_pincer_flank={"active":true}
+	game.help_label=Label.new()
+	var overlay:=Node2D.new()
+	overlay.set_script(AreaOverlay)
+	game.pincer_area_overlay=overlay
+	game.add_child(overlay)
+	overlay.call("show_area",Vector2(80,90),220.0)
+	game.pincer_area_visible=true
+	game.begin_pincer_area_targeting()
+	_check(game.pincer_area_target_mode,"pressing Pincer Area enters map-selection mode")
+	_check(not game.pincer_area_visible,"pressing Pincer Area alone does not activate the area")
+	_check(not bool(overlay.get("area_visible")),"starting a new selection clears any previous visible circle")
+	game.free()
+
 	if failed:
 		print("Pincer Attack Area tests: FAIL")
 		quit(1)

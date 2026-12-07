@@ -945,6 +945,9 @@ func begin_pincer_area_targeting()->void:
 	if not pincer_area_targets.is_empty():
 		help_label.text="The current Pincer attack-area order is still running."
 		return
+	# A new selection starts with no visible area; the map tap chooses its center.
+	pincer_area_visible=false
+	update_pincer_attack_area_overlay()
 	pincer_area_target_mode=true
 	refresh_pincer_flank_button()
 	help_label.text="Tap the map to choose the center of the Pincer attack area (radius 220)."
