@@ -881,12 +881,19 @@ func begin_pincer_flank_targeting()->void:
 		return
 	var participants:Array=composition["participants"]
 	var center:Array=composition["center"]
-	var left:Array=composition["left"]
-	var right:Array=composition["right"]
+	var all_cavalry:Array=[]
+	all_cavalry.append_array(composition["left"])
+	all_cavalry.append_array(composition["right"])
 	var anchor:=Vector2.ZERO
 	for unit in participants:anchor+=unit.position
 	anchor/=float(participants.size())
 	var forward:=Vector2.RIGHT
+	var wings:Dictionary=PincerFlankFormationScript.split_cavalry_wings(all_cavalry,anchor,forward)
+	if wings.is_empty():
+		help_label.text="Pincer Flank requires at least two cavalry on each wing."
+		return
+	var left:Array=wings["left"]
+	var right:Array=wings["right"]
 	var layout:Dictionary=PincerFlankFormationScript.build_layout(center,left,right,anchor,forward)
 	if layout.is_empty():
 		help_label.text="Pincer Flank could not arrange the selected units."
@@ -1470,11 +1477,6 @@ func attack_or_move(target_pos:Vector2) -> void:
 				if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0:
 					var distance:=candidate.position.distance_to(target_pos)
 					if distance<enemy_distance:enemy_distance=distance;commanded_enemy=candidate
-			if commanded_enemy==null:
-				for structure in enemy_buildings:
-					if is_instance_valid(structure) and structure.health>0:
-						var distance:=structure.position.distance_to(target_pos)
-						if distance<enemy_distance:enemy_distance=distance;commanded_enemy=structure
 			if commanded_enemy!=null:
 				if not issue_pincer_formation_attack(commanded_enemy):help_label.text="Pincer attack could not start. Check that the formation is ready."
 			else:
