@@ -7,7 +7,7 @@ concurrency:
 on:
   workflow_dispatch:
   push:
-    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation]
+    branches: [main, z.ai-work, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation]
     paths:
       - ".github/workflows/modifier-manager-tests.yml"
       - "scripts/modifier_manager.gd"
@@ -28,6 +28,10 @@ on:
       - "tests/test_modifier_manager.gd"
       - "tests/test_unit_modifier_integration.gd"
       - "tests/test_blacksmith_modifier_integration.gd"
+      - "scripts/iso_math.gd"
+      - "scripts/wall_geometry.gd"
+      - "scripts/pathfinding.gd"
+      - "scripts/market_window.gd"
       - "scripts/game.gd"
       - "scripts/general_data.gd"
       - "scripts/general_manager.gd"
