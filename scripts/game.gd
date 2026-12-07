@@ -968,7 +968,7 @@ func process_pending_volley_focus(delta:float)->void:
 		if not is_instance_valid(unit) or unit.health<=0 or not unit.volley_focus_managed:
 			cancel_volley_focus("A participating archer was lost; Volley Focus cancelled.")
 			return
-		if unit.position.distance_to(volley_focus_center)<VOLLEY_FOCUS_RADIUS:
+		if not unit.moving and not unit.path_pending and unit.position.distance_to(volley_focus_center)<VOLLEY_FOCUS_RADIUS:
 			cancel_volley_focus("A firing position crossed into the bombardment circle; Volley Focus cancelled.")
 			return
 		if unit.moving or unit.path_pending or not destinations.has(unit) or unit.position.distance_to(destinations[unit])>12.0:all_arrived=false

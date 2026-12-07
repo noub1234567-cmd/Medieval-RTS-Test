@@ -556,6 +556,8 @@ func build_target(site:Node2D,batch_internal:bool=false)->void:
 	if soldier_data!=null and soldier_data.unit_id=="medic":return
 	if not batch_internal:
 		var command_parent=get_parent()
+		if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
+			command_parent.notify_volley_focus_manual_order(self)
 		if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
 			command_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()
