@@ -16,6 +16,6 @@ func clear_area()->void:
 
 func _draw()->void:
 	if not area_visible:return
-	draw_circle(area_center,area_radius,Color(0.18,0.55,1.0,0.10))
-	draw_arc(area_center,area_radius,0.0,TAU,96,Color(0.28,0.72,1.0,0.95),3.0,true)
-	draw_circle(area_center,5.0,Color(0.65,0.9,1.0,1.0))
+	draw_circle(area_center,area_radius,Color(0.18,0.55,1.0,0.16))
+	draw_arc(area_center,area_radius,0.0,TAU,96,Color(0.28,0.82,1.0,1.0),5.0,true)
+	draw_circle(area_center,7.0,Color(0.75,0.95,1.0,1.0))

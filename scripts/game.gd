@@ -227,7 +227,7 @@ func _ready() -> void:
 	volley_focus_overlay=Node2D.new()
 	volley_focus_overlay.name="VolleyFocusAreaOverlay"
 	volley_focus_overlay.set_script(VolleyFocusOverlayScript)
-	volley_focus_overlay.z_index=101
+	volley_focus_overlay.z_index=200
 	add_child(volley_focus_overlay)
 	create_hud()
 	update_view()
@@ -873,6 +873,8 @@ func refresh_volley_focus_button()->void:
 	else:volley_focus_button.text="Volley Focus (6+)"
 
 func begin_volley_focus_targeting()->void:
+	volley_focus_visible=false
+	update_volley_focus_overlay()
 	if not pending_volley_focus.is_empty():
 		help_label.text="Volley Focus is already active. Give a new order to cancel it."
 		return
@@ -998,6 +1000,9 @@ func process_pending_volley_focus(delta:float)->void:
 func notify_volley_focus_manual_order(unit:Node2D)->void:
 	if not pending_volley_focus.is_empty() and pending_volley_focus.get("participants",[]).has(unit):
 		cancel_volley_focus("A new unit order cancelled Volley Focus.")
+	elif pending_volley_focus.is_empty() and volley_focus_visible:
+		volley_focus_visible=false
+		update_volley_focus_overlay()
 
 func cancel_volley_focus(message:String="Volley Focus cancelled.") -> void:
 	var participants:Array=pending_volley_focus.get("participants",[])
@@ -1025,7 +1030,7 @@ func finish_volley_focus()->void:
 			unit.volley_focus_managed=false
 			unit.formation_group_id=-1
 	pending_volley_focus.clear()
-	volley_focus_visible=false
+	# Keep the selected bombardment radius visible after the synchronized volley.
 	update_volley_focus_overlay()
 	refresh_volley_focus_button()
 

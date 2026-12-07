@@ -51,10 +51,21 @@ func _run_tests()->void:
 	_check(targets.size()==1 and targets[0]==enemy,"collect only living enemy targets inside the fixed circle")
 	var assignments:=Formation.build_assignments(participants,targets,Vector2.ZERO,220.0,42.0)
 	_check(assignments.size()==6,"assign every ranged unit to a distinct reachable firing position outside the circle")
+	var assigned_positions:Array[Vector2]=[]
 	for unit in participants:
 		var assignment:Dictionary=assignments[unit]
+		assigned_positions.append(assignment["position"])
 		_check(assignment["position"].distance_to(Vector2.ZERO)>=232.0,"keep every firing position outside the 220-unit circle")
 		_check(assignment["position"].distance_to(enemy.position)<=unit.attack_range,"keep every assigned target within the unit's attack range")
+	var maximum_pair_distance:=0.0
+	var minimum_pair_distance:=INF
+	for i in range(assigned_positions.size()):
+		for j in range(i+1,assigned_positions.size()):
+			var pair_distance:=assigned_positions[i].distance_to(assigned_positions[j])
+			maximum_pair_distance=maxf(maximum_pair_distance,pair_distance)
+			minimum_pair_distance=minf(minimum_pair_distance,pair_distance)
+	_check(minimum_pair_distance>=30.0,"keep the square formation slots separated")
+	_check(maximum_pair_distance<=90.0,"keep six archers in a compact 3-by-2 square block")
 	var center_enemy:=_make_unit(1,Vector2.ZERO)
 	_check(Formation.build_assignments(participants,[center_enemy],Vector2.ZERO,220.0,42.0).is_empty(),"reject a central target that cannot be reached without entering the circle")
 	if failed:
