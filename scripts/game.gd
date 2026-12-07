@@ -7,6 +7,7 @@ const TILE_H := 32.0
 const UnitScene := preload("res://scenes/unit.tscn")
 const EnemyAIScript := preload("res://scripts/enemy_ai.gd")
 const FogScript := preload("res://scripts/fog_of_war.gd")
+const MinimapScript := preload("res://scripts/minimap.gd")
 const OverlayScene := preload("res://scenes/selection_overlay.tscn")
 const BuildingScript := preload("res://scripts/building.gd")
 const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
@@ -142,6 +143,7 @@ var hold_button:Button=null
 var formation_button:Button=null
 var rally_setting_building:Node2D=null
 var fog:Node2D=null
+var minimap:Control=null
 var fog_button:Button
 var auto_attack_button:Button
 var enemy_difficulty_button:Button
@@ -745,6 +747,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 	frame.position=target.position;frame.z_index=15;add_child(frame);selected_frame=frame
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
+	if is_instance_valid(minimap) and minimap.get_global_rect().has_point(screen_pos):return true
 	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,hold_button,formation_button,siege_tower_load_button,siege_tower_unload_button]:
 		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
 	return false
@@ -1349,6 +1352,18 @@ func create_hud() -> void:
 	shield_wall_button.z_index=100
 	shield_wall_button.visible=false
 	shield_wall_button.pressed.connect(toggle_selected_shield_wall)
+	minimap=Control.new()
+	minimap.set_script(MinimapScript)
+	minimap.anchor_left=0.0
+	minimap.anchor_right=0.0
+	minimap.anchor_top=1.0
+	minimap.anchor_bottom=1.0
+	minimap.offset_left=8.0
+	minimap.offset_right=228.0
+	minimap.offset_top=-118.0
+	minimap.offset_bottom=-8.0
+	hud.add_child(minimap)
+	minimap.setup(self)
 	hold_button=Button.new()
 	hold_button.text="Hold Position"
 	hold_button.custom_minimum_size=Vector2(176,44)

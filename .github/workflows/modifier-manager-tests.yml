@@ -113,4 +113,7 @@ jobs:
       - name: Run Command tests
         run: godot --headless --path . --script tests/test_commands.gd
 
+      - name: Run Minimap tests
+        run: godot --headless --path . --script tests/test_minimap.gd
+
 # This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, isolated General foundation, and explicit soldier role IDs.
