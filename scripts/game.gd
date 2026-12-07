@@ -6,6 +6,7 @@ const TILE_W := 64.0
 const TILE_H := 32.0
 const UnitScene := preload("res://scenes/unit.tscn")
 const EnemyAIScript := preload("res://scripts/enemy_ai.gd")
+const FogScript := preload("res://scripts/fog_of_war.gd")
 const OverlayScene := preload("res://scenes/selection_overlay.tscn")
 const BuildingScript := preload("res://scripts/building.gd")
 const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
@@ -135,6 +136,8 @@ var enemy_attack_active := false
 var enemy_enabled := true
 var enemy_difficulty:="Normal"
 var player_auto_attack:=true
+var fog:Node2D=null
+var fog_button:Button
 var auto_attack_button:Button
 var enemy_difficulty_button:Button
 var enemy_toggle_button: Button
@@ -180,6 +183,10 @@ func _ready() -> void:
 		e.position = grid_to_screen(Vector2i(25+i%2, 25+i/2))
 		units.append(e)
 	create_enemy_base()
+	fog=FogScript.new()
+	fog.name="FogOfWar"
+	add_child(fog)
+	fog.setup(self,GRID,TILE_W,TILE_H)
 	create_hud()
 	update_view()
 	update_status()
@@ -1174,6 +1181,11 @@ func create_hud() -> void:
 	auto_attack_button.custom_minimum_size=Vector2(130,32)
 	auto_attack_button.pressed.connect(toggle_player_auto_attack)
 	enemy_row.add_child(auto_attack_button)
+	fog_button=Button.new()
+	fog_button.text="Fog: ON"
+	fog_button.custom_minimum_size=Vector2(90,32)
+	fog_button.pressed.connect(toggle_fog)
+	enemy_row.add_child(fog_button)
 	cancel_build_button=Button.new()
 	cancel_build_button.text="Cancel Build (60%)"
 	cancel_build_button.custom_minimum_size=Vector2(180,44)
@@ -3041,6 +3053,12 @@ func toggle_pause()->void:
 		pause_toggle_button.text="Resume" if game_paused else "Pause"
 	if is_instance_valid(help_label):
 		help_label.text="Game paused — press Resume to continue" if game_paused else "Game resumed"
+
+func toggle_fog()->void:
+	if fog==null:return
+	fog.set_enabled(not fog.enabled)
+	fog_button.text="Fog: ON" if fog.enabled else "Fog: OFF"
+	help_label.text="Fog of war enabled — scouts and towers reveal the map" if fog.enabled else "Fog of war disabled"
 
 func toggle_player_auto_attack()->void:
 	player_auto_attack=not player_auto_attack

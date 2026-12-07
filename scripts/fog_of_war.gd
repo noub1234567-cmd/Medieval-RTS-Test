@@ -1,0 +1,153 @@
+extends Node2D
+
+# Fog of war on the isometric grid. Each cell is hidden (0), explored (1) or visible now (2).
+# Enemy units are only shown while their cell is visible; enemy buildings stay shown once explored.
+
+const HIDDEN:=0
+const EXPLORED:=1
+const VISIBLE:=2
+const UPDATE_INTERVAL:=0.3
+const HIDDEN_COLOR:=Color(0.03,0.03,0.05,0.96)
+const EXPLORED_COLOR:=Color(0.03,0.03,0.05,0.5)
+const UNIT_MIN_VISION:=200.0
+const WORKER_VISION:=170.0
+const SCOUT_VISION:=440.0
+const BUILDING_VISION:={
+	"Watchtower":330.0,"Beacon Tower":420.0,"Guard Tower":300.0,"Archer Tower":300.0,"Cannon Tower":300.0,
+	"Keep":380.0,"Town Center":320.0
+}
+const DEFAULT_BUILDING_VISION:=210.0
+
+var game:Node=null
+var enabled:=true
+var grid:Vector2i=Vector2i(40,40)
+var state:PackedByteArray=PackedByteArray()
+var explored:PackedByteArray=PackedByteArray()
+var mesh:ArrayMesh=null
+var timer:=0.0
+var dirty:=true
+var half_w:=32.0
+var half_h:=16.0
+
+func setup(game_node:Node,grid_size:Vector2i,tile_w:float,tile_h:float)->void:
+	game=game_node
+	grid=grid_size
+	half_w=tile_w*0.5
+	half_h=tile_h*0.5
+	state.resize(grid.x*grid.y)
+	explored.resize(grid.x*grid.y)
+	z_index=45
+	update_fog()
+
+func cell_index(cell:Vector2i)->int:
+	return cell.y*grid.x+cell.x
+
+func in_grid(cell:Vector2i)->bool:
+	return cell.x>=0 and cell.y>=0 and cell.x<grid.x and cell.y<grid.y
+
+func world_cell(pos:Vector2)->Vector2i:
+	var sx:=pos.x/half_w
+	var sy:=pos.y/half_h
+	return Vector2i(roundi((sx+sy)/2.0),roundi((sy-sx)/2.0))
+
+func is_visible_at(pos:Vector2)->bool:
+	if not enabled:return true
+	var cell:=world_cell(pos)
+	return in_grid(cell) and state[cell_index(cell)]==VISIBLE
+
+func is_explored_at(pos:Vector2)->bool:
+	if not enabled:return true
+	var cell:=world_cell(pos)
+	return in_grid(cell) and explored[cell_index(cell)]==1
+
+func set_enabled(value:bool)->void:
+	enabled=value
+	update_fog()
+
+func vision_radius_for_unit(unit:Node2D)->float:
+	if unit.soldier_data==null:return WORKER_VISION
+	if unit.soldier_data.unit_id=="scout":return SCOUT_VISION
+	return maxf(UNIT_MIN_VISION,unit.detection_range)
+
+func reveal(center:Vector2,radius:float,seen:Dictionary)->void:
+	var origin:=world_cell(center)
+	var key:=Vector3i(origin.x,origin.y,int(radius))
+	if seen.has(key):return
+	seen[key]=true
+	var max_u:=int(ceil(radius/half_w))
+	var max_v:=int(ceil(radius/half_h))
+	var radius_squared:=radius*radius
+	for u in range(-max_u,max_u+1):
+		for v in range(-max_v,max_v+1):
+			if (u+v)%2!=0:continue
+			var offset:=Vector2(float(u)*half_w,float(v)*half_h)
+			if offset.length_squared()>radius_squared:continue
+			var cell:=Vector2i(origin.x+(u+v)/2,origin.y+(v-u)/2)
+			if not in_grid(cell):continue
+			var index:=cell_index(cell)
+			state[index]=VISIBLE
+			explored[index]=1
+
+func update_fog()->void:
+	if game==null:return
+	if not enabled:
+		for i in state.size():state[i]=VISIBLE
+		apply_enemy_visibility()
+		mesh=null
+		queue_redraw()
+		return
+	var previous:=state.duplicate()
+	for i in state.size():state[i]=EXPLORED if explored[i]==1 else HIDDEN
+	var seen:={}
+	for unit in game.units:
+		if is_instance_valid(unit) and unit.team==0 and unit.health>0:reveal(unit.position,vision_radius_for_unit(unit),seen)
+	for structure in game.buildings:
+		if is_instance_valid(structure) and structure.health>0 and structure.is_complete and not structure.is_terrain_work():
+			reveal(structure.position,float(BUILDING_VISION.get(structure.building_type,DEFAULT_BUILDING_VISION)),seen)
+	if previous!=state or mesh==null:
+		rebuild_mesh()
+	apply_enemy_visibility()
+
+func apply_enemy_visibility()->void:
+	for unit in game.units:
+		if is_instance_valid(unit) and unit.team==1:unit.visible=is_visible_at(unit.position)
+	for structure in game.enemy_buildings:
+		# Traps manage their own camouflage visibility.
+		if is_instance_valid(structure) and not structure.is_trap():structure.visible=is_explored_at(structure.position)
+
+func rebuild_mesh()->void:
+	var vertices:=PackedVector2Array()
+	var colors:=PackedColorArray()
+	var indices:=PackedInt32Array()
+	for y in grid.y:
+		for x in grid.x:
+			var value:=state[y*grid.x+x]
+			if value==VISIBLE:continue
+			var center:=Vector2(float(x-y)*half_w,float(x+y)*half_h)
+			var color:=HIDDEN_COLOR if value==HIDDEN else EXPLORED_COLOR
+			var base:=vertices.size()
+			# Slightly oversized so neighbouring diamonds overlap without seams.
+			vertices.append(center+Vector2(0,-half_h-1.0))
+			vertices.append(center+Vector2(half_w+1.0,0))
+			vertices.append(center+Vector2(0,half_h+1.0))
+			vertices.append(center+Vector2(-half_w-1.0,0))
+			for i in 4:colors.append(color)
+			indices.append_array(PackedInt32Array([base,base+1,base+2,base,base+2,base+3]))
+	mesh=ArrayMesh.new()
+	if not vertices.is_empty():
+		var arrays:=[]
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX]=vertices
+		arrays[Mesh.ARRAY_COLOR]=colors
+		arrays[Mesh.ARRAY_INDEX]=indices
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	queue_redraw()
+
+func _draw()->void:
+	if enabled and mesh!=null and mesh.get_surface_count()>0:draw_mesh(mesh,null)
+
+func _process(delta:float)->void:
+	timer-=delta
+	if timer>0.0:return
+	timer=UPDATE_INTERVAL
+	update_fog()

@@ -107,4 +107,7 @@ jobs:
       - name: Run Auto-attack tests
         run: godot --headless --path . --script tests/test_auto_attack.gd
 
+      - name: Run Fog tests
+        run: godot --headless --path . --script tests/test_fog.gd
+
 # This workflow validates the standalone modifier manager, per-unit integration, Blacksmith integration, isolated General foundation, and explicit soldier role IDs.
