@@ -15,6 +15,7 @@ const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_
 const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
 const PincerFlankMonitorScript := preload("res://scripts/pincer_flank_monitor.gd")
 const PincerAttackAreaScript := preload("res://scripts/pincer_attack_area.gd")
+const PincerAttackAreaOverlayScript := preload("res://scripts/pincer_attack_area_overlay.gd")
 const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
 const GENERAL_DATA_PATHS: Array[String] = [
 	"res://resources/generals/ironclad_vanguard.tres",
@@ -50,6 +51,7 @@ var pincer_attack_area_button:Button=null
 var pincer_area_target_mode:=false
 var pincer_area_center:=Vector2.ZERO
 var pincer_area_visible:=false
+var pincer_area_overlay:Node2D=null
 var pincer_area_targets:Array[Node2D]=[]
 var pincer_area_target_index:=0
 const PINCER_AREA_RADIUS:=220.0
@@ -205,6 +207,11 @@ func _ready() -> void:
 		e.position = grid_to_screen(Vector2i(25+i%2, 25+i/2))
 		units.append(e)
 	create_enemy_base()
+	pincer_area_overlay=Node2D.new()
+	pincer_area_overlay.name="PincerAttackAreaOverlay"
+	pincer_area_overlay.set_script(PincerAttackAreaOverlayScript)
+	pincer_area_overlay.z_index=100
+	add_child(pincer_area_overlay)
 	create_hud()
 	update_view()
 	update_status()
@@ -950,7 +957,7 @@ func issue_pincer_area_attack(center:Vector2)->void:
 		pincer_area_visible=false
 		pincer_area_targets.clear()
 		pincer_area_target_index=0
-		queue_redraw()
+		update_pincer_attack_area_overlay()
 		refresh_pincer_flank_button()
 		help_label.text="No enemy soldiers inside this area. The formation did not move."
 		return
@@ -958,7 +965,7 @@ func issue_pincer_area_attack(center:Vector2)->void:
 	pincer_area_targets=targets
 	pincer_area_target_index=0
 	pincer_area_visible=true
-	queue_redraw()
+	update_pincer_attack_area_overlay()
 	refresh_pincer_flank_button()
 	help_label.text="Pincer area selected: %d enemy soldiers queued." % targets.size()
 	process_pincer_area_queue()
@@ -988,7 +995,7 @@ func clear_pincer_attack_area()->void:
 	pincer_area_targets.clear()
 	pincer_area_target_index=0
 	pincer_area_visible=false
-	queue_redraw()
+	update_pincer_attack_area_overlay()
 	refresh_pincer_flank_button()
 
 
@@ -1163,7 +1170,7 @@ func cancel_pincer_flank()->void:
 	pincer_area_targets.clear()
 	pincer_area_target_index=0
 	pincer_area_visible=false
-	queue_redraw()
+	update_pincer_attack_area_overlay()
 	var affected:Array=[]
 	affected.append_array(pending_pincer_flank.get("participants",[]))
 	affected.append_array(active_pincer_flank.get("participants",[]))
@@ -1706,11 +1713,12 @@ func update_view() -> void:
 	queue_redraw()
 
 
-func _draw()->void:
-	if not pincer_area_visible:return
-	draw_circle(pincer_area_center,PINCER_AREA_RADIUS,Color(1.0,0.35,0.12,0.10))
-	draw_arc(pincer_area_center,PINCER_AREA_RADIUS,0.0,TAU,96,Color(1.0,0.45,0.18,0.95),3.0,true)
-	draw_circle(pincer_area_center,5.0,Color(1.0,0.9,0.35,1.0))
+func update_pincer_attack_area_overlay()->void:
+	if not is_instance_valid(pincer_area_overlay):return
+	if pincer_area_visible:
+		pincer_area_overlay.call("show_area",pincer_area_center,PINCER_AREA_RADIUS)
+	else:
+		pincer_area_overlay.call("clear_area")
 
 func create_hud() -> void:
 	hud=CanvasLayer.new()
