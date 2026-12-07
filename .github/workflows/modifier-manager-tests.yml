@@ -15,6 +15,9 @@ on:
       - "scripts/shielded_advance_formation.gd"
       - "scripts/pincer_flank_formation.gd"
       - "tests/test_pincer_flank_formation.gd"
+      - "scripts/volley_focus_formation.gd"
+      - "scripts/volley_focus_area_overlay.gd"
+      - "tests/test_volley_focus.gd"
       - "scripts/pincer_flank_monitor.gd"
       - "tests/test_pincer_flank_monitor.gd"
       - "tests/test_shielded_advance_formation.gd"
@@ -84,6 +87,9 @@ jobs:
 
       - name: Run Pincer Flank Formation tests
         run: godot --headless --path . --script tests/test_pincer_flank_formation.gd
+
+      - name: Run Volley Focus Formation tests
+        run: godot --headless --path . --script tests/test_volley_focus.gd
 
       - name: Run Pincer Flank Monitor tests
         run: godot --headless --path . --script tests/test_pincer_flank_monitor.gd
