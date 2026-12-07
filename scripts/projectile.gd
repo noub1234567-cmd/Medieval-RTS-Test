@@ -3,6 +3,7 @@ extends Node2D
 var target:Node2D=null
 var damage:int=20
 var attacker_team:int=-1
+var attacker:Node2D=null
 var source_position:=Vector2.ZERO
 var speed:float=520.0
 var direction:=Vector2.RIGHT
@@ -63,6 +64,10 @@ func _process(delta:float)->void:
 func apply_projectile_damage()->void:
 	if not is_instance_valid(target):
 		return
+	if is_instance_valid(attacker) and attacker_team==0:
+		var parent:=get_parent()
+		if parent!=null and parent.has_method("notify_tactical_attack_hit"):
+			parent.call("notify_tactical_attack_hit",attacker,target)
 	if target.has_method("is_large_shield_bearer"):
 		target.take_damage(damage, "projectile")
 	else:
