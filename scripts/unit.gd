@@ -72,6 +72,7 @@ var field_heal_accumulator:=0.0
 var population_cost:=1
 var planned_gate:Node2D=null
 var formation_group_id:int=-1
+var volley_focus_managed:=false
 var transported_units:Array[Node2D]=[]
 var siege_visual:Polygon2D=null
 
@@ -401,6 +402,9 @@ func is_same_formation_unit(other:Node)->bool:
 	return is_instance_valid(other) and formation_group_id>=0 and int(other.get("formation_group_id"))==formation_group_id
 
 func move_to(p:Vector2,snap_to_cell:bool=true)->void:
+	var manual_order_parent=get_parent()
+	if manual_order_parent!=null and manual_order_parent.has_method("notify_volley_focus_manual_order"):
+		manual_order_parent.notify_volley_focus_manual_order(self)
 	formation_group_id=-1
 	var movement_parent=get_parent()
 	if movement_parent!=null and movement_parent.has_method("notify_wall_batch_manual_order"):
@@ -569,6 +573,8 @@ func build_target(site:Node2D,batch_internal:bool=false)->void:
 func upgrade_target(site:Node2D)->bool:
 	if soldier_data!=null and soldier_data.unit_id=="medic":return false
 	var command_parent=get_parent()
+	if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
+		command_parent.notify_volley_focus_manual_order(self)
 	if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
 		command_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()
@@ -819,7 +825,7 @@ func _process(delta:float)->void:
 	if team==1 and enemy_active and target==null and acquire_timer<=0.0:
 		acquire_timer=1.5
 		acquire_player_target()
-	if target!=null:
+	if not volley_focus_managed and target!=null:
 		if not is_instance_valid(target) or target.health<=0:target=null
 		else:
 			var d=target.position-position

@@ -16,6 +16,9 @@ const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formatio
 const PincerFlankMonitorScript := preload("res://scripts/pincer_flank_monitor.gd")
 const PincerAttackAreaScript := preload("res://scripts/pincer_attack_area.gd")
 const PincerAttackAreaOverlayScript := preload("res://scripts/pincer_attack_area_overlay.gd")
+const VolleyFocusFormationScript := preload("res://scripts/volley_focus_formation.gd")
+const VolleyFocusOverlayScript := preload("res://scripts/volley_focus_area_overlay.gd")
+const ProjectileScript := preload("res://scripts/projectile.gd")
 const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
 const GENERAL_DATA_PATHS: Array[String] = [
 	"res://resources/generals/ironclad_vanguard.tres",
@@ -54,7 +57,15 @@ var pincer_area_visible:=false
 var pincer_area_overlay:Node2D=null
 var pincer_area_targets:Array[Node2D]=[]
 var pincer_area_target_index:=0
-const PINCER_AREA_RADIUS:=220.0
+var volley_focus_button:Button=null
+var volley_focus_target_mode:=false
+var volley_focus_center:=Vector2.ZERO
+var volley_focus_visible:=false
+var volley_focus_overlay:Node2D=null
+var pending_volley_focus:Dictionary={}
+const VOLLEY_FOCUS_RADIUS:=220.0
+const VOLLEY_FOCUS_MIN_UNITS:=6
+const VOLLEY_FOCUS_RING_MARGIN:=42.0
 var pending_pincer_flank:Dictionary={}
 var active_pincer_flank:Dictionary={}
 var pincer_flank_monitor = PincerFlankMonitorScript.new()
@@ -212,6 +223,11 @@ func _ready() -> void:
 	pincer_area_overlay.set_script(PincerAttackAreaOverlayScript)
 	pincer_area_overlay.z_index=100
 	add_child(pincer_area_overlay)
+	volley_focus_overlay=Node2D.new()
+	volley_focus_overlay.name="VolleyFocusAreaOverlay"
+	volley_focus_overlay.set_script(VolleyFocusOverlayScript)
+	volley_focus_overlay.z_index=101
+	add_child(volley_focus_overlay)
 	create_hud()
 	update_view()
 	update_status()
@@ -365,6 +381,11 @@ func screen_to_world(p:Vector2) -> Vector2:
 func _input(event:InputEvent) -> void:
 	if is_instance_valid(motivation_panel) or is_instance_valid(archery_panel) or is_instance_valid(building_action_panel) or market_window_open:return
 	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+		if volley_focus_target_mode:
+			volley_focus_target_mode=false
+			refresh_volley_focus_button()
+			help_label.text="Volley Focus target selection cancelled."
+			return
 		if pincer_area_target_mode:
 			pincer_area_target_mode=false
 			refresh_pincer_flank_button()
@@ -477,6 +498,9 @@ func find_resource_node_at(pos:Vector2)->Node2D:
 	return null
 
 func touch_tap(pos:Vector2)->void:
+	if volley_focus_target_mode:
+		issue_volley_focus(pos)
+		return
 	if pincer_area_target_mode:
 		issue_pincer_area_attack(pos)
 		return
@@ -833,7 +857,182 @@ func add_selection(u:Node2D) -> void:
 		u.set_selected(true)
 	refresh_shield_wall_button()
 	refresh_shielded_advance_button()
+	refresh_volley_focus_button()
 	refresh_siege_tower_buttons()
+
+func get_selected_volley_focus_units()->Array[Node2D]:
+	return VolleyFocusFormationScript.collect_ranged_units(selected,0)
+
+func refresh_volley_focus_button()->void:
+	if not is_instance_valid(volley_focus_button):return
+	var ranged:=get_selected_volley_focus_units()
+	volley_focus_button.visible=ranged.size()>=VOLLEY_FOCUS_MIN_UNITS or not pending_volley_focus.is_empty()
+	if volley_focus_target_mode:volley_focus_button.text="Volley Focus: SELECT AREA"
+	elif not pending_volley_focus.is_empty():volley_focus_button.text="Volley Focus: ACTIVE"
+	else:volley_focus_button.text="Volley Focus (6+)"
+
+func begin_volley_focus_targeting()->void:
+	if not pending_volley_focus.is_empty():
+		help_label.text="Volley Focus is already active. Give a new order to cancel it."
+		return
+	var participants:=get_selected_volley_focus_units()
+	if participants.size()<VOLLEY_FOCUS_MIN_UNITS:
+		help_label.text="Volley Focus requires at least 6 Archers or Crossbowmen."
+		return
+	volley_focus_visible=false
+	update_volley_focus_overlay()
+	volley_focus_target_mode=true
+	refresh_volley_focus_button()
+	help_label.text="Tap an enemy or ground point. The fixed bombardment radius is 220."
+
+func issue_volley_focus(center:Vector2)->void:
+	volley_focus_target_mode=false
+	var participants:=get_selected_volley_focus_units()
+	if participants.size()<VOLLEY_FOCUS_MIN_UNITS:
+		refresh_volley_focus_button()
+		help_label.text="Volley Focus cancelled: select at least 6 Archers or Crossbowmen."
+		return
+	var explicit_target:Node2D=null
+	var nearest_target_distance:=58.0
+	for candidate in units:
+		if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0:
+			var candidate_distance:=candidate.position.distance_to(center)
+			if candidate_distance<nearest_target_distance:
+				nearest_target_distance=candidate_distance
+				explicit_target=candidate
+	for structure in enemy_buildings:
+		if is_instance_valid(structure) and structure.health>0:
+			var structure_distance:=structure.position.distance_to(center)
+			if structure_distance<nearest_target_distance:
+				nearest_target_distance=structure_distance
+				explicit_target=structure
+	var targets:Array[Node2D]=[]
+	if explicit_target!=null:
+		var army_center:=Vector2.ZERO
+		for unit in participants:army_center+=unit.position
+		army_center/=float(participants.size())
+		var direction:Vector2=(explicit_target.position-army_center).normalized()
+		if direction.length()<0.1:direction=Vector2.RIGHT
+		center=explicit_target.position+direction*VOLLEY_FOCUS_RADIUS
+		targets.append(explicit_target)
+	else:
+		targets=VolleyFocusFormationScript.collect_targets(units,enemy_buildings,0,center,VOLLEY_FOCUS_RADIUS)
+	if targets.is_empty():
+		refresh_volley_focus_button()
+		help_label.text="No enemy units or buildings inside the selected bombardment circle."
+		return
+	var assignments:Dictionary=VolleyFocusFormationScript.build_assignments(participants,targets,center,VOLLEY_FOCUS_RADIUS,VOLLEY_FOCUS_RING_MARGIN)
+	if assignments.size()!=participants.size():
+		refresh_volley_focus_button()
+		help_label.text="Target is out of range from outside the circle. Choose a reachable target or another area."
+		return
+	var group_id:=next_formation_group_id
+	next_formation_group_id+=1
+	var destinations:Dictionary={}
+	for unit in participants:
+		var assignment:Dictionary=assignments[unit]
+		unit.volley_focus_managed=true
+		unit.formation_group_id=group_id
+		unit.target=null
+		unit.harvest_target_node=null
+		unit.storage_target=null
+		unit.build_target_site=null
+		unit.upgrade_target_building=null
+		unit.destination=assignment["position"]
+		unit.moving=true
+		unit.set_route(unit.destination)
+		destinations[unit]=unit.destination
+	volley_focus_center=center
+	volley_focus_visible=true
+	pending_volley_focus={"participants":participants.duplicate(),"targets":targets.duplicate(),"assignments":assignments,"destinations":destinations,"group_id":group_id,"phase":"moving","elapsed":0.0}
+	update_volley_focus_overlay()
+	refresh_volley_focus_button()
+	help_label.text="Volley Focus: moving %d ranged units to firing positions outside the circle." % participants.size()
+
+func process_pending_volley_focus(delta:float)->void:
+	if pending_volley_focus.is_empty():return
+	var participants:Array=pending_volley_focus.get("participants",[])
+	var assignments:Dictionary=pending_volley_focus.get("assignments",{})
+	var destinations:Dictionary=pending_volley_focus.get("destinations",{})
+	if str(pending_volley_focus.get("phase","moving"))=="fired":
+		pending_volley_focus["elapsed"]=float(pending_volley_focus.get("elapsed",0.0))+delta
+		if float(pending_volley_focus["elapsed"])>=0.8:finish_volley_focus()
+		return
+	pending_volley_focus["elapsed"]=float(pending_volley_focus.get("elapsed",0.0))+delta
+	if float(pending_volley_focus["elapsed"])>35.0:
+		cancel_volley_focus("Volley Focus could not assemble in time; the order was cancelled.")
+		return
+	var all_arrived:=true
+	for unit in participants:
+		if not is_instance_valid(unit) or unit.health<=0 or not unit.volley_focus_managed:
+			cancel_volley_focus("A participating archer was lost; Volley Focus cancelled.")
+			return
+		if unit.position.distance_to(volley_focus_center)<VOLLEY_FOCUS_RADIUS:
+			cancel_volley_focus("A firing position crossed into the bombardment circle; Volley Focus cancelled.")
+			return
+		if unit.moving or unit.path_pending or not destinations.has(unit) or unit.position.distance_to(destinations[unit])>12.0:all_arrived=false
+	if not all_arrived:return
+	for unit in participants:
+		var assignment:Dictionary=assignments.get(unit,{})
+		var target:Node2D=assignment.get("target")
+		if not is_instance_valid(target) or target.health<=0 or unit.position.distance_to(target.position)>unit.attack_range:
+			cancel_volley_focus("A target moved or left firing range before the volley. Choose another area.")
+			return
+	for unit in participants:
+		var target:Node2D=assignments[unit]["target"]
+		var projectile:Node2D=Node2D.new()
+		projectile.set_script(ProjectileScript)
+		projectile.set("target",target)
+		projectile.set("damage",unit.get_damage_for_target(target))
+		projectile.set("attacker_team",unit.team)
+		projectile.set("attacker",unit)
+		projectile.set("speed",420.0)
+		projectile.position=unit.position+Vector2(0,-6)
+		add_child(projectile)
+		unit.attack_timer=unit.attack_cooldown
+	pending_volley_focus["phase"]="fired"
+	pending_volley_focus["elapsed"]=0.0
+	help_label.text="Volley Focus: %d arrows launched simultaneously." % participants.size()
+
+func notify_volley_focus_manual_order(unit:Node2D)->void:
+	if not pending_volley_focus.is_empty() and pending_volley_focus.get("participants",[]).has(unit):
+		cancel_volley_focus("A new unit order cancelled Volley Focus.")
+
+func cancel_volley_focus(message:String="Volley Focus cancelled.") -> void:
+	var participants:Array=pending_volley_focus.get("participants",[])
+	for unit in participants:
+		if not is_instance_valid(unit):continue
+		unit.volley_focus_managed=false
+		unit.formation_group_id=-1
+		unit.moving=false
+		unit.path_pending=false
+		unit.route=PackedVector2Array()
+		unit.route_index=0
+		unit.target=null
+		unit.destination=unit.position
+	pending_volley_focus.clear()
+	volley_focus_target_mode=false
+	volley_focus_visible=false
+	update_volley_focus_overlay()
+	refresh_volley_focus_button()
+	if is_instance_valid(help_label):help_label.text=message
+
+func finish_volley_focus()->void:
+	var participants:Array=pending_volley_focus.get("participants",[])
+	for unit in participants:
+		if is_instance_valid(unit):
+			unit.volley_focus_managed=false
+			unit.formation_group_id=-1
+	pending_volley_focus.clear()
+	volley_focus_visible=false
+	update_volley_focus_overlay()
+	refresh_volley_focus_button()
+
+func update_volley_focus_overlay()->void:
+	if not is_instance_valid(volley_focus_overlay):return
+	if volley_focus_visible:volley_focus_overlay.call("show_area",volley_focus_center,VOLLEY_FOCUS_RADIUS)
+	else:volley_focus_overlay.call("clear_area")
+
 
 func get_selected_shielded_advance_units()->Dictionary:
 	var shields:Array[Node2D]=[]
@@ -887,6 +1086,7 @@ func refresh_pincer_flank_button()->void:
 		if pincer_area_target_mode:pincer_attack_area_button.text="Pincer Area: TAP MAP"
 		elif not pincer_area_targets.is_empty():pincer_attack_area_button.text="Pincer Area: ACTIVE"
 		else:pincer_attack_area_button.text="Pincer Area: SELECT"
+	refresh_volley_focus_button()
 
 
 func toggle_pincer_flank()->void:
@@ -1900,6 +2100,21 @@ func create_hud() -> void:
 	pincer_attack_area_button.visible=false
 	pincer_attack_area_button.pressed.connect(begin_pincer_area_targeting)
 	hud.add_child(pincer_attack_area_button)
+	volley_focus_button=Button.new()
+	volley_focus_button.text="Volley Focus (6+)"
+	volley_focus_button.custom_minimum_size=Vector2(176,44)
+	volley_focus_button.anchor_left=1.0
+	volley_focus_button.anchor_right=1.0
+	volley_focus_button.anchor_top=1.0
+	volley_focus_button.anchor_bottom=1.0
+	volley_focus_button.offset_left=-736.0
+	volley_focus_button.offset_right=-560.0
+	volley_focus_button.offset_top=-58.0
+	volley_focus_button.offset_bottom=-8.0
+	volley_focus_button.z_index=100
+	volley_focus_button.visible=false
+	volley_focus_button.pressed.connect(begin_volley_focus_targeting)
+	hud.add_child(volley_focus_button)
 	shielded_advance_button=Button.new()
 	shielded_advance_button.text="Shielded Advance (2+2)"
 	shielded_advance_button.custom_minimum_size=Vector2(176,44)
@@ -3739,6 +3954,7 @@ func update_status() -> void:
 func _process(delta:float) -> void:
 	tactic_manager.process(delta)
 	process_pending_shielded_advance(delta)
+	process_pending_volley_focus(delta)
 	process_pending_pincer_flank(delta)
 	process_pincer_area_queue()
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
@@ -3779,6 +3995,7 @@ func _process(delta:float) -> void:
 	active_shield_units=active_shield_units.filter(func(u): return is_instance_valid(u) and u.health>0)
 	refresh_shield_wall_button()
 	refresh_shielded_advance_button()
+	refresh_volley_focus_button()
 	refresh_siege_tower_buttons()
 	if enemy_enabled:
 		enemy_ai_timer += delta
