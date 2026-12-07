@@ -37,6 +37,11 @@ func _same_units(first: Array, second: Array) -> bool:
 			return false
 	return true
 
+func _reversed(source: Array) -> Array:
+	var result: Array = source.duplicate()
+	result.reverse()
+	return result
+
 func _run_tests() -> void:
 	var infantry := _make_units(3, 0.0)
 	var cavalry: Array = []
@@ -56,7 +61,7 @@ func _run_tests() -> void:
 	var left: Array = wings.left
 	var right: Array = wings.right
 	var layout := Formation.build_layout(infantry, left, right, anchor, forward)
-	var reordered_layout := Formation.build_layout(infantry.duplicate().reversed(), left.duplicate().reversed(), right.duplicate().reversed(), anchor, forward)
+	var reordered_layout := Formation.build_layout(_reversed(infantry), _reversed(left), _reversed(right), anchor, forward)
 	_check(not layout.is_empty(), "build a Pincer Flank layout with minimum groups")
 	var positions: Dictionary = layout.get("positions", {})
 	_check(positions.size() == 9, "assign a unique destination to every selected participant")
