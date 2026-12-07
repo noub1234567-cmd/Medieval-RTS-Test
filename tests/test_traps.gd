@@ -69,5 +69,26 @@ func _initialize()->void:
 	if tower==null:return fail("watchtower placement")
 	await create_timer(0.3).timeout
 	if not hidden.visible:return fail("a tower must reveal nearby enemy traps")
+	# Revealed enemy traps are avoided by the player's pathfinding.
+	var lane_start:Vector2=game.grid_to_screen(Vector2i(10,30))
+	var lane_end:Vector2=game.grid_to_screen(Vector2i(16,30))
+	var lane_mid:Vector2=(lane_start+lane_end)/2.0
+	var snare:Node2D=place_anywhere(game,"Spike Trap",lane_mid)
+	if snare==null:return fail("snare placement")
+	snare.team=1
+	snare.position=game.grid_to_screen(Vector2i(13,30))
+	var walker:Node2D=make_unit(game,0,lane_start)
+	walker.attack_damage=0
+	var direct:PackedVector2Array=game.find_path_basic(lane_start,lane_end,walker)
+	var passes_close:=false
+	for point in direct:
+		if point.distance_to(snare.position)<game.TRAP_AVOID_RADIUS:passes_close=true
+	if not passes_close:return fail("test lane must run over the trap when it is hidden")
+	snare.trap_revealed=true
+	game.blocked_cell_cache_frame=-1
+	var detour:PackedVector2Array=game.find_path_basic(lane_start,lane_end,walker)
+	for point in detour:
+		if point.distance_to(snare.position)<24.0:return fail("routes must avoid a revealed trap")
+	if detour.size()<2:return fail("a detour route exists")
 	print("Trap tests: PASS")
 	quit(0)

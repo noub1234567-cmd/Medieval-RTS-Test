@@ -3467,15 +3467,19 @@ func world_to_grid(pos:Vector2)->Vector2i:
 
 var blocked_cell_cache:Dictionary={}
 var blocked_cell_cache_frame:=-1
+# Cells around revealed enemy traps: the player's units path around them (traps cannot hurt their owner).
+var trap_danger_cache:Dictionary={}
+const TRAP_AVOID_RADIUS:=40.0
 
-func stamp_blocked_cells(center_pos:Vector2,radius:float)->void:
+func stamp_blocked_cells(center_pos:Vector2,radius:float,into=null)->void:
+	var target_cells:Dictionary=blocked_cell_cache if into==null else into
 	var center_cell:=world_to_grid(center_pos)
 	for dx in range(-3,4):
 		for dy in range(-3,4):
 			var cell:=center_cell+Vector2i(dx,dy)
 			if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:continue
 			if grid_to_screen(cell).distance_to(center_pos)<radius:
-				blocked_cell_cache[cell]=true
+				target_cells[cell]=true
 
 func refresh_blocked_cell_cache()->void:
 	# Rebuilt at most once per frame, only when pathfinding actually asks for it.
@@ -3483,6 +3487,9 @@ func refresh_blocked_cell_cache()->void:
 	if blocked_cell_cache_frame==frame:return
 	blocked_cell_cache_frame=frame
 	blocked_cell_cache.clear()
+	trap_danger_cache.clear()
+	for b in buildings+enemy_buildings:
+		if is_instance_valid(b) and b.health>0 and b.team!=0 and b.is_trap() and b.trap_revealed:stamp_blocked_cells(b.position,TRAP_AVOID_RADIUS,trap_danger_cache)
 	for b in buildings:
 		if is_instance_valid(b) and b.health>0 and not b.is_passable():stamp_blocked_cells(b.position,42.0)
 	for b in enemy_buildings:
@@ -3494,6 +3501,7 @@ func is_cell_blocked(cell:Vector2i,mover:Node2D)->bool:
 	if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return true
 	refresh_blocked_cell_cache()
 	if blocked_cell_cache.has(cell):return true
+	if mover!=null and mover.team==0 and trap_danger_cache.has(cell):return true
 	# Units are dynamic: do not bake their temporary positions into A* paths.
 	# Soft separation and local steering are handled during movement instead.
 	return false
@@ -3666,6 +3674,7 @@ func process_traps(delta:float)->void:
 	if traps.is_empty():return
 	for trap in traps:
 		# Enemy traps stay hidden until a Watchtower, Guard Tower or Light Cavalry scout is close.
+		var was_revealed:bool=trap.trap_revealed
 		if trap.team!=0 and not trap.trap_revealed:
 			for detector in buildings:
 				if is_instance_valid(detector) and detector.health>0 and detector.is_complete and detector.is_tower() and detector.building_type!="Keep" and trap.position.distance_to(detector.position)<=TRAP_DETECTION_TOWER_RANGE:
@@ -3676,6 +3685,8 @@ func process_traps(delta:float)->void:
 					if is_instance_valid(scout) and scout.team==0 and scout.health>0 and scout.soldier_data!=null and scout.soldier_data.unit_id in ["light_cavalry","scout"] and trap.position.distance_to(scout.position)<=(TRAP_DETECTION_SCOUT_RANGE*1.5 if scout.soldier_data.unit_id=="scout" else TRAP_DETECTION_SCOUT_RANGE):
 						trap.trap_revealed=true
 						break
+		if trap.trap_revealed and not was_revealed:
+			replan_moving_player_units()
 		trap.update_trap_visibility()
 		if not trap.is_complete:continue
 		for victim in units:
@@ -3686,6 +3697,12 @@ func process_traps(delta:float)->void:
 			help_label.text="Your %s caught an enemy!" % trap.building_type if trap.team==0 else "A hidden %s caught your unit!" % trap.building_type
 			trap.take_damage(9999)
 			break
+
+# A newly revealed trap changes safe routes: units already walking recompute their path.
+func replan_moving_player_units()->void:
+	blocked_cell_cache_frame=-1
+	for unit in units:
+		if is_instance_valid(unit) and unit.team==0 and unit.moving and unit.health>0:unit.set_route(unit.destination)
 
 func has_trenches()->bool:
 	var frame:=Engine.get_process_frames()
