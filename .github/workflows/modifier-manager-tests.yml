@@ -46,6 +46,7 @@ on:
       - "tests/test_siege_escort.gd"
       - "scripts/double_front_pressure.gd"
       - "tests/test_double_front_pressure.gd"
+      - "tests/test_tactic_button_layout.gd"
       - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
@@ -158,6 +159,8 @@ jobs:
 
       - name: Run Double-Front Pressure tests
         run: godot --headless --path . --script tests/test_double_front_pressure.gd
+      - name: Run Tactic Button Layout tests
+        run: godot --headless --path . --script tests/test_tactic_button_layout.gd
 
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd
