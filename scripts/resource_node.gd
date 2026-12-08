@@ -1,7 +1,7 @@
 extends Node2D
 
 var resource_type:String="wood"
-var amount:int=500
+var amount:int=5000
 var depleted:bool=false
 
 func _ready()->void:
