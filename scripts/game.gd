@@ -17,6 +17,7 @@ const BreachStormScript := preload("res://scripts/breach_storm.gd")
 const DeepRaidScript := preload("res://scripts/deep_raid.gd")
 const HeavyLancersScript := preload("res://scripts/heavy_lancers.gd")
 const PhalanxScript := preload("res://scripts/unbreakable_phalanx.gd")
+const TowerSupportScript := preload("res://scripts/tower_support.gd")
 const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
 const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
 const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
@@ -47,6 +48,8 @@ var deep_raid = DeepRaidScript.new()
 var heavy_lancers = HeavyLancersScript.new()
 var phalanx_button:Button=null
 var phalanx_units:Array=[]
+var tower_support = TowerSupportScript.new()
+var tower_support_timer:=0.0
 var deep_raid_check_timer:=0.0
 var pathfinding_queue:Array[Node2D]=[]
 var pathfinding_budget:=2
@@ -1452,6 +1455,19 @@ func activate_unbreakable_phalanx()->void:
 		unit.auto_engaged=false
 	help_label.text="Phalanx braced: Spearmen deal +50% against cavalry for 10 seconds."
 	refresh_command_buttons()
+
+func process_tower_support(delta:float)->void:
+	tower_support_timer-=delta
+	if tower_support_timer>0.0:return
+	tower_support_timer=0.5
+	if tactic_manager.is_tactic_active("tower_support_defense",0):return
+	var defenders:Array=tower_support.detect(buildings,units)
+	if defenders.is_empty():return
+	var definition:Dictionary=TacticDefinitionsScript.get_definition("tower_support_defense")
+	var modifiers_by_unit:Dictionary={}
+	for unit in defenders:modifiers_by_unit[unit]=tower_support.defender_modifiers()
+	if tactic_manager.start_tactic_with_requirements("tower_support_defense",definition,0,defenders,float(definition.get("duration",10.0)),modifiers_by_unit):
+		help_label.text="Tower Support: defenders fight under tower cover (+15% damage reduction, +10% attack speed)."
 
 func process_phalanx()->void:
 	if phalanx_units.is_empty() or tactic_manager.is_tactic_active("unbreakable_phalanx",0):return
@@ -4318,6 +4334,7 @@ func _process(delta:float) -> void:
 	process_deep_raid(delta)
 	heavy_lancers.update(units,delta)
 	process_phalanx()
+	process_tower_support(delta)
 	process_traps(delta)
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:
