@@ -1,0 +1,60 @@
+extends RefCounted
+
+# Ambush Cover: archers and infantry hidden beside a forest edge stay stationary for a
+# short setup, then strike an approaching enemy with a critical first hit.
+# Battlefield stealth rendering is left to the fog system; this script owns the
+# stationary setup tracking and the one-time first-strike critical bonus.
+
+const AMBUSHER_IDS:Array=["archer","light_infantry","heavy_infantry"]
+const TREE_PROXIMITY:=90.0
+const SETUP_TIME:=5.0
+const APPROACH_RADIUS:=240.0
+const FIRST_STRIKE_MULTIPLIER:=1.45
+
+# unit instance id -> accumulated stationary seconds beside a forest edge
+var _stationary:Dictionary={}
+
+static func _is_ambusher(unit:Variant)->bool:
+	if unit==null or not is_instance_valid(unit):return false
+	if int(unit.get("team"))!=0 or int(unit.get("health"))<=0:return false
+	var data:Variant=unit.get("soldier_data")
+	return data!=null and AMBUSHER_IDS.has(str(data.get("unit_id")))
+
+static func near_forest(unit:Node,tree_positions:Array)->bool:
+	for tree_pos in tree_positions:
+		if unit.position.distance_to(tree_pos)<=TREE_PROXIMITY:return true
+	return false
+
+static func is_stationary(unit:Node)->bool:
+	return not bool(unit.get("moving")) and not bool(unit.get("path_pending"))
+
+# Accumulate stationary time for every candidate ambusher; movement or leaving the
+# forest edge resets the setup.
+func update(all_units:Array,tree_positions:Array,delta:float)->void:
+	var seen:Dictionary={}
+	for unit in all_units:
+		if not _is_ambusher(unit):continue
+		var id:int=unit.get_instance_id()
+		seen[id]=true
+		if not is_stationary(unit) or not near_forest(unit,tree_positions):
+			_stationary.erase(id)
+			continue
+		_stationary[id]=float(_stationary.get(id,0.0))+delta
+	for id in _stationary.keys():
+		if not seen.has(id):_stationary.erase(id)
+
+func is_hidden(unit:Node)->bool:
+	return float(_stationary.get(unit.get_instance_id(),0.0))>=SETUP_TIME
+
+# Hidden units with an approaching enemy inside the trigger radius; [] otherwise.
+func detect(all_units:Array,tree_positions:Array)->Array:
+	var ambushers:Array=[]
+	for unit in all_units:
+		if _is_ambusher(unit) and is_hidden(unit):ambushers.append(unit)
+	if ambushers.is_empty():return []
+	for enemy in all_units:
+		if not is_instance_valid(enemy) or int(enemy.get("team"))!=1 or int(enemy.get("health"))<=0:continue
+		if enemy.get("soldier_data")==null:continue
+		for ambusher in ambushers:
+			if ambusher.position.distance_to(enemy.position)<=APPROACH_RADIUS:return ambushers
+	return []
