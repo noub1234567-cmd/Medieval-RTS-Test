@@ -216,6 +216,9 @@ jobs:
       - name: Run Enemy AI tests
         run: godot --headless --path . --script tests/test_enemy_ai.gd
 
+      - name: Run Enemy Economy tests
+        run: godot --headless --path . --script tests/test_enemy_economy.gd
+
       - name: Run Auto-attack tests
         run: godot --headless --path . --script tests/test_auto_attack.gd
 

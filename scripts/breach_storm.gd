@@ -5,7 +5,7 @@ extends RefCounted
 # Only detection and candidate selection live here; effects go through TacticManager.
 
 const SIEGE_IDS:Array=["battering_ram","catapult"]
-const WALL_TYPES:Array=["Wall","Enemy Wall"]
+const WALL_TYPES:Array=["Wall"]
 const INFANTRY_ID:="heavy_infantry"
 const INFANTRY_RADIUS:=420.0
 const ATTACKER_MEMORY:=2.0

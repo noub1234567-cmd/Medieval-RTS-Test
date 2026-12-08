@@ -436,7 +436,7 @@ func move_to(p:Vector2,snap_to_cell:bool=true)->void:
 
 func harvest_target(node:Node2D)->void:
 	if soldier_data!=null and soldier_data.unit_id=="medic":return
-	if node==null or not is_instance_valid(node) or team!=0 or soldier_data!=null:return
+	if node==null or not is_instance_valid(node) or soldier_data!=null:return
 	var parent=get_parent()
 	if parent!=null and parent.has_method("notify_wall_batch_manual_order"):
 		parent.notify_wall_batch_manual_order(self)
@@ -487,7 +487,7 @@ func return_to_storage()->void:
 	var parent=get_parent()
 	if parent==null:return
 	harvest_target_node=null
-	storage_target=parent.get_nearest_storage(position,carried_type)
+	storage_target=parent.get_nearest_storage(position,carried_type,team)
 	storage_recheck_timer=0.0
 	storage_retry_timer=1.0
 	moving=storage_target!=null
@@ -565,7 +565,7 @@ func build_target(site:Node2D,batch_internal:bool=false)->void:
 		if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
 			command_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()
-	if team!=0 or site==null or not is_instance_valid(site) or site.is_complete:return
+	if site==null or not is_instance_valid(site) or site.is_complete:return
 	target=null
 	harvest_target_node=null
 	storage_target=null
@@ -797,7 +797,7 @@ func _process(delta:float)->void:
 		resolve_collisions(delta)
 		return
 	# Retry storage assignment for any full worker whose storage target was lost.
-	if team==0 and carried_amount>=cargo_capacity and storage_target==null and not storage_blocked_by_capacity:
+	if carried_amount>=cargo_capacity and storage_target==null and not storage_blocked_by_capacity:
 		storage_retry_timer-=delta
 		if storage_retry_timer<=0.0:
 			return_to_storage()
@@ -809,7 +809,7 @@ func _process(delta:float)->void:
 			storage_recheck_timer=0.6
 			var parent_for_storage=get_parent()
 			if parent_for_storage!=null and parent_for_storage.has_method("get_nearest_storage"):
-				var closest_storage=parent_for_storage.get_nearest_storage(position,carried_type)
+				var closest_storage=parent_for_storage.get_nearest_storage(position,carried_type,team)
 				if closest_storage!=storage_target:
 					storage_target=closest_storage
 					path_pending=false
@@ -824,7 +824,7 @@ func _process(delta:float)->void:
 			moving=false
 			var parent=get_parent()
 			if parent!=null and carried_amount>0:
-				var delivered=parent.deliver_resource(carried_type,carried_amount)
+				var delivered=parent.deliver_resource(carried_type,carried_amount,team)
 				carried_amount-=delivered
 				if carried_amount<=0:
 					var old_type=carried_type
@@ -863,7 +863,7 @@ func _process(delta:float)->void:
 					harvest_timer=0.0
 					var gather_amount:=10
 					var parent_for_production=get_parent()
-					if parent_for_production!=null and parent_for_production.has_method("get_motivation_gather_amount"):
+					if team==0 and parent_for_production!=null and parent_for_production.has_method("get_motivation_gather_amount"):
 						gather_amount=parent_for_production.get_motivation_gather_amount(gather_amount)
 					var amount=harvest_target_node.harvest(min(gather_amount,cargo_capacity-carried_amount))
 					carried_amount+=amount
@@ -907,7 +907,7 @@ func _process(delta:float)->void:
 	acquire_timer-=delta
 	var parent_for_enemy=get_parent()
 	var enemy_active=parent_for_enemy!=null and parent_for_enemy.get("enemy_enabled")
-	if team==1 and enemy_active and target==null and acquire_timer<=0.0:
+	if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0:
 		acquire_timer=1.5
 		acquire_player_target()
 	elif team==0 and acquire_timer<=0.0 and not volley_focus_managed:

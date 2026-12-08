@@ -217,7 +217,7 @@ func is_production_building()->bool:
 	return building_type in ["Mill","Lumber Mill","Gold Mine","Quarry"]
 
 func register_production_worker(worker:Node2D)->bool:
-	if not is_production_building() or not is_complete or team!=0 or not is_instance_valid(worker):return false
+	if not is_production_building() or not is_complete or not is_instance_valid(worker):return false
 	if is_instance_valid(production_worker) and production_worker!=worker:return false
 	production_worker=worker
 	return true
@@ -226,7 +226,7 @@ func unregister_production_worker(worker:Node2D)->void:
 	if production_worker==worker:production_worker=null
 
 func has_active_production_worker()->bool:
-	return is_production_building() and is_complete and team==0 and is_instance_valid(production_worker) and production_worker.health>0 and production_worker.is_working_for_production(self)
+	return is_production_building() and is_complete and is_instance_valid(production_worker) and production_worker.health>0 and production_worker.is_working_for_production(self)
 
 func begin_upgrade()->void:
 	if building_type!="Town Center" or town_center_level>=2:return
@@ -571,7 +571,7 @@ func _process(delta:float)->void:
 
 # The AI's Guard Towers shoot the player's units like the player's own Guard Tower does.
 func process_enemy_tower(delta:float)->void:
-	if building_type!="Enemy Guard Tower":return
+	if building_type!="Guard Tower":return
 	attack_timer=maxf(0.0,attack_timer-delta)
 	if attack_timer>0.0:return
 	var parent:=get_parent()
@@ -750,4 +750,12 @@ func take_damage(amount:int)->void:
 			var destroyed_parent=get_parent()
 			if destroyed_parent!=null and destroyed_parent.has_method("player_building_destroyed"):
 				destroyed_parent.player_building_destroyed(self)
+		if team==1:
+			var enemy_parent=get_parent()
+			if enemy_parent!=null and enemy_parent.has_method("enemy_building_destroyed"):
+				enemy_parent.enemy_building_destroyed(self)
+		if team==1:
+			var enemy_parent=get_parent()
+			if enemy_parent!=null and enemy_parent.has_method("enemy_building_destroyed"):
+				enemy_parent.enemy_building_destroyed(self)
 		queue_free()

@@ -212,7 +212,9 @@ var population := 8
 var population_cap := 8
 var income_timer := 0.0
 var watchtower_alert_cooldown := 0.0
-var enemy_resources := {"wood": 240, "food": 220, "gold": 180}
+var enemy_resources := {"wood": 500, "food": 500, "gold": 500, "stone": 500}
+var enemy_storage_capacity := 4000
+var enemy_worker_training_remaining := 0.0
 var enemy_buildings: Array[Node2D] = []
 var enemy_population := 4
 var enemy_population_cap := 8
@@ -359,13 +361,16 @@ func create_player_storage() -> void:
         buildings.append(depot)
         storage_points.append(depot)
 
-func get_nearest_storage(pos:Vector2,resource_type:String="")->Node2D:
+func team_buildings(team:int)->Array:
+        return buildings if team==0 else enemy_buildings
+
+func get_nearest_storage(pos:Vector2,resource_type:String="",team:int=0)->Node2D:
         var specialized_type={"wood":"Lumber Mill","food":"Mill","gold":"Gold Mine","stone":"Quarry"}.get(resource_type,"")
         var nearest_specialized:Node2D=null
         var best_specialized_distance:=INF
         if specialized_type!="":
-                for building in buildings:
-                        if not is_instance_valid(building) or building.health<=0 or building.team!=0 or not building.is_complete:
+                for building in team_buildings(team):
+                        if not is_instance_valid(building) or building.health<=0 or building.team!=team or not building.is_complete:
                                 continue
                         if building.building_type!=specialized_type:
                                 continue
@@ -377,8 +382,8 @@ func get_nearest_storage(pos:Vector2,resource_type:String="")->Node2D:
                 return nearest_specialized
         var town_center:Node2D=null
         var best_town_center_distance:=INF
-        for building in buildings:
-                if not is_instance_valid(building) or building.health<=0 or building.team!=0 or building.building_type!="Town Center":
+        for building in team_buildings(team):
+                if not is_instance_valid(building) or building.health<=0 or building.team!=team or building.building_type!="Town Center":
                         continue
                 var distance:=pos.distance_to(building.position)
                 if distance<best_town_center_distance:
@@ -405,7 +410,15 @@ func reduce_resources_to_capacity()->void:
                 var removed=min(removal_per_resource,int(resources.get(resource_type,0)))
                 resources[resource_type]-=removed
 
-func deliver_resource(resource_type:String, quantity:int)->int:
+func deliver_resource(resource_type:String, quantity:int, team:int=0)->int:
+        if team==1:
+                var enemy_total:=0
+                for amount in enemy_resources.values():
+                        enemy_total+=int(amount)
+                var enemy_room:int=maxi(0,enemy_storage_capacity-enemy_total)
+                var enemy_delivered:int=mini(enemy_room,maxi(0,quantity))
+                enemy_resources[resource_type]=int(enemy_resources.get(resource_type,0))+enemy_delivered
+                return enemy_delivered
         var total_resources:=0
         for amount in resources.values():
                 total_resources+=int(amount)
@@ -2159,7 +2172,7 @@ func begin_siege_tower_unload()->void:
 func siege_tower_crosses_enemy_wall(start_pos:Vector2,end_pos:Vector2)->bool:
         for structure in enemy_buildings:
                 if not is_instance_valid(structure) or structure.health<=0:continue
-                if structure.building_type not in ["Wall","Enemy Wall"] and not structure.is_gate:continue
+                if structure.building_type!="Wall" and not structure.is_gate:continue
                 if structure.is_gate and structure.gate_is_open:continue
                 var closest:=Geometry2D.get_closest_point_to_segment(structure.position,start_pos,end_pos)
                 if closest.distance_to(structure.position)<38.0:return true
@@ -2232,7 +2245,7 @@ func release_siege_tower_passengers(tower:Node2D)->void:
                 siege_tower_unload_mode=false
 
 func assign_worker_to_resource_production(worker:Node2D,resource_type:String)->void:
-        if not is_instance_valid(worker) or worker.team!=0:return
+        if not is_instance_valid(worker):return
         var building_type={"wood":"Lumber Mill","food":"Mill","gold":"Gold Mine","stone":"Quarry"}.get(resource_type,"")
         if building_type=="":
                 worker.clear_production_assignment()
@@ -2242,8 +2255,8 @@ func assign_worker_to_resource_production(worker:Node2D,resource_type:String)->v
         worker.clear_production_assignment()
         var nearest:Node2D=null
         var best_distance:=INF
-        for building in buildings:
-                if is_instance_valid(building) and building.team==0 and building.is_complete and building.building_type==building_type and not is_instance_valid(building.production_worker):
+        for building in team_buildings(worker.team):
+                if is_instance_valid(building) and building.team==worker.team and building.is_complete and building.building_type==building_type and not is_instance_valid(building.production_worker):
                         var distance=worker.position.distance_to(building.position)
                         if distance<best_distance:
                                 best_distance=distance
@@ -3416,7 +3429,7 @@ func begin_placement(building_name:String) -> void:
 func get_placement_position(pos:Vector2)->Vector2:
         return grid_to_screen(world_to_grid(pos))
 
-func is_building_placement_valid(pos:Vector2)->bool:
+func is_placement_spot_valid(building_type:String,pos:Vector2)->bool:
         # Validate the full visual footprint, not just the placement center.
         var footprint:=PackedVector2Array([
                 Vector2(0,-26),Vector2(24,-10),Vector2(24,12),
@@ -3429,16 +3442,16 @@ func is_building_placement_valid(pos:Vector2)->bool:
         var cell=world_to_grid(pos)
         if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return false
         # Keep existing building spacing rules.
-        var placing_terrain_work:=pending_building=="Trench" or pending_building=="Bridge"
+        var placing_terrain_work:=building_type=="Trench" or building_type=="Bridge"
         for existing in buildings+enemy_buildings:
                 if not is_instance_valid(existing) or existing.health<=0:continue
                 if placing_terrain_work:
                         # Terrain works only conflict with solid buildings and with their own kind.
-                        var min_gap:=54.0 if not existing.is_passable() and not existing.is_terrain_work() else 28.0 if existing.building_type==pending_building or (existing.is_trap() and pending_building in ["Spike Trap","Pit Trap"]) else 0.0
+                        var min_gap:=54.0 if not existing.is_passable() and not existing.is_terrain_work() else 28.0 if existing.building_type==building_type or (existing.is_trap() and building_type in ["Spike Trap","Pit Trap"]) else 0.0
                         if pos.distance_to(existing.position)<min_gap:return false
                 elif pos.distance_to(existing.position)<54.0 and not existing.is_terrain_work():return false
                 elif existing.is_terrain_work() and pos.distance_to(existing.position)<30.0:return false
-        if pending_building=="Bridge":
+        if building_type=="Bridge":
                 var spans_trench:=false
                 for existing in buildings:
                         if is_instance_valid(existing) and existing.health>0 and existing.building_type=="Trench" and pos.distance_to(existing.position)<=30.0:
@@ -3453,6 +3466,10 @@ func is_building_placement_valid(pos:Vector2)->bool:
         # Prevent building footprints from overlapping units of either team.
         for unit in units:
                 if is_instance_valid(unit) and unit.health>0 and pos.distance_to(unit.position)<42.0:return false
+        return true
+
+func is_building_placement_valid(pos:Vector2)->bool:
+        if not is_placement_spot_valid(pending_building,pos):return false
         # Placement also requires the currently selected building's full cost.
         if not building_cost.has(pending_building):return false
         for key in building_cost[pending_building]:
@@ -4150,6 +4167,34 @@ func snap_to_map_cell(pos:Vector2)->Vector2:
         cell.y=clampi(cell.y,0,GRID.y-1)
         return grid_to_screen(cell)
 
+func create_team_building(building_type:String,pos:Vector2,team:int,complete:bool)->Node2D:
+        var structure:=Node2D.new()
+        structure.set_script(BuildingScript)
+        structure.team=team
+        structure.max_health=40 if building_type in ["Spike Trap","Pit Trap"] else 150 if building_type in ["Trench","Bridge"] else 1200 if building_type=="Keep" else 450 if building_type=="Archer Tower" else 600 if building_type=="Cannon Tower" else 350 if building_type=="Beacon Tower" else 1000 if building_type=="Town Center" else 500 if building_type=="Guard Tower" else 200 if building_type=="Wall" else 300
+        structure.health=structure.max_health
+        structure.building_type=building_type
+        structure.building_upgrade_level=int(building_upgrade_levels.get(building_type,1)) if team==0 else 1
+        structure.is_complete=complete
+        structure.name=building_type
+        structure.position=pos
+        var shape:=Polygon2D.new()
+        shape.name="Polygon2D"
+        shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if building_type=="Wall" else PackedVector2Array([Vector2(0,-15),Vector2(30,0),Vector2(0,15),Vector2(-30,0)]) if building_type=="Trench" else PackedVector2Array([Vector2(-26,-10),Vector2(26,-10),Vector2(26,10),Vector2(-26,10)]) if building_type=="Bridge" else PackedVector2Array([Vector2(0,-12),Vector2(5,-4),Vector2(13,0),Vector2(5,4),Vector2(0,12),Vector2(-5,4),Vector2(-13,0),Vector2(-5,-4)]) if building_type=="Spike Trap" else PackedVector2Array([Vector2(0,-11),Vector2(20,0),Vector2(0,11),Vector2(-20,0)]) if building_type=="Pit Trap" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
+        shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36),"Generals Hall":Color(0.62,0.48,0.72),"University":Color(0.38,0.58,0.72),"Trench":Color(0.22,0.15,0.09),"Bridge":Color(0.62,0.45,0.25),"Spike Trap":Color(0.5,0.5,0.55),"Pit Trap":Color(0.28,0.2,0.12),"Archer Tower":Color(0.3,0.6,0.35),"Cannon Tower":Color(0.35,0.35,0.4),"Beacon Tower":Color(0.8,0.45,0.2)}.get(building_type,Color(0.5,0.5,0.5))
+        structure.add_child(shape)
+        if building_type=="Trench" or structure.is_trap():structure.z_index=-1
+        if structure.is_trap():structure.modulate.a=0.7
+        var label:=Label.new()
+        label.name="BuildingNameLabel"
+        label.text=building_type
+        label.position=Vector2(-32,-42)
+        label.scale=Vector2(0.8,0.8)
+        structure.add_child(label)
+        if team==1 and not structure.is_trap():structure.modulate=Color(1.0,0.68,0.68)
+        add_child(structure)
+        return structure
+
 func place_building(pos:Vector2) -> void:
         if not placing_building: return
         pos=get_placement_position(pos)
@@ -4158,30 +4203,7 @@ func place_building(pos:Vector2) -> void:
                 return
         var cost:Dictionary=building_cost[pending_building]
         for key in cost: resources[key]-=cost[key]
-        var structure:=Node2D.new()
-        structure.set_script(BuildingScript)
-        structure.team=0
-        structure.max_health=40 if pending_building in ["Spike Trap","Pit Trap"] else 150 if pending_building in ["Trench","Bridge"] else 1200 if pending_building=="Keep" else 450 if pending_building=="Archer Tower" else 600 if pending_building=="Cannon Tower" else 350 if pending_building=="Beacon Tower" else 500 if pending_building=="Guard Tower" else 200 if pending_building=="Wall" else 300
-        structure.health=structure.max_health
-        structure.building_type=pending_building
-        structure.building_upgrade_level=int(building_upgrade_levels.get(pending_building,1))
-        structure.is_complete=false
-        structure.name=pending_building
-        structure.position=pos
-        var shape:=Polygon2D.new()
-        shape.name="Polygon2D"
-        shape.polygon=PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if pending_building=="Wall" else PackedVector2Array([Vector2(0,-15),Vector2(30,0),Vector2(0,15),Vector2(-30,0)]) if pending_building=="Trench" else PackedVector2Array([Vector2(-26,-10),Vector2(26,-10),Vector2(26,10),Vector2(-26,10)]) if pending_building=="Bridge" else PackedVector2Array([Vector2(0,-12),Vector2(5,-4),Vector2(13,0),Vector2(5,4),Vector2(0,12),Vector2(-5,4),Vector2(-13,0),Vector2(-5,-4)]) if pending_building=="Spike Trap" else PackedVector2Array([Vector2(0,-11),Vector2(20,0),Vector2(0,11),Vector2(-20,0)]) if pending_building=="Pit Trap" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
-        shape.color={"Farm":Color(0.65,0.55,0.25),"House":Color(0.65,0.3,0.22),"Barracks":Color(0.3,0.32,0.4),"Guard Tower":Color(0.35,0.55,0.65),"Wall":Color(0.45,0.42,0.38),"Warehouse":Color(0.55,0.48,0.32),"Lumber Mill":Color(0.35,0.52,0.25),"Quarry":Color(0.48,0.48,0.52),"Gold Mine":Color(0.72,0.62,0.22),"Mill":Color(0.75,0.72,0.48),"Watchtower":Color(0.55,0.68,0.72),"Market":Color(0.62,0.38,0.28),"Motivation Center":Color(0.42,0.52,0.68),"Archery Range":Color(0.35,0.62,0.25),"Stable":Color(0.62,0.38,0.22),"Siege Workshop":Color(0.5,0.38,0.3),"Blacksmith":Color(0.38,0.38,0.42),"Healing Center":Color(0.85,0.85,0.9),"Keep":Color(0.48,0.42,0.36),"Generals Hall":Color(0.62,0.48,0.72),"University":Color(0.38,0.58,0.72),"Trench":Color(0.22,0.15,0.09),"Bridge":Color(0.62,0.45,0.25),"Spike Trap":Color(0.5,0.5,0.55),"Pit Trap":Color(0.28,0.2,0.12),"Archer Tower":Color(0.3,0.6,0.35),"Cannon Tower":Color(0.35,0.35,0.4),"Beacon Tower":Color(0.8,0.45,0.2)}.get(pending_building,Color(0.5,0.5,0.5))
-        structure.add_child(shape)
-        if pending_building=="Trench" or structure.is_trap():structure.z_index=-1
-        if structure.is_trap():structure.modulate.a=0.7
-        var label:=Label.new()
-        label.name="BuildingNameLabel"
-        label.text=pending_building
-        label.position=Vector2(-32,-42)
-        label.scale=Vector2(0.8,0.8)
-        structure.add_child(label)
-        add_child(structure)
+        var structure:=create_team_building(pending_building,pos,0,false)
         buildings.append(structure)
         construction_sites.append(structure)
         if pending_building=="Wall" and get_wall_level()>=2:
@@ -4313,13 +4335,13 @@ func demolish_selected_building()->void:
         update_status()
 
 func is_worker_idle(unit:Node2D)->bool:
-        return is_instance_valid(unit) and unit.team==0 and unit.soldier_data==null and unit.health>0 and not unit.sheltered and not unit.shelter_pending and not unit.moving and not unit.path_pending and unit.target==null and unit.harvest_target_node==null and unit.resume_harvest_node==null and unit.storage_target==null and unit.build_target_site==null and unit.upgrade_target_building==null
+        return is_instance_valid(unit) and unit.soldier_data==null and unit.health>0 and not unit.sheltered and not unit.shelter_pending and not unit.moving and not unit.path_pending and unit.target==null and unit.harvest_target_node==null and unit.resume_harvest_node==null and unit.storage_target==null and unit.build_target_site==null and unit.upgrade_target_building==null
 
 func assign_builder_to_site(site:Node2D)->void:
         var builder:Node2D=null
         var nearest=INF
         for unit in units:
-                if is_worker_idle(unit):
+                if is_worker_idle(unit) and unit.team==site.team:
                         var d=unit.position.distance_to(site.position)
                         if d<nearest:nearest=d;builder=unit
         if builder!=null:builder.build_target(site)
@@ -4334,6 +4356,44 @@ func player_unit_died(unit:Node2D)->void:
 func enemy_unit_died(unit:Node2D)->void:
         if unit!=null and unit.team==1:
                 enemy_population=max(0,enemy_population-maxi(1,unit.population_cost))
+
+func enemy_building_destroyed(b:Node2D)->void:
+        if not is_instance_valid(b) or b.team!=1 or not b.is_complete:return
+        if b.population_bonus>0:
+                enemy_population_cap=maxi(8,enemy_population_cap-b.population_bonus)
+                b.population_bonus=0
+        if b.storage_bonus>0:
+                enemy_storage_capacity=maxi(4000,enemy_storage_capacity-b.storage_bonus)
+                b.storage_bonus=0
+
+func enemy_start_worker_training()->bool:
+        if enemy_worker_training_remaining>0.0 or enemy_population>=enemy_population_cap or int(enemy_resources.get("food",0))<50:return false
+        var center:Node2D=null
+        for b in enemy_buildings:
+                if is_instance_valid(b) and b.health>0 and b.is_complete and b.building_type=="Town Center":
+                        center=b
+                        break
+        if center==null:return false
+        enemy_resources["food"]=int(enemy_resources["food"])-50
+        enemy_worker_training_remaining=WORKER_TRAINING_TIME
+        return true
+
+func enemy_complete_worker_training()->void:
+        enemy_worker_training_remaining=0.0
+        var center:Node2D=null
+        for b in enemy_buildings:
+                if is_instance_valid(b) and b.health>0 and b.building_type=="Town Center":
+                        center=b
+                        break
+        if center==null:
+                enemy_resources["food"]=int(enemy_resources["food"])+50
+                return
+        var worker:Node2D=UnitScene.instantiate()
+        add_child(worker)
+        worker.set_team(1)
+        worker.position=find_spawn_position(center.position)
+        units.append(worker)
+        enemy_population+=1
 
 func player_building_destroyed(b:Node2D)->void:
         # Buildings destroyed in combat must give back the capacity they provided.
@@ -4567,6 +4627,13 @@ func building_completed(b:Node2D)->void:
                         b.update_health_bar()
                 elif b.building_type=="Wall" and b.building_upgrade_level>=2:
                         apply_wall_level_two(b)
+        elif b.team==1:
+                if b.building_type=="House":
+                        enemy_population_cap+=5
+                        b.population_bonus=5
+                elif b.building_type=="Warehouse":
+                        enemy_storage_capacity+=1000
+                        b.storage_bonus=1000
         if b.team==0 and b.building_type=="Wall":
                 update_wall_connection_visuals()
         update_status()
@@ -4693,8 +4760,12 @@ func _process(delta:float) -> void:
         refresh_siege_escort_button()
         refresh_siege_tower_buttons()
         if enemy_enabled:
+                if enemy_worker_training_remaining>0.0:
+                        enemy_worker_training_remaining-=delta
+                        if enemy_worker_training_remaining<=0.0:
+                                enemy_complete_worker_training()
                 enemy_ai_timer += delta
-                if enemy_ai_timer >= 8.0:
+                if enemy_ai_timer >= 2.0:
                         enemy_ai_timer = 0.0
                         enemy_ai_step()
                 enemy_attack_timer += delta
@@ -4707,17 +4778,19 @@ func _process(delta:float) -> void:
         income_timer+=delta
         if income_timer>=5.0:
                 income_timer=0.0
-                for b in buildings:
-                        if b.is_complete and b.building_type=="Farm":
-                                deliver_resource("food",int(round(10.0*(1.3 if b.building_upgrade_level>=2 else 1.0))))
-                        elif b.is_complete and b.building_type=="Lumber Mill" and b.has_active_production_worker():
-                                deliver_resource("wood",get_worker_production_amount(b))
-                        elif b.is_complete and b.building_type=="Quarry" and b.has_active_production_worker():
-                                deliver_resource("stone",get_worker_production_amount(b))
-                        elif b.is_complete and b.building_type=="Gold Mine" and b.has_active_production_worker():
-                                deliver_resource("gold",get_worker_production_amount(b))
-                        elif b.is_complete and b.building_type=="Mill" and b.has_active_production_worker():
-                                deliver_resource("food",get_worker_production_amount(b))
+                for owner_team in [0,1]:
+                        for b in team_buildings(owner_team):
+                                if not is_instance_valid(b) or not b.is_complete:continue
+                                if b.building_type=="Farm":
+                                        deliver_resource("food",int(round(10.0*(1.3 if b.building_upgrade_level>=2 else 1.0))),owner_team)
+                                elif b.building_type=="Lumber Mill" and b.has_active_production_worker():
+                                        deliver_resource("wood",get_worker_production_amount(b),owner_team)
+                                elif b.building_type=="Quarry" and b.has_active_production_worker():
+                                        deliver_resource("stone",get_worker_production_amount(b),owner_team)
+                                elif b.building_type=="Gold Mine" and b.has_active_production_worker():
+                                        deliver_resource("gold",get_worker_production_amount(b),owner_team)
+                                elif b.building_type=="Mill" and b.has_active_production_worker():
+                                        deliver_resource("food",get_worker_production_amount(b),owner_team)
                 update_status()
         var motion:=Vector2.ZERO
         if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): motion.x+=1
@@ -4729,33 +4802,16 @@ func _process(delta:float) -> void:
                 update_view()
 
 func create_enemy_base() -> void:
-        # Visible enemy settlement on the opposite side of the map.
-        create_enemy_building("Enemy Town Center", grid_to_screen(Vector2i(28, 28)))
-        create_enemy_building("Enemy Barracks", grid_to_screen(Vector2i(26, 28)))
-        create_enemy_building("Enemy Farm", grid_to_screen(Vector2i(28, 30)))
+        # Visible enemy settlement on the opposite side of the map, built with the same rules as the player's.
+        create_enemy_building("Town Center", grid_to_screen(Vector2i(28, 28)))
+        create_enemy_building("Barracks", grid_to_screen(Vector2i(26, 28)))
+        create_enemy_building("Farm", grid_to_screen(Vector2i(28, 30)))
 
-func create_enemy_building(building_name:String, pos:Vector2) -> void:
-        var structure:=Node2D.new()
-        structure.set_script(BuildingScript)
-        structure.team=1
-        structure.building_type=building_name
-        structure.max_health=int(EnemyAIScript.CATALOG[building_name]["hp"]) if EnemyAIScript.CATALOG.has(building_name) else 500 if building_name=="Enemy Town Center" else 300
-        structure.health=structure.max_health
-        structure.name=building_name
-        structure.position=pos
-        var shape:=Polygon2D.new()
-        shape.name="Polygon2D"
-        shape.polygon=PackedVector2Array([Vector2(0,-12),Vector2(5,-4),Vector2(13,0),Vector2(5,4),Vector2(0,12),Vector2(-5,4),Vector2(-13,0),Vector2(-5,-4)]) if building_name=="Spike Trap" else PackedVector2Array([Vector2(0,-11),Vector2(20,0),Vector2(0,11),Vector2(-20,0)]) if building_name=="Pit Trap" else PackedVector2Array([Vector2(0,-17),Vector2(33,0),Vector2(0,17),Vector2(-33,0)]) if building_name=="Enemy Wall" else PackedVector2Array([Vector2(0,-26),Vector2(24,-10),Vector2(24,12),Vector2(0,28),Vector2(-24,12),Vector2(-24,-10)])
-        shape.color=EnemyAIScript.COLORS.get(building_name,Color(0.72,0.24,0.18))
-        structure.add_child(shape)
-        var label:=Label.new()
-        label.text=building_name
-        label.position=Vector2(-42,-44)
-        label.scale=Vector2(0.7,0.7)
-        structure.add_child(label)
-        add_child(structure)
+func create_enemy_building(building_name:String, pos:Vector2, complete:bool=true) -> Node2D:
+        var structure:=create_team_building(building_name,pos,1,complete)
         enemy_buildings.append(structure)
         if structure.is_trap():structure.update_trap_visibility()
+        return structure
 
 var enemy_ai:=EnemyAIScript.new()
 
@@ -4766,14 +4822,14 @@ func enemy_ai_step() -> void:
 
 func enemy_has_barracks() -> bool:
         for b in enemy_buildings:
-                if b.building_type=="Enemy Barracks": return true
+                if b.building_type=="Barracks": return true
         return false
 
 func begin_enemy_attack() -> void:
         if not enemy_enabled:return
         var squad:Array[Node2D]=[]
         for u in units:
-                if is_instance_valid(u) and u.team==1 and u.health>0:
+                if is_instance_valid(u) and u.team==1 and u.health>0 and u.soldier_data!=null:
                         squad.append(u)
         var required:int=EnemyAIScript.squad_size_for(enemy_attack_level,enemy_difficulty)
         if squad.size()<required: return
@@ -5183,7 +5239,7 @@ func get_motivation_gather_amount(base_amount:int)->int:
 
 func get_worker_production_amount(building:Node2D)->int:
         var amount:=10.0*(1.3 if building.building_upgrade_level>=2 else 1.0)
-        if motivation_time_remaining>0.0:
+        if building.team==0 and motivation_time_remaining>0.0:
                 amount*=motivation_production_multiplier
         return int(round(amount))
 
