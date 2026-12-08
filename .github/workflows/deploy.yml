@@ -33,6 +33,16 @@ jobs:
       - name: Import and export game
         run: |
           godot --headless --editor --path . --quit
+          godot --headless --path . --script tests/test_pincer_attack_area.gd
+          godot --headless --path . --script tests/test_pincer_flank_formation.gd
+          godot --headless --path . --script tests/test_pincer_flank_monitor.gd
+          godot --headless --path . --script tests/test_breach_storm.gd
+          godot --headless --path . --script tests/test_deep_raid.gd
+          godot --headless --path . --script tests/test_heavy_lancers.gd
+          godot --headless --path . --script tests/test_unbreakable_phalanx.gd
+          godot --headless --path . --script tests/test_tower_support.gd
+          godot --headless --path . --script tests/test_last_stand.gd
+          godot --headless --path . --script tests/test_citadel_bastion.gd
           mkdir -p build/web
           godot --headless --path . --export-release "Web" build/web/index.html
       - name: Upload Pages artifact

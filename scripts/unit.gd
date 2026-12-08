@@ -71,6 +71,8 @@ var field_healer:Node2D=null
 var field_heal_accumulator:=0.0
 var population_cost:=1
 var planned_gate:Node2D=null
+var formation_group_id:int=-1
+var volley_focus_managed:=false
 var transported_units:Array[Node2D]=[]
 var siege_visual:Polygon2D=null
 
@@ -113,7 +115,9 @@ func initialize_modifier_manager()->void:
 		"attack_range": float(attack_range),
 		"detection_range": float(detection_range),
 		"attack_cooldown": float(attack_cooldown),
-		"damage_reduction": 0.0
+		"incoming_damage_multiplier": 1.0,
+		"damage_reduction": 0.0,
+		"projectile_damage_taken_multiplier": 1.0
 	})
 	refresh_modified_stats()
 
@@ -391,7 +395,18 @@ func is_working_for_production(site:Node2D)->bool:
 	if is_instance_valid(harvest_target_node) and harvest_target_node.resource_type==expected_type:return true
 	return carried_amount>0 and carried_type==expected_type
 
+func move_to_formation(p:Vector2,group_id:int)->void:
+	move_to(p,false)
+	formation_group_id=group_id
+
+func is_same_formation_unit(other:Node)->bool:
+	return is_instance_valid(other) and formation_group_id>=0 and int(other.get("formation_group_id"))==formation_group_id
+
 func move_to(p:Vector2,snap_to_cell:bool=true)->void:
+	var manual_order_parent=get_parent()
+	if manual_order_parent!=null and manual_order_parent.has_method("notify_volley_focus_manual_order"):
+		manual_order_parent.notify_volley_focus_manual_order(self)
+	formation_group_id=-1
 	auto_engaged=false
 	hold_position=false
 	speed_cap=0.0
@@ -545,6 +560,8 @@ func build_target(site:Node2D,batch_internal:bool=false)->void:
 	if soldier_data!=null and soldier_data.unit_id=="medic":return
 	if not batch_internal:
 		var command_parent=get_parent()
+		if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
+			command_parent.notify_volley_focus_manual_order(self)
 		if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
 			command_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()
@@ -562,6 +579,8 @@ func build_target(site:Node2D,batch_internal:bool=false)->void:
 func upgrade_target(site:Node2D)->bool:
 	if soldier_data!=null and soldier_data.unit_id=="medic":return false
 	var command_parent=get_parent()
+	if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
+		command_parent.notify_volley_focus_manual_order(self)
 	if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
 		command_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()
@@ -593,6 +612,8 @@ func attack_target(enemy:Node2D)->void:
 	if soldier_data!=null and soldier_data.unit_id=="battering_ram":
 		if is_instance_valid(enemy) and (enemy.has_method("apply_soldier_data") or (enemy.get("building_type")!="Wall" and not bool(enemy.get("is_gate")))):return
 	var command_parent=get_parent()
+	if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
+		command_parent.notify_volley_focus_manual_order(self)
 	if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
 		command_parent.notify_wall_batch_manual_order(self)
 	clear_production_assignment()
@@ -663,14 +684,19 @@ func acquire_player_target()->void:
 			if d<nearest:nearest=d;closest=candidate
 	if closest!=null:attack_target(closest)
 
-func take_damage(amount:int)->void:
+func take_damage(amount:int, damage_type:String="melee")->void:
 	if sheltered or health<=0:return
 	if is_instance_valid(field_heal_target) and field_heal_target.field_healer==self:field_heal_target.field_healer=null
 	if is_instance_valid(field_healer) and field_healer.field_heal_target==self:field_healer.field_heal_target=null
 	var damage_reduction:=0.0
+	var damage_multiplier:=1.0
+	var incoming_damage_multiplier:=1.0
 	if modifier_manager!=null:
 		damage_reduction=clampf(modifier_manager.get_final_stat("damage_reduction",0.0),0.0,0.9)
-	health=max(0,health-int(round(float(amount)*(1.0-damage_reduction))))
+		incoming_damage_multiplier=clampf(modifier_manager.get_final_stat("incoming_damage_multiplier",1.0),0.1,3.0)
+		if damage_type=="projectile":
+			damage_multiplier=clampf(modifier_manager.get_final_stat("projectile_damage_taken_multiplier",1.0),0.0,1.0)
+	health=max(0,health-int(round(float(amount)*incoming_damage_multiplier*damage_multiplier*(1.0-damage_reduction))))
 	update_health_bar()
 	if health<=0 and not death_notified:
 		death_notified=true
@@ -884,12 +910,12 @@ func _process(delta:float)->void:
 	if team==1 and enemy_active and target==null and acquire_timer<=0.0:
 		acquire_timer=1.5
 		acquire_player_target()
-	elif team==0 and acquire_timer<=0.0:
+	elif team==0 and acquire_timer<=0.0 and not volley_focus_managed:
 		acquire_timer=0.8
 		auto_acquire_enemy()
 	if auto_engaged and target!=null and position.distance_to(auto_origin)>detection_range*1.6:
 		return_from_auto_engagement()
-	if target!=null:
+	if not volley_focus_managed and target!=null:
 		if not is_instance_valid(target) or target.health<=0:target=null
 		else:
 			var d=target.position-position
@@ -910,6 +936,7 @@ func _process(delta:float)->void:
 					projectile.set("target",target)
 					projectile.set("damage",get_damage_for_target(target))
 					projectile.set("attacker_team",team)
+					projectile.set("attacker",self)
 					projectile.set("speed",420.0)
 					if soldier_data.unit_id=="catapult":projectile.set("arc_height",100.0)
 					projectile.position=position+Vector2(0,-6)
@@ -917,7 +944,13 @@ func _process(delta:float)->void:
 					if projectile_parent!=null:projectile_parent.add_child(projectile)
 					else:target.take_damage(get_damage_for_target(target))
 				else:
-					target.take_damage(get_damage_for_target(target))
+					var melee_damage:=get_damage_for_target(target)
+					var tactical_parent:=get_parent()
+					if tactical_parent!=null and tactical_parent.has_method("get_tactical_attack_damage_multiplier"):
+						melee_damage=roundi(float(melee_damage)*float(tactical_parent.call("get_tactical_attack_damage_multiplier",self,target)))
+					if tactical_parent!=null and tactical_parent.has_method("notify_tactical_attack_hit"):
+						tactical_parent.call("notify_tactical_attack_hit",self,target)
+					target.take_damage(melee_damage)
 				attack_timer=attack_cooldown
 				if is_instance_valid(target) and target.health>0 and target.has_method("attack_target") and target.team!=team:target.attack_target(self)
 	if moving and target==null:
@@ -997,7 +1030,7 @@ func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
 	var lateral:=Vector2(-move_direction.y,move_direction.x)
 	var steer:=Vector2.ZERO
 	for other in parent.units:
-		if is_instance_valid(other) and other!=self and other.health>0 and not other.sheltered:
+		if is_instance_valid(other) and other!=self and other.health>0 and not other.sheltered and not is_same_formation_unit(other):
 			var separation:Vector2=position-other.position
 			var distance:=separation.length()
 			if distance>0.0 and distance<30.0:
@@ -1078,7 +1111,7 @@ func separate_from_units(parent:Node,delta:float)->void:
 	var my_push:=collision_pushability()
 	var total:=Vector2.ZERO
 	for other in all_units:
-		if not is_instance_valid(other) or other==self or other.health<=0 or other.sheltered:continue
+		if not is_instance_valid(other) or other==self or other.health<=0 or other.sheltered or is_same_formation_unit(other):continue
 		var offset:Vector2=position-other.position
 		var dist:=offset.length()
 		if dist>=UNIT_SEPARATION:continue

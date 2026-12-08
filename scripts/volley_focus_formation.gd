@@ -1,0 +1,106 @@
+class_name VolleyFocusFormation
+extends RefCounted
+
+const MINIMUM_UNITS := 6
+const SLOT_COUNT := 48
+const MIN_SLOT_SEPARATION := 32.0
+
+static func collect_ranged_units(candidates:Array, friendly_team:int)->Array[Node2D]:
+	var result:Array[Node2D]=[]
+	for unit in candidates:
+		if not (unit is Node2D) or not is_instance_valid(unit):continue
+		if int(unit.get("team"))!=friendly_team or int(unit.get("health"))<=0:continue
+		var data:Resource=unit.get("soldier_data")
+		if data==null or str(data.get("unit_id")) not in ["archer","crossbowman"]:continue
+		if bool(unit.get("sheltered")) or bool(unit.get("shelter_pending")):continue
+		if result.has(unit):continue
+		result.append(unit)
+	return result
+
+static func collect_targets(unit_candidates:Array, building_candidates:Array, friendly_team:int, center:Vector2, radius:float)->Array[Node2D]:
+	var result:Array[Node2D]=[]
+	if radius<=0.0:return result
+	for source in [unit_candidates,building_candidates]:
+		for target in source:
+			if not (target is Node2D) or not is_instance_valid(target):continue
+			if int(target.get("team"))==friendly_team or int(target.get("health"))<=0:continue
+			if target.position.distance_squared_to(center)>radius*radius:continue
+			if result.has(target):continue
+			result.append(target)
+	result.sort_custom(func(a:Node2D,b:Node2D)->bool:return a.position.distance_squared_to(center)<b.position.distance_squared_to(center))
+	return result
+
+static func build_assignments(participants:Array, targets:Array, center:Vector2, radius:float, ring_margin:float=42.0)->Dictionary:
+	var empty_result:Dictionary={}
+	if participants.size()<MINIMUM_UNITS or targets.is_empty() or radius<=0.0:return empty_result
+	var army_center:=Vector2.ZERO
+	for unit in participants:
+		if not is_instance_valid(unit) or int(unit.get("health"))<=0:return empty_result
+		army_center+=unit.position
+	army_center/=float(participants.size())
+	var army_direction:Vector2=(army_center-center).normalized()
+	if army_direction.length()<0.1:army_direction=Vector2.RIGHT
+	var columns:int=ceili(sqrt(float(participants.size())))
+	var rows:int=ceili(float(participants.size())/float(columns))
+	const FORMATION_SPACING:=36.0
+	const MIN_FORMATION_SEPARATION:=30.0
+	var ordered:=participants.duplicate()
+	ordered.sort_custom(func(a,b)->bool:return float(a.get("attack_range"))<float(b.get("attack_range")))
+	var best_assignments:Dictionary={}
+	var best_total_score:=INF
+	# Search several square-block orientations; choose the reachable one requiring the least movement.
+	for orientation_index in range(24):
+		var angle:=army_direction.angle()+TAU*float(orientation_index)/24.0
+		var radial:=Vector2(cos(angle),sin(angle))
+		var lateral:=Vector2(-radial.y,radial.x)
+		var slots:Array[Vector2]=[]
+		for row_index in range(rows):
+			for column_index in range(columns):
+				if slots.size()>=participants.size():break
+				var side_offset:float=(float(column_index)-float(columns-1)*0.5)*FORMATION_SPACING
+				var outward_offset:float=radius+ring_margin+float(row_index)*FORMATION_SPACING
+				slots.append(center+radial*outward_offset+lateral*side_offset)
+		var used_slots:Dictionary={}
+		var trial_assignments:Dictionary={}
+		var total_score:=0.0
+		var orientation_valid:=true
+		for unit in ordered:
+			var chosen_slot:=-1
+			var chosen_target:Node2D=null
+			var chosen_position:=Vector2.ZERO
+			var chosen_score:=INF
+			for slot_index in range(slots.size()):
+				if used_slots.has(slot_index):continue
+				var candidate_position:Vector2=slots[slot_index]
+				if unit.has_method("get_free_destination"):
+					var adjusted_position:Vector2=unit.get_free_destination(candidate_position)
+					# Do not let obstacle avoidance deform the square into scattered positions.
+					if adjusted_position.distance_to(candidate_position)>10.0:continue
+					candidate_position=adjusted_position
+				if candidate_position.distance_to(center)<radius+12.0:continue
+				var overlaps_slot:=false
+				for assigned in trial_assignments.values():
+					if candidate_position.distance_to(assigned["position"])<MIN_FORMATION_SEPARATION:
+						overlaps_slot=true
+						break
+				if overlaps_slot:continue
+				for target in targets:
+					if not is_instance_valid(target) or int(target.get("health"))<=0:continue
+					var target_distance:float=candidate_position.distance_to(target.position)
+					if target_distance>float(unit.get("attack_range")):continue
+					var score:float=unit.position.distance_to(candidate_position)+target_distance*0.05
+					if score<chosen_score:
+						chosen_score=score
+						chosen_slot=slot_index
+						chosen_target=target
+						chosen_position=candidate_position
+			if chosen_slot<0 or chosen_target==null:
+				orientation_valid=false
+				break
+			used_slots[chosen_slot]=true
+			trial_assignments[unit]={"position":chosen_position,"target":chosen_target}
+			total_score+=chosen_score
+		if orientation_valid and trial_assignments.size()==participants.size() and total_score<best_total_score:
+			best_total_score=total_score
+			best_assignments=trial_assignments
+	return best_assignments
