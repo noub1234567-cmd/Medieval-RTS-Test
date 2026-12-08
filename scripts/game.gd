@@ -3387,7 +3387,7 @@ func find_spawn_position(origin:Vector2)->Vector2:
 func enemy_count() -> int:
         var count:=0
         for u in units:
-                if u.team==1: count+=1
+                if is_instance_valid(u) and u.team==1: count+=1
         return count
 
 func begin_placement(building_name:String) -> void:
