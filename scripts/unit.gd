@@ -83,552 +83,552 @@ const HARVEST_RANGE:=38.0
 var stuck_replans:=0
 
 func _ready()->void:
-	destination=position
-	body=Polygon2D.new()
-	body.polygon=PackedVector2Array([Vector2(0,-14),Vector2(9,-4),Vector2(7,8),Vector2(0,13),Vector2(-7,8),Vector2(-9,-4)])
-	body.color=team_color()
-	body.name="Body"
-	add_child(body)
-	if soldier_data!=null and soldier_data.unit_id in ["battering_ram","siege_tower"]:create_siege_engine_visual()
-	ring=Line2D.new()
-	ring.name="Ring"
-	ring.points=PackedVector2Array([Vector2(-15,0),Vector2(0,-8),Vector2(15,0),Vector2(0,8),Vector2(-15,0)])
-	ring.width=2.0
-	ring.default_color=Color(1,0.9,0.3)
-	add_child(ring)
-	ring.visible=false
-	if soldier_data!=null and soldier_data.unit_id=="medic":create_medic_range_indicator()
-	health_bar=Polygon2D.new()
-	health_bar.position=Vector2(0,-22)
-	add_child(health_bar)
-	update_health_bar()
-	initialize_modifier_manager()
+        destination=position
+        body=Polygon2D.new()
+        body.polygon=PackedVector2Array([Vector2(0,-14),Vector2(9,-4),Vector2(7,8),Vector2(0,13),Vector2(-7,8),Vector2(-9,-4)])
+        body.color=team_color()
+        body.name="Body"
+        add_child(body)
+        if soldier_data!=null and soldier_data.unit_id in ["battering_ram","siege_tower"]:create_siege_engine_visual()
+        ring=Line2D.new()
+        ring.name="Ring"
+        ring.points=PackedVector2Array([Vector2(-15,0),Vector2(0,-8),Vector2(15,0),Vector2(0,8),Vector2(-15,0)])
+        ring.width=2.0
+        ring.default_color=Color(1,0.9,0.3)
+        add_child(ring)
+        ring.visible=false
+        if soldier_data!=null and soldier_data.unit_id=="medic":create_medic_range_indicator()
+        health_bar=Polygon2D.new()
+        health_bar.position=Vector2(0,-22)
+        add_child(health_bar)
+        update_health_bar()
+        initialize_modifier_manager()
 
 func initialize_modifier_manager()->void:
-	if modifier_manager == null:
-		modifier_manager = ModifierManagerScript.new()
-	modifier_manager.set_base_stats({
-		"max_health": float(max_health),
-		"attack_damage": float(attack_damage),
-		"building_damage": float(building_damage),
-		"movement_speed": float(speed),
-		"attack_range": float(attack_range),
-		"detection_range": float(detection_range),
-		"attack_cooldown": float(attack_cooldown),
-		"incoming_damage_multiplier": 1.0,
-		"damage_reduction": 0.0,
-		"projectile_damage_taken_multiplier": 1.0
-	})
-	refresh_modified_stats()
+        if modifier_manager == null:
+                modifier_manager = ModifierManagerScript.new()
+        modifier_manager.set_base_stats({
+                "max_health": float(max_health),
+                "attack_damage": float(attack_damage),
+                "building_damage": float(building_damage),
+                "movement_speed": float(speed),
+                "attack_range": float(attack_range),
+                "detection_range": float(detection_range),
+                "attack_cooldown": float(attack_cooldown),
+                "incoming_damage_multiplier": 1.0,
+                "damage_reduction": 0.0,
+                "projectile_damage_taken_multiplier": 1.0
+        })
+        refresh_modified_stats()
 
 func get_unit_base_stats()->Dictionary:
-	if modifier_manager == null:
-		initialize_modifier_manager()
-	return modifier_manager.get_base_stats()
+        if modifier_manager == null:
+                initialize_modifier_manager()
+        return modifier_manager.get_base_stats()
 
 func add_unit_modifier(modifier_id:String,source_id:String,stat_modifiers:Dictionary)->bool:
-	if modifier_manager == null:
-		initialize_modifier_manager()
-	if not modifier_manager.add_modifier(modifier_id,source_id,stat_modifiers):
-		return false
-	refresh_modified_stats()
-	return true
+        if modifier_manager == null:
+                initialize_modifier_manager()
+        if not modifier_manager.add_modifier(modifier_id,source_id,stat_modifiers):
+                return false
+        refresh_modified_stats()
+        return true
 
 func remove_unit_modifier(modifier_id:String)->bool:
-	if modifier_manager == null or not modifier_manager.remove_modifier(modifier_id):
-		return false
-	refresh_modified_stats()
-	return true
+        if modifier_manager == null or not modifier_manager.remove_modifier(modifier_id):
+                return false
+        refresh_modified_stats()
+        return true
 
 func remove_unit_modifiers_by_source(source_id:String)->int:
-	if modifier_manager == null:
-		return 0
-	var removed_count:int = modifier_manager.remove_modifiers_by_source(source_id)
-	if removed_count > 0:
-		refresh_modified_stats()
-	return removed_count
+        if modifier_manager == null:
+                return 0
+        var removed_count:int = modifier_manager.remove_modifiers_by_source(source_id)
+        if removed_count > 0:
+                refresh_modified_stats()
+        return removed_count
 
 func refresh_modified_stats()->void:
-	if modifier_manager == null:
-		return
-	var damage_taken:int = maxi(0,max_health-health)
-	var final_stats:Dictionary = modifier_manager.calculate_stats()
-	max_health = maxi(1,roundi(float(final_stats.get("max_health",max_health))))
-	health = clampi(max_health-damage_taken,0,max_health)
-	attack_damage = maxi(0,roundi(float(final_stats.get("attack_damage",attack_damage))))
-	building_damage = maxi(0,roundi(float(final_stats.get("building_damage",building_damage))))
-	speed = maxf(0.0,float(final_stats.get("movement_speed",speed)))
-	attack_range = maxf(0.0,float(final_stats.get("attack_range",attack_range)))
-	detection_range = maxf(0.0,float(final_stats.get("detection_range",detection_range)))
-	attack_cooldown = maxf(0.01,float(final_stats.get("attack_cooldown",attack_cooldown)))
-	update_health_bar()
+        if modifier_manager == null:
+                return
+        var damage_taken:int = maxi(0,max_health-health)
+        var final_stats:Dictionary = modifier_manager.calculate_stats()
+        max_health = maxi(1,roundi(float(final_stats.get("max_health",max_health))))
+        health = clampi(max_health-damage_taken,0,max_health)
+        attack_damage = maxi(0,roundi(float(final_stats.get("attack_damage",attack_damage))))
+        building_damage = maxi(0,roundi(float(final_stats.get("building_damage",building_damage))))
+        speed = maxf(0.0,float(final_stats.get("movement_speed",speed)))
+        attack_range = maxf(0.0,float(final_stats.get("attack_range",attack_range)))
+        detection_range = maxf(0.0,float(final_stats.get("detection_range",detection_range)))
+        attack_cooldown = maxf(0.01,float(final_stats.get("attack_cooldown",attack_cooldown)))
+        update_health_bar()
 
 func create_medic_range_indicator()->void:
-	var points:=PackedVector2Array()
-	for i in range(65):
-		var angle:=TAU*float(i)/64.0
-		points.append(Vector2(cos(angle),sin(angle))*100.0)
-	medic_range_fill=Polygon2D.new()
-	medic_range_fill.polygon=points
-	medic_range_fill.color=Color(0.2,0.9,0.45,0.12)
-	medic_range_fill.z_index=7
-	medic_range_fill.visible=false
-	add_child(medic_range_fill)
-	medic_range_indicator=Line2D.new()
-	medic_range_indicator.points=points
-	medic_range_indicator.width=3.0
-	medic_range_indicator.default_color=Color(0.25,1.0,0.55,0.95)
-	medic_range_indicator.z_index=8
-	medic_range_indicator.visible=false
-	add_child(medic_range_indicator)
+        var points:=PackedVector2Array()
+        for i in range(65):
+                var angle:=TAU*float(i)/64.0
+                points.append(Vector2(cos(angle),sin(angle))*100.0)
+        medic_range_fill=Polygon2D.new()
+        medic_range_fill.polygon=points
+        medic_range_fill.color=Color(0.2,0.9,0.45,0.12)
+        medic_range_fill.z_index=7
+        medic_range_fill.visible=false
+        add_child(medic_range_fill)
+        medic_range_indicator=Line2D.new()
+        medic_range_indicator.points=points
+        medic_range_indicator.width=3.0
+        medic_range_indicator.default_color=Color(0.25,1.0,0.55,0.95)
+        medic_range_indicator.z_index=8
+        medic_range_indicator.visible=false
+        add_child(medic_range_indicator)
 
 func team_color()->Color:
-	if team!=0:return Color(0.8,0.25,0.22)
-	if is_general:return Color(0.88,0.68,0.16)
-	if soldier_data==null:return Color(0.25,0.75,0.35) # Workers: green
-	match soldier_data.unit_id:
-		"light_infantry":return Color(0.25,0.48,0.85) # Blue
-		"heavy_infantry":return Color(0.9,0.25,0.2) # Red
-		"archer":return Color(1.0,0.78,0.2) # Yellow
-		"cavalry":return Color(0.65,0.3,0.85) # Purple
-		"spearman":return Color(0.2,0.7,0.65) # Teal
-		"crossbowman":return Color(0.95,0.5,0.15) # Orange
-		"large_shield_bearer":return Color(0.45,0.55,0.7) # Steel blue
-		"scout":return Color(0.85,0.85,0.4) # Pale yellow
-		"light_cavalry":return Color(0.9,0.62,0.22) # Amber
-		"heavy_cavalry":return Color(0.55,0.3,0.22) # Dark bronze
-		"battering_ram":return Color(0.38,0.28,0.2) # Timber siege engine
-		"siege_tower":return Color(0.55,0.42,0.28) # Tower siege engine
-	return Color(0.25,0.48,0.85)
+        if team!=0:return Color(0.8,0.25,0.22)
+        if is_general:return Color(0.88,0.68,0.16)
+        if soldier_data==null:return Color(0.25,0.75,0.35) # Workers: green
+        match soldier_data.unit_id:
+                "light_infantry":return Color(0.25,0.48,0.85) # Blue
+                "heavy_infantry":return Color(0.9,0.25,0.2) # Red
+                "archer":return Color(1.0,0.78,0.2) # Yellow
+                "cavalry":return Color(0.65,0.3,0.85) # Purple
+                "spearman":return Color(0.2,0.7,0.65) # Teal
+                "crossbowman":return Color(0.95,0.5,0.15) # Orange
+                "large_shield_bearer":return Color(0.45,0.55,0.7) # Steel blue
+                "scout":return Color(0.85,0.85,0.4) # Pale yellow
+                "light_cavalry":return Color(0.9,0.62,0.22) # Amber
+                "heavy_cavalry":return Color(0.55,0.3,0.22) # Dark bronze
+                "battering_ram":return Color(0.38,0.28,0.2) # Timber siege engine
+                "siege_tower":return Color(0.55,0.42,0.28) # Tower siege engine
+        return Color(0.25,0.48,0.85)
 
 func set_team(t:int)->void:
-	team=t
-	if is_instance_valid(body):body.color=team_color()
-	if is_instance_valid(siege_visual):siege_visual.color=Color(0.48,0.31,0.16) if soldier_data.unit_id=="battering_ram" and team==0 else Color(0.55,0.39,0.22) if team==0 else Color(0.72,0.22,0.18)
+        team=t
+        if is_instance_valid(body):body.color=team_color()
+        if is_instance_valid(siege_visual):siege_visual.color=Color(0.48,0.31,0.16) if soldier_data.unit_id=="battering_ram" and team==0 else Color(0.55,0.39,0.22) if team==0 else Color(0.72,0.22,0.18)
 
 func apply_soldier_data(data:Resource)->void:
-	if data==null:return
-	soldier_data=data
-	population_cost=data.population_cost
-	speed=data.movement_speed
-	max_health=data.max_health
-	health=max_health
-	attack_damage=data.attack_damage
-	building_damage=data.building_damage
-	attack_range=data.attack_range
-	detection_range=data.detection_range
-	attack_cooldown=data.attack_cooldown
-	if is_instance_valid(body):body.color=team_color()
-	if data.unit_id=="large_shield_bearer":create_shield_visual()
-	if data.unit_id in ["battering_ram","siege_tower"]:create_siege_engine_visual()
-	if data.unit_id=="archer":create_archer_walk_sprite()
-	if data.unit_id=="medic" and not is_instance_valid(medic_range_indicator):
-		create_medic_range_indicator()
-	initialize_modifier_manager()
+        if data==null:return
+        soldier_data=data
+        population_cost=data.population_cost
+        speed=data.movement_speed
+        max_health=data.max_health
+        health=max_health
+        attack_damage=data.attack_damage
+        building_damage=data.building_damage
+        attack_range=data.attack_range
+        detection_range=data.detection_range
+        attack_cooldown=data.attack_cooldown
+        if is_instance_valid(body):body.color=team_color()
+        if data.unit_id=="large_shield_bearer":create_shield_visual()
+        if data.unit_id in ["battering_ram","siege_tower"]:create_siege_engine_visual()
+        if data.unit_id=="archer":create_archer_walk_sprite()
+        if data.unit_id=="medic" and not is_instance_valid(medic_range_indicator):
+                create_medic_range_indicator()
+        initialize_modifier_manager()
 
 func apply_general_data(data:Resource)->bool:
-	if data==null or not data.is_valid_definition() or data.population_cost!=1:
-		return false
-	general_data=data
-	is_general=true
-	var commander_data:Resource=SoldierDataScript.new()
-	commander_data.unit_id="general"
-	commander_data.display_name=data.display_name
-	commander_data.description="A battlefield commander. Combat abilities and tactics will be added in a later phase."
-	commander_data.max_health=100
-	commander_data.attack_damage=0
-	commander_data.building_damage=0
-	commander_data.attack_range=0.0
-	commander_data.detection_range=0.0
-	commander_data.attack_cooldown=1.0
-	commander_data.movement_speed=120.0
-	commander_data.population_cost=1
-	commander_data.attack_type="melee"
-	commander_data.unit_class="commander"
-	commander_data.role_ids.assign(["general","commander"])
-	apply_soldier_data(commander_data)
-	create_general_visual()
-	return true
+        if data==null or not data.is_valid_definition() or data.population_cost!=1:
+                return false
+        general_data=data
+        is_general=true
+        var commander_data:Resource=SoldierDataScript.new()
+        commander_data.unit_id="general"
+        commander_data.display_name=data.display_name
+        commander_data.description="A battlefield commander. Combat abilities and tactics will be added in a later phase."
+        commander_data.max_health=100
+        commander_data.attack_damage=0
+        commander_data.building_damage=0
+        commander_data.attack_range=0.0
+        commander_data.detection_range=0.0
+        commander_data.attack_cooldown=1.0
+        commander_data.movement_speed=120.0
+        commander_data.population_cost=1
+        commander_data.attack_type="melee"
+        commander_data.unit_class="commander"
+        commander_data.role_ids.assign(["general","commander"])
+        apply_soldier_data(commander_data)
+        create_general_visual()
+        return true
 
 func create_general_visual()->void:
-	if is_instance_valid(body):
-		body.polygon=PackedVector2Array([Vector2(0,-16),Vector2(12,-5),Vector2(9,10),Vector2(0,15),Vector2(-9,10),Vector2(-12,-5)])
-		body.color=Color(0.88,0.68,0.16)
-	if is_instance_valid(general_insignia):return
-	general_insignia=Polygon2D.new()
-	general_insignia.name="GeneralInsignia"
-	var points:=PackedVector2Array()
-	for i in range(10):
-		var angle:float=-PI/2.0+float(i)*PI/5.0
-		var radius:float=8.0 if i%2==0 else 3.5
-		points.append(Vector2(cos(angle),sin(angle))*radius)
-	general_insignia.polygon=points
-	general_insignia.position=Vector2(0,-19)
-	general_insignia.color=Color(1.0,0.86,0.25)
-	general_insignia.z_index=3
-	add_child(general_insignia)
+        if is_instance_valid(body):
+                body.polygon=PackedVector2Array([Vector2(0,-16),Vector2(12,-5),Vector2(9,10),Vector2(0,15),Vector2(-9,10),Vector2(-12,-5)])
+                body.color=Color(0.88,0.68,0.16)
+        if is_instance_valid(general_insignia):return
+        general_insignia=Polygon2D.new()
+        general_insignia.name="GeneralInsignia"
+        var points:=PackedVector2Array()
+        for i in range(10):
+                var angle:float=-PI/2.0+float(i)*PI/5.0
+                var radius:float=8.0 if i%2==0 else 3.5
+                points.append(Vector2(cos(angle),sin(angle))*radius)
+        general_insignia.polygon=points
+        general_insignia.position=Vector2(0,-19)
+        general_insignia.color=Color(1.0,0.86,0.25)
+        general_insignia.z_index=3
+        add_child(general_insignia)
 
 func create_siege_engine_visual()->void:
-	if is_instance_valid(body):body.visible=false
-	if is_instance_valid(siege_visual):return
-	siege_visual=Polygon2D.new()
-	siege_visual.name="SiegeEngineVisual"
-	if soldier_data.unit_id=="battering_ram":
-		siege_visual.polygon=PackedVector2Array([Vector2(-25,-7),Vector2(15,-7),Vector2(27,0),Vector2(15,7),Vector2(-25,7),Vector2(-20,0)])
-		siege_visual.color=Color(0.48,0.31,0.16) if team==0 else Color(0.72,0.22,0.18)
-	else:
-		siege_visual.polygon=PackedVector2Array([Vector2(-15,12),Vector2(-15,-17),Vector2(-8,-25),Vector2(8,-25),Vector2(15,-17),Vector2(15,12)])
-		siege_visual.color=Color(0.55,0.39,0.22) if team==0 else Color(0.72,0.22,0.18)
-	siege_visual.z_index=1
-	add_child(siege_visual)
+        if is_instance_valid(body):body.visible=false
+        if is_instance_valid(siege_visual):return
+        siege_visual=Polygon2D.new()
+        siege_visual.name="SiegeEngineVisual"
+        if soldier_data.unit_id=="battering_ram":
+                siege_visual.polygon=PackedVector2Array([Vector2(-25,-7),Vector2(15,-7),Vector2(27,0),Vector2(15,7),Vector2(-25,7),Vector2(-20,0)])
+                siege_visual.color=Color(0.48,0.31,0.16) if team==0 else Color(0.72,0.22,0.18)
+        else:
+                siege_visual.polygon=PackedVector2Array([Vector2(-15,12),Vector2(-15,-17),Vector2(-8,-25),Vector2(8,-25),Vector2(15,-17),Vector2(15,12)])
+                siege_visual.color=Color(0.55,0.39,0.22) if team==0 else Color(0.72,0.22,0.18)
+        siege_visual.z_index=1
+        add_child(siege_visual)
 
 func create_archer_walk_sprite()->void:
-	if is_instance_valid(archer_sprite):return
-	var walk_texture:Texture2D=load("res://assets/units/archer/archer_walk_sheet.png")
-	if walk_texture==null:return
-	archer_sprite=Sprite2D.new()
-	archer_sprite.name="ArcherWalkSprite"
-	archer_sprite.texture=walk_texture
-	archer_sprite.hframes=7
-	archer_sprite.vframes=1
-	archer_sprite.frame=0
-	archer_sprite.scale=Vector2(0.35,0.35)
-	archer_sprite.position=Vector2(0,-8)
-	archer_sprite.z_index=1
-	add_child(archer_sprite)
-	if is_instance_valid(body):body.visible=false
+        if is_instance_valid(archer_sprite):return
+        var walk_texture:Texture2D=load("res://assets/units/archer/archer_walk_sheet.png")
+        if walk_texture==null:return
+        archer_sprite=Sprite2D.new()
+        archer_sprite.name="ArcherWalkSprite"
+        archer_sprite.texture=walk_texture
+        archer_sprite.hframes=7
+        archer_sprite.vframes=1
+        archer_sprite.frame=0
+        archer_sprite.scale=Vector2(0.35,0.35)
+        archer_sprite.position=Vector2(0,-8)
+        archer_sprite.z_index=1
+        add_child(archer_sprite)
+        if is_instance_valid(body):body.visible=false
 
 func update_archer_walk_animation(delta:float)->void:
-	if not is_instance_valid(archer_sprite):return
-	if moving:
-		archer_walk_timer+=delta
-		if archer_walk_timer>=ARCHER_WALK_FRAME_TIME:
-			archer_walk_timer=fmod(archer_walk_timer,ARCHER_WALK_FRAME_TIME)
-			archer_walk_frame=(archer_walk_frame+1)%7
-			archer_sprite.frame=archer_walk_frame
-	else:
-		archer_walk_timer=0.0
-		archer_walk_frame=0
-		archer_sprite.frame=0
+        if not is_instance_valid(archer_sprite):return
+        if moving:
+                archer_walk_timer+=delta
+                if archer_walk_timer>=ARCHER_WALK_FRAME_TIME:
+                        archer_walk_timer=fmod(archer_walk_timer,ARCHER_WALK_FRAME_TIME)
+                        archer_walk_frame=(archer_walk_frame+1)%7
+                        archer_sprite.frame=archer_walk_frame
+        else:
+                archer_walk_timer=0.0
+                archer_walk_frame=0
+                archer_sprite.frame=0
 
 func create_shield_visual()->void:
-	if is_instance_valid(shield_visual):return
-	shield_visual=Polygon2D.new()
-	shield_visual.name="ShieldWallVisual"
-	shield_visual.polygon=PackedVector2Array([Vector2(8,-10),Vector2(17,-8),Vector2(17,8),Vector2(8,10)])
-	shield_visual.color=Color(0.68,0.78,0.88,0.95)
-	shield_visual.z_index=2
-	shield_visual.visible=shield_wall_active
-	add_child(shield_visual)
-	update_shield_visual()
+        if is_instance_valid(shield_visual):return
+        shield_visual=Polygon2D.new()
+        shield_visual.name="ShieldWallVisual"
+        shield_visual.polygon=PackedVector2Array([Vector2(8,-10),Vector2(17,-8),Vector2(17,8),Vector2(8,10)])
+        shield_visual.color=Color(0.68,0.78,0.88,0.95)
+        shield_visual.z_index=2
+        shield_visual.visible=shield_wall_active
+        add_child(shield_visual)
+        update_shield_visual()
 
 func update_shield_visual()->void:
-	if not is_instance_valid(shield_visual):return
-	shield_visual.visible=shield_wall_active
-	shield_visual.rotation=facing_direction.angle()
+        if not is_instance_valid(shield_visual):return
+        shield_visual.visible=shield_wall_active
+        shield_visual.rotation=facing_direction.angle()
 
 func is_large_shield_bearer()->bool:
-	return soldier_data!=null and soldier_data.unit_id=="large_shield_bearer"
+        return soldier_data!=null and soldier_data.unit_id=="large_shield_bearer"
 
 func set_shield_wall_active(active:bool)->void:
-	if not is_large_shield_bearer():return
-	shield_wall_active=active
-	var shield_parent=get_parent()
-	if shield_parent!=null and shield_parent.has_method("register_shield_unit"):shield_parent.register_shield_unit(self,active)
-	if active and not has_facing_order:
-		face_nearest_enemy()
-	update_shield_visual()
+        if not is_large_shield_bearer():return
+        shield_wall_active=active
+        var shield_parent=get_parent()
+        if shield_parent!=null and shield_parent.has_method("register_shield_unit"):shield_parent.register_shield_unit(self,active)
+        if active and not has_facing_order:
+                face_nearest_enemy()
+        update_shield_visual()
 
 func face_nearest_enemy(max_distance:float=INF)->void:
-	var parent=get_parent()
-	if parent==null or parent.get("units")==null:return
-	var nearest_enemy:Node2D=null
-	var nearest_distance:=INF
-	for candidate in parent.get("units"):
-		if not is_instance_valid(candidate) or candidate.team==team or candidate.health<=0:continue
-		var distance:=position.distance_to(candidate.position)
-		if distance<=max_distance and distance<nearest_distance:
-			nearest_distance=distance
-			nearest_enemy=candidate
-	if nearest_enemy!=null:
-		var direction_to_enemy:Vector2=(nearest_enemy.position-position).normalized()
-		if direction_to_enemy.length()>0.1:
-			facing_direction=direction_to_enemy
-			has_facing_order=true
+        var parent=get_parent()
+        if parent==null or parent.get("units")==null:return
+        var nearest_enemy:Node2D=null
+        var nearest_distance:=INF
+        for candidate in parent.get("units"):
+                if not is_instance_valid(candidate) or candidate.team==team or candidate.health<=0:continue
+                var distance:=position.distance_to(candidate.position)
+                if distance<=max_distance and distance<nearest_distance:
+                        nearest_distance=distance
+                        nearest_enemy=candidate
+        if nearest_enemy!=null:
+                var direction_to_enemy:Vector2=(nearest_enemy.position-position).normalized()
+                if direction_to_enemy.length()>0.1:
+                        facing_direction=direction_to_enemy
+                        has_facing_order=true
 
 func set_selected(v:bool)->void:
-	selected=v
-	if is_instance_valid(ring):ring.visible=v
-	if is_instance_valid(medic_range_indicator):medic_range_indicator.visible=v
-	if is_instance_valid(medic_range_fill):medic_range_fill.visible=v
+        selected=v
+        if is_instance_valid(ring):ring.visible=v
+        if is_instance_valid(medic_range_indicator):medic_range_indicator.visible=v
+        if is_instance_valid(medic_range_fill):medic_range_fill.visible=v
 
 func set_route(to_pos:Vector2)->void:
-	planned_gate=null
-	var parent=get_parent()
-	if parent!=null and parent.has_method("request_path"):
-		pending_path_destination=to_pos
-		path_pending=true
-		parent.request_path(self,to_pos)
-	else:
-		route=PackedVector2Array([to_pos])
-		route_index=0
+        planned_gate=null
+        var parent=get_parent()
+        if parent!=null and parent.has_method("request_path"):
+                pending_path_destination=to_pos
+                path_pending=true
+                parent.request_path(self,to_pos)
+        else:
+                route=PackedVector2Array([to_pos])
+                route_index=0
 
 func execute_pending_path()->void:
-	path_pending=false
-	var parent=get_parent()
-	if parent!=null and parent.has_method("find_path"):
-		route=parent.find_path(position,pending_path_destination,self)
-	else:
-		route=PackedVector2Array([pending_path_destination])
-	route_index=0
+        path_pending=false
+        var parent=get_parent()
+        if parent!=null and parent.has_method("find_path"):
+                route=parent.find_path(position,pending_path_destination,self)
+        else:
+                route=PackedVector2Array([pending_path_destination])
+        route_index=0
 
 func clear_production_assignment()->void:
-	if is_instance_valid(production_target_building):
-		production_target_building.unregister_production_worker(self)
-	production_target_building=null
+        if is_instance_valid(production_target_building):
+                production_target_building.unregister_production_worker(self)
+        production_target_building=null
 
 func is_working_for_production(site:Node2D)->bool:
-	if storage_blocked_by_capacity:return false
-	if production_target_building!=site or not is_instance_valid(site):return false
-	var expected_type={"Lumber Mill":"wood","Mill":"food","Gold Mine":"gold","Quarry":"stone"}.get(site.building_type,"")
-	if expected_type=="":return false
-	if is_instance_valid(harvest_target_node) and harvest_target_node.resource_type==expected_type:return true
-	return carried_amount>0 and carried_type==expected_type
+        if storage_blocked_by_capacity:return false
+        if production_target_building!=site or not is_instance_valid(site):return false
+        var expected_type={"Lumber Mill":"wood","Mill":"food","Gold Mine":"gold","Quarry":"stone"}.get(site.building_type,"")
+        if expected_type=="":return false
+        if is_instance_valid(harvest_target_node) and harvest_target_node.resource_type==expected_type:return true
+        return carried_amount>0 and carried_type==expected_type
 
 func move_to_formation(p:Vector2,group_id:int)->void:
-	move_to(p,false)
-	formation_group_id=group_id
+        move_to(p,false)
+        formation_group_id=group_id
 
 func is_same_formation_unit(other:Node)->bool:
-	return is_instance_valid(other) and formation_group_id>=0 and int(other.get("formation_group_id"))==formation_group_id
+        return is_instance_valid(other) and formation_group_id>=0 and int(other.get("formation_group_id"))==formation_group_id
 
 func move_to(p:Vector2,snap_to_cell:bool=true)->void:
-	var manual_order_parent=get_parent()
-	if manual_order_parent!=null and manual_order_parent.has_method("notify_volley_focus_manual_order"):
-		manual_order_parent.notify_volley_focus_manual_order(self)
-	formation_group_id=-1
-	auto_engaged=false
-	hold_position=false
-	speed_cap=0.0
-	var movement_parent=get_parent()
-	if movement_parent!=null and movement_parent.has_method("notify_wall_batch_manual_order"):
-		movement_parent.notify_wall_batch_manual_order(self)
-	clear_production_assignment()
-	var parent=get_parent()
-	if snap_to_cell and parent!=null and parent.has_method("snap_to_map_cell"):
-		p=parent.snap_to_map_cell(p)
-	p=get_free_destination(p)
-	target=null
-	harvest_target_node=null
-	storage_target=null
-	build_target_site=null
-	upgrade_target_building=null
-	# Manual movement cancels the work assignment, but must not discard carried resources.
-	resume_harvest_node=null
-	var order_direction:Vector2=(p-position).normalized()
-	if order_direction.length()>0.1:
-		facing_direction=order_direction
-		has_facing_order=true
-		update_shield_visual()
-	destination=p
-	moving=true
-	set_route(p)
+        var manual_order_parent=get_parent()
+        if manual_order_parent!=null and manual_order_parent.has_method("notify_volley_focus_manual_order"):
+                manual_order_parent.notify_volley_focus_manual_order(self)
+        formation_group_id=-1
+        auto_engaged=false
+        hold_position=false
+        speed_cap=0.0
+        var movement_parent=get_parent()
+        if movement_parent!=null and movement_parent.has_method("notify_wall_batch_manual_order"):
+                movement_parent.notify_wall_batch_manual_order(self)
+        clear_production_assignment()
+        var parent=get_parent()
+        if snap_to_cell and parent!=null and parent.has_method("snap_to_map_cell"):
+                p=parent.snap_to_map_cell(p)
+        p=get_free_destination(p)
+        target=null
+        harvest_target_node=null
+        storage_target=null
+        build_target_site=null
+        upgrade_target_building=null
+        # Manual movement cancels the work assignment, but must not discard carried resources.
+        resume_harvest_node=null
+        var order_direction:Vector2=(p-position).normalized()
+        if order_direction.length()>0.1:
+                facing_direction=order_direction
+                has_facing_order=true
+                update_shield_visual()
+        destination=p
+        moving=true
+        set_route(p)
 
 func harvest_target(node:Node2D)->void:
-	if soldier_data!=null and soldier_data.unit_id=="medic":return
-	if node==null or not is_instance_valid(node) or soldier_data!=null:return
-	var parent=get_parent()
-	if parent!=null and parent.has_method("notify_wall_batch_manual_order"):
-		parent.notify_wall_batch_manual_order(self)
-	if parent!=null and parent.has_method("assign_worker_to_resource_production"):
-		parent.assign_worker_to_resource_production(self,node.resource_type)
-	target=null
-	storage_target=null
-	build_target_site=null
-	upgrade_target_building=null
-	harvest_target_node=node
-	resume_harvest_node=node
-	storage_blocked_by_capacity=false
-	if carried_amount>0:
-		return_to_storage()
-		return
-	moving=true
-	destination=node.position
-	set_route(destination)
+        if soldier_data!=null and soldier_data.unit_id=="medic":return
+        if node==null or not is_instance_valid(node) or soldier_data!=null:return
+        var parent=get_parent()
+        if parent!=null and parent.has_method("notify_wall_batch_manual_order"):
+                parent.notify_wall_batch_manual_order(self)
+        if parent!=null and parent.has_method("assign_worker_to_resource_production"):
+                parent.assign_worker_to_resource_production(self,node.resource_type)
+        target=null
+        storage_target=null
+        build_target_site=null
+        upgrade_target_building=null
+        harvest_target_node=node
+        resume_harvest_node=node
+        storage_blocked_by_capacity=false
+        if carried_amount>0:
+                return_to_storage()
+                return
+        moving=true
+        destination=node.position
+        set_route(destination)
 
 func resume_after_delivery(resource_type:String,parent:Node)->void:
-	# Reset the storage/movement state before assigning the worker back to harvesting.
-	harvest_timer=0.0
-	storage_target=null
-	build_target_site=null
-	target=null
-	carried_amount=0
-	carried_type=""
-	harvest_target_node=null
-	moving=false
-	path_pending=false
-	route=PackedVector2Array()
-	route_index=0
-	if is_instance_valid(resume_harvest_node) and resume_harvest_node.amount>0:
-		var previous_deposit=resume_harvest_node
-		resume_harvest_node=null
-		harvest_target(previous_deposit)
-		return
-	resume_harvest_node=null
-	if parent!=null and resource_type!="":
-		var next_node=parent.get_nearest_resource_node(position,resource_type)
-		if next_node!=null:
-			harvest_target(next_node)
-			return
-	moving=false
-	destination=position
+        # Reset the storage/movement state before assigning the worker back to harvesting.
+        harvest_timer=0.0
+        storage_target=null
+        build_target_site=null
+        target=null
+        carried_amount=0
+        carried_type=""
+        harvest_target_node=null
+        moving=false
+        path_pending=false
+        route=PackedVector2Array()
+        route_index=0
+        if is_instance_valid(resume_harvest_node) and resume_harvest_node.amount>0:
+                var previous_deposit=resume_harvest_node
+                resume_harvest_node=null
+                harvest_target(previous_deposit)
+                return
+        resume_harvest_node=null
+        if parent!=null and resource_type!="":
+                var next_node=parent.get_nearest_resource_node(position,resource_type)
+                if next_node!=null:
+                        harvest_target(next_node)
+                        return
+        moving=false
+        destination=position
 
 func return_to_storage()->void:
-	var parent=get_parent()
-	if parent==null:return
-	harvest_target_node=null
-	storage_target=parent.get_nearest_storage(position,carried_type,team)
-	storage_recheck_timer=0.0
-	storage_retry_timer=1.0
-	moving=storage_target!=null
-	path_pending=false
-	route=PackedVector2Array()
-	route_index=0
-	if storage_target!=null:
-		destination=storage_target.position
-		set_route(destination)
-	else:
-		moving=false
+        var parent=get_parent()
+        if parent==null:return
+        harvest_target_node=null
+        storage_target=parent.get_nearest_storage(position,carried_type,team)
+        storage_recheck_timer=0.0
+        storage_retry_timer=1.0
+        moving=storage_target!=null
+        path_pending=false
+        route=PackedVector2Array()
+        route_index=0
+        if storage_target!=null:
+                destination=storage_target.position
+                set_route(destination)
+        else:
+                moving=false
 
 func get_building_approach_point(site:Node2D)->Vector2:
-	if site==null or not is_instance_valid(site):return position
-	var parent:=get_parent()
-	if parent==null or not parent.has_method("find_path") or not parent.has_method("is_unit_position_blocked"):
-		var fallback_away:Vector2=(position-site.position).normalized()
-		if fallback_away.length()<0.1:fallback_away=Vector2(1,0)
-		return site.position+fallback_away*52.0
-	# Test several approach points around the structure and keep the shortest clear route.
-	var best_point:=Vector2.ZERO
-	var best_route_length:=INF
-	var ordered_candidates:Array[Vector2]=[]
-	for angle_index in range(16):
-		var ring_angle:=TAU*float(angle_index)/16.0
-		ordered_candidates.append(site.position+Vector2(cos(ring_angle),sin(ring_angle))*52.0)
-	ordered_candidates.sort_custom(func(a:Vector2,b:Vector2)->bool:return position.distance_squared_to(a)<position.distance_squared_to(b))
-	var evaluated_routes:=0
-	for candidate in ordered_candidates:
-		# Path-finding for every ring point is expensive; the nearest few are enough.
-		if evaluated_routes>=6 and best_route_length<INF:break
-		# Reserve distinct approach slots for workers assigned to this same structure.
-		var slot_reserved:=false
-		for other in parent.units:
-			if not is_instance_valid(other) or other==self or other.health<=0:continue
-			if other.build_target_site!=site and other.upgrade_target_building!=site:continue
-			if other.destination.distance_to(candidate)<28.0:
-				slot_reserved=true
-				break
-		if slot_reserved:continue
-		if parent.is_unit_position_blocked(candidate,self,site):continue
-		evaluated_routes+=1
-		var candidate_route:PackedVector2Array=parent.find_path(position,candidate,self,false)
-		if candidate_route.is_empty():continue
-		var previous:=position
-		var route_clear:=true
-		var route_length:=0.0
-		for waypoint in candidate_route:
-			var segment_length:=previous.distance_to(waypoint)
-			route_length+=segment_length
-			var sample_count:int=maxi(1,int(ceil(segment_length/16.0)))
-			for sample_index in range(1,sample_count+1):
-				var sample_pos:=previous.lerp(waypoint,float(sample_index)/float(sample_count))
-				if parent.is_unit_position_blocked(sample_pos,self,site):
-					route_clear=false
-					break
-			if not route_clear:break
-			previous=waypoint
-		if route_clear and route_length<best_route_length:
-			best_route_length=route_length
-			best_point=candidate
-	if best_route_length<INF:
-		return best_point
-	# Preserve the previous behavior if every candidate is temporarily blocked.
-	var away:Vector2=(position-site.position).normalized()
-	if away.length()<0.1:away=Vector2(1,0)
-	return site.position+away*52.0
+        if site==null or not is_instance_valid(site):return position
+        var parent:=get_parent()
+        if parent==null or not parent.has_method("find_path") or not parent.has_method("is_unit_position_blocked"):
+                var fallback_away:Vector2=(position-site.position).normalized()
+                if fallback_away.length()<0.1:fallback_away=Vector2(1,0)
+                return site.position+fallback_away*52.0
+        # Test several approach points around the structure and keep the shortest clear route.
+        var best_point:=Vector2.ZERO
+        var best_route_length:=INF
+        var ordered_candidates:Array[Vector2]=[]
+        for angle_index in range(16):
+                var ring_angle:=TAU*float(angle_index)/16.0
+                ordered_candidates.append(site.position+Vector2(cos(ring_angle),sin(ring_angle))*52.0)
+        ordered_candidates.sort_custom(func(a:Vector2,b:Vector2)->bool:return position.distance_squared_to(a)<position.distance_squared_to(b))
+        var evaluated_routes:=0
+        for candidate in ordered_candidates:
+                # Path-finding for every ring point is expensive; the nearest few are enough.
+                if evaluated_routes>=6 and best_route_length<INF:break
+                # Reserve distinct approach slots for workers assigned to this same structure.
+                var slot_reserved:=false
+                for other in parent.units:
+                        if not is_instance_valid(other) or other==self or other.health<=0:continue
+                        if other.build_target_site!=site and other.upgrade_target_building!=site:continue
+                        if other.destination.distance_to(candidate)<28.0:
+                                slot_reserved=true
+                                break
+                if slot_reserved:continue
+                if parent.is_unit_position_blocked(candidate,self,site):continue
+                evaluated_routes+=1
+                var candidate_route:PackedVector2Array=parent.find_path(position,candidate,self,false)
+                if candidate_route.is_empty():continue
+                var previous:=position
+                var route_clear:=true
+                var route_length:=0.0
+                for waypoint in candidate_route:
+                        var segment_length:=previous.distance_to(waypoint)
+                        route_length+=segment_length
+                        var sample_count:int=maxi(1,int(ceil(segment_length/16.0)))
+                        for sample_index in range(1,sample_count+1):
+                                var sample_pos:=previous.lerp(waypoint,float(sample_index)/float(sample_count))
+                                if parent.is_unit_position_blocked(sample_pos,self,site):
+                                        route_clear=false
+                                        break
+                        if not route_clear:break
+                        previous=waypoint
+                if route_clear and route_length<best_route_length:
+                        best_route_length=route_length
+                        best_point=candidate
+        if best_route_length<INF:
+                return best_point
+        # Preserve the previous behavior if every candidate is temporarily blocked.
+        var away:Vector2=(position-site.position).normalized()
+        if away.length()<0.1:away=Vector2(1,0)
+        return site.position+away*52.0
 
 func build_target(site:Node2D,batch_internal:bool=false)->void:
-	if soldier_data!=null and soldier_data.unit_id=="medic":return
-	if not batch_internal:
-		var command_parent=get_parent()
-		if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
-			command_parent.notify_volley_focus_manual_order(self)
-		if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
-			command_parent.notify_wall_batch_manual_order(self)
-	clear_production_assignment()
-	if site==null or not is_instance_valid(site) or site.is_complete:return
-	target=null
-	harvest_target_node=null
-	storage_target=null
-	upgrade_target_building=null
-	build_target_site=site
-	resume_harvest_node=null
-	moving=true
-	destination=get_building_approach_point(site)
-	set_route(destination)
+        if soldier_data!=null and soldier_data.unit_id=="medic":return
+        if not batch_internal:
+                var command_parent=get_parent()
+                if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
+                        command_parent.notify_volley_focus_manual_order(self)
+                if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
+                        command_parent.notify_wall_batch_manual_order(self)
+        clear_production_assignment()
+        if site==null or not is_instance_valid(site) or site.is_complete:return
+        target=null
+        harvest_target_node=null
+        storage_target=null
+        upgrade_target_building=null
+        build_target_site=site
+        resume_harvest_node=null
+        moving=true
+        destination=get_building_approach_point(site)
+        set_route(destination)
 
 func upgrade_target(site:Node2D)->bool:
-	if soldier_data!=null and soldier_data.unit_id=="medic":return false
-	var command_parent=get_parent()
-	if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
-		command_parent.notify_volley_focus_manual_order(self)
-	if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
-		command_parent.notify_wall_batch_manual_order(self)
-	clear_production_assignment()
-	if team!=0 or site==null or not is_instance_valid(site) or not site.is_upgrading:return false
-	if upgrade_target_building!=null and is_instance_valid(upgrade_target_building):
-		upgrade_target_building.unregister_upgrade_worker(self)
-	target=null
-	harvest_target_node=null
-	storage_target=null
-	build_target_site=null
-	upgrade_target_building=site
-	resume_harvest_node=null
-	moving=true
-	destination=get_building_approach_point(site)
-	if not site.register_upgrade_worker(self):
-		upgrade_target_building=null
-		moving=false
-		return false
-	set_route(destination)
-	return true
+        if soldier_data!=null and soldier_data.unit_id=="medic":return false
+        var command_parent=get_parent()
+        if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
+                command_parent.notify_volley_focus_manual_order(self)
+        if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
+                command_parent.notify_wall_batch_manual_order(self)
+        clear_production_assignment()
+        if team!=0 or site==null or not is_instance_valid(site) or not site.is_upgrading:return false
+        if upgrade_target_building!=null and is_instance_valid(upgrade_target_building):
+                upgrade_target_building.unregister_upgrade_worker(self)
+        target=null
+        harvest_target_node=null
+        storage_target=null
+        build_target_site=null
+        upgrade_target_building=site
+        resume_harvest_node=null
+        moving=true
+        destination=get_building_approach_point(site)
+        if not site.register_upgrade_worker(self):
+                upgrade_target_building=null
+                moving=false
+                return false
+        set_route(destination)
+        return true
 
 func attack_target(enemy:Node2D)->void:
-	auto_engaged=false
-	# A unit holding position only fights what is already within weapon reach.
-	if hold_position and is_instance_valid(enemy) and position.distance_to(enemy.position)>attack_range:return
-	speed_cap=0.0
-	if is_general:return
-	if soldier_data!=null and soldier_data.unit_id in ["medic","siege_tower"]:return
-	if soldier_data!=null and soldier_data.unit_id=="battering_ram":
-		if is_instance_valid(enemy) and (enemy.has_method("apply_soldier_data") or (enemy.get("building_type")!="Wall" and not bool(enemy.get("is_gate")))):return
-	var command_parent=get_parent()
-	if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
-		command_parent.notify_volley_focus_manual_order(self)
-	if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
-		command_parent.notify_wall_batch_manual_order(self)
-	clear_production_assignment()
-	harvest_target_node=null
-	storage_target=null
-	build_target_site=null
-	if enemy==null or not is_instance_valid(enemy):return
-	target=enemy
-	var attack_direction:Vector2=(enemy.position-position).normalized()
-	if attack_direction.length()>0.1:
-		facing_direction=attack_direction
-		has_facing_order=true
-		update_shield_visual()
-	target_path_timer=0.0
-	moving=false
+        auto_engaged=false
+        # A unit holding position only fights what is already within weapon reach.
+        if hold_position and is_instance_valid(enemy) and position.distance_to(enemy.position)>attack_range:return
+        speed_cap=0.0
+        if is_general:return
+        if soldier_data!=null and soldier_data.unit_id in ["medic","siege_tower"]:return
+        if soldier_data!=null and soldier_data.unit_id=="battering_ram":
+                if is_instance_valid(enemy) and (enemy.has_method("apply_soldier_data") or (enemy.get("building_type")!="Wall" and not bool(enemy.get("is_gate")))):return
+        var command_parent=get_parent()
+        if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
+                command_parent.notify_volley_focus_manual_order(self)
+        if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
+                command_parent.notify_wall_batch_manual_order(self)
+        clear_production_assignment()
+        harvest_target_node=null
+        storage_target=null
+        build_target_site=null
+        if enemy==null or not is_instance_valid(enemy):return
+        target=enemy
+        var attack_direction:Vector2=(enemy.position-position).normalized()
+        if attack_direction.length()>0.1:
+                facing_direction=attack_direction
+                has_facing_order=true
+                update_shield_visual()
+        target_path_timer=0.0
+        moving=false
 
 var auto_engaged:=false
 var hold_position:=false
@@ -639,81 +639,81 @@ const AUTO_ATTACK_EXCLUDED:=["medic","siege_tower","battering_ram","scout"]
 # Idle player soldiers engage enemy units that come within their detection range,
 # then return to where they were standing once the fight is over or drifts too far.
 func can_auto_attack()->bool:
-	if team!=0 or soldier_data==null or is_general or sheltered or shelter_pending or health<=0:return false
-	if soldier_data.unit_id in AUTO_ATTACK_EXCLUDED:return false
-	if moving or path_pending or stunned_timer>0.0:return false
-	if harvest_target_node!=null or storage_target!=null or build_target_site!=null or upgrade_target_building!=null:return false
-	return true
+        if team!=0 or soldier_data==null or is_general or sheltered or shelter_pending or health<=0:return false
+        if soldier_data.unit_id in AUTO_ATTACK_EXCLUDED:return false
+        if moving or path_pending or stunned_timer>0.0:return false
+        if harvest_target_node!=null or storage_target!=null or build_target_site!=null or upgrade_target_building!=null:return false
+        return true
 
 func return_from_auto_engagement()->void:
-	var home:=auto_origin
-	auto_engaged=false
-	target=null
-	move_to(home,false)
+        var home:=auto_origin
+        auto_engaged=false
+        target=null
+        move_to(home,false)
 
 func auto_acquire_enemy()->void:
-	var parent=get_parent()
-	if parent==null or parent.get("player_auto_attack")!=true:return
-	if auto_engaged and target==null:
-		return_from_auto_engagement()
-		return
-	if target!=null or not can_auto_attack():return
-	var closest:Node2D=null
-	var nearest:=attack_range if hold_position else detection_range
-	for candidate in parent.units:
-		if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and not candidate.sheltered:
-			var d:=position.distance_to(candidate.position)
-			if d<nearest:
-				nearest=d
-				closest=candidate
-	if closest==null:return
-	var origin:=position
-	attack_target(closest)
-	auto_engaged=not hold_position
-	auto_origin=origin
+        var parent=get_parent()
+        if parent==null or parent.get("player_auto_attack")!=true:return
+        if auto_engaged and target==null:
+                return_from_auto_engagement()
+                return
+        if target!=null or not can_auto_attack():return
+        var closest:Node2D=null
+        var nearest:=attack_range if hold_position else detection_range
+        for candidate in parent.units:
+                if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and not candidate.sheltered:
+                        var d:=position.distance_to(candidate.position)
+                        if d<nearest:
+                                nearest=d
+                                closest=candidate
+        if closest==null:return
+        var origin:=position
+        attack_target(closest)
+        auto_engaged=not hold_position
+        auto_origin=origin
 
 func acquire_player_target()->void:
-	if sheltered or (soldier_data!=null and soldier_data.unit_id=="medic"):return
-	var parent=get_parent()
-	if not parent.has_method("enemy_count"):return
-	var closest:Node2D=null
-	var nearest=detection_range
-	for candidate in parent.units:
-		if is_instance_valid(candidate) and candidate.team==0 and candidate.health>0 and not candidate.sheltered and not candidate.shelter_pending:
-			var d=position.distance_to(candidate.position)
-			if d<nearest:nearest=d;closest=candidate
-	if closest!=null:attack_target(closest)
+        if sheltered or (soldier_data!=null and soldier_data.unit_id=="medic"):return
+        var parent=get_parent()
+        if not parent.has_method("enemy_count"):return
+        var closest:Node2D=null
+        var nearest=detection_range
+        for candidate in parent.units:
+                if is_instance_valid(candidate) and candidate.team==0 and candidate.health>0 and not candidate.sheltered and not candidate.shelter_pending:
+                        var d=position.distance_to(candidate.position)
+                        if d<nearest:nearest=d;closest=candidate
+        if closest!=null:attack_target(closest)
 
 func take_damage(amount:int, damage_type:String="melee")->void:
-	if sheltered or health<=0:return
-	if is_instance_valid(field_heal_target) and field_heal_target.field_healer==self:field_heal_target.field_healer=null
-	if is_instance_valid(field_healer) and field_healer.field_heal_target==self:field_healer.field_heal_target=null
-	var damage_reduction:=0.0
-	var damage_multiplier:=1.0
-	var incoming_damage_multiplier:=1.0
-	if modifier_manager!=null:
-		damage_reduction=clampf(modifier_manager.get_final_stat("damage_reduction",0.0),0.0,0.9)
-		incoming_damage_multiplier=clampf(modifier_manager.get_final_stat("incoming_damage_multiplier",1.0),0.1,3.0)
-		if damage_type=="projectile":
-			damage_multiplier=clampf(modifier_manager.get_final_stat("projectile_damage_taken_multiplier",1.0),0.0,1.0)
-	health=max(0,health-int(round(float(amount)*incoming_damage_multiplier*damage_multiplier*(1.0-damage_reduction))))
-	update_health_bar()
-	if health<=0 and not death_notified:
-		death_notified=true
-		var parent=get_parent()
-		if soldier_data!=null and soldier_data.unit_id=="siege_tower" and parent!=null and parent.has_method("release_siege_tower_passengers"):
-			parent.release_siege_tower_passengers(self)
-		if team==0 and parent!=null and parent.has_method("player_unit_died"):
-			parent.player_unit_died(self)
-		elif team==1 and parent!=null and parent.has_method("enemy_unit_died"):
-			parent.enemy_unit_died(self)
-		queue_free()
+        if sheltered or health<=0:return
+        if is_instance_valid(field_heal_target) and field_heal_target.field_healer==self:field_heal_target.field_healer=null
+        if is_instance_valid(field_healer) and field_healer.field_heal_target==self:field_healer.field_heal_target=null
+        var damage_reduction:=0.0
+        var damage_multiplier:=1.0
+        var incoming_damage_multiplier:=1.0
+        if modifier_manager!=null:
+                damage_reduction=clampf(modifier_manager.get_final_stat("damage_reduction",0.0),0.0,0.9)
+                incoming_damage_multiplier=clampf(modifier_manager.get_final_stat("incoming_damage_multiplier",1.0),0.1,3.0)
+                if damage_type=="projectile":
+                        damage_multiplier=clampf(modifier_manager.get_final_stat("projectile_damage_taken_multiplier",1.0),0.0,1.0)
+        health=max(0,health-int(round(float(amount)*incoming_damage_multiplier*damage_multiplier*(1.0-damage_reduction))))
+        update_health_bar()
+        if health<=0 and not death_notified:
+                death_notified=true
+                var parent=get_parent()
+                if soldier_data!=null and soldier_data.unit_id=="siege_tower" and parent!=null and parent.has_method("release_siege_tower_passengers"):
+                        parent.release_siege_tower_passengers(self)
+                if team==0 and parent!=null and parent.has_method("player_unit_died"):
+                        parent.player_unit_died(self)
+                elif team==1 and parent!=null and parent.has_method("enemy_unit_died"):
+                        parent.enemy_unit_died(self)
+                queue_free()
 
 func update_health_bar()->void:
-	if not is_instance_valid(health_bar):return
-	var ratio=float(health)/float(max_health)
-	health_bar.polygon=PackedVector2Array([Vector2(-12,-2),Vector2(-12+24*ratio,-2),Vector2(-12+24*ratio,2),Vector2(-12,2)])
-	health_bar.color=Color(0.2,0.9,0.25) if ratio>0.5 else Color(1,0.65,0.1) if ratio>0.25 else Color(0.95,0.2,0.15)
+        if not is_instance_valid(health_bar):return
+        var ratio=float(health)/float(max_health)
+        health_bar.polygon=PackedVector2Array([Vector2(-12,-2),Vector2(-12+24*ratio,-2),Vector2(-12+24*ratio,2),Vector2(-12,2)])
+        health_bar.color=Color(0.2,0.9,0.25) if ratio>0.5 else Color(1,0.65,0.1) if ratio>0.25 else Color(0.95,0.2,0.15)
 
 var shield_refacing_timer:=0.0
 var terrain_check_timer:=0.0
@@ -725,433 +725,439 @@ var terrain_harmed:=false
 var terrain_damage_accumulator:=0.0
 
 func update_terrain_effect(delta:float)->void:
-	slow_timer=maxf(0.0,slow_timer-delta)
-	var parent=get_parent()
-	if parent==null or not parent.has_method("get_terrain_effect"):return
-	terrain_check_timer-=delta
-	if terrain_check_timer<=0.0:
-		terrain_check_timer=0.1
-		var effect:Dictionary=parent.get_terrain_effect(position,team) if parent.has_trenches() else {"slow":1.0,"harm":false}
-		terrain_speed_multiplier=float(effect["slow"])
-		terrain_harmed=bool(effect["harm"])
-	if terrain_harmed and not sheltered and health>0:
-		terrain_damage_accumulator+=parent.TRENCH_DAMAGE_PER_SECOND*delta
-		if terrain_damage_accumulator>=1.0:
-			var whole:=int(terrain_damage_accumulator)
-			terrain_damage_accumulator-=float(whole)
-			take_damage(whole)
-	else:
-		terrain_damage_accumulator=0.0
+        slow_timer=maxf(0.0,slow_timer-delta)
+        var parent=get_parent()
+        if parent==null or not parent.has_method("get_terrain_effect"):return
+        terrain_check_timer-=delta
+        if terrain_check_timer<=0.0:
+                terrain_check_timer=0.1
+                var effect:Dictionary=parent.get_terrain_effect(position,team) if parent.has_trenches() else {"slow":1.0,"harm":false}
+                terrain_speed_multiplier=float(effect["slow"])
+                terrain_harmed=bool(effect["harm"])
+        if terrain_harmed and not sheltered and health>0:
+                terrain_damage_accumulator+=parent.TRENCH_DAMAGE_PER_SECOND*delta
+                if terrain_damage_accumulator>=1.0:
+                        var whole:=int(terrain_damage_accumulator)
+                        terrain_damage_accumulator-=float(whole)
+                        take_damage(whole)
+        else:
+                terrain_damage_accumulator=0.0
 
 func _process(delta:float)->void:
-	update_terrain_effect(delta)
-	if stunned_timer>0.0:
-		stunned_timer=maxf(0.0,stunned_timer-delta)
-		modulate=Color(1.0,1.0,0.45) if stunned_timer>0.0 else Color.WHITE
-		if stunned_timer>0.0:return
-	# An idle Shield Wall unit keeps turning toward the nearest enemy in range.
-	if shield_wall_active and not moving and not path_pending and not is_instance_valid(target):
-		shield_refacing_timer-=delta
-		if shield_refacing_timer<=0.0:
-			shield_refacing_timer=0.5
-			face_nearest_enemy(detection_range)
-			update_shield_visual()
-	if sheltered:
-		if is_instance_valid(shelter_tc) and shelter_tc.get("building_type")=="Healing Center" and health<max_health:
-			healing_accumulator+=delta*5.0
-			var healing_points:=int(floor(healing_accumulator))
-			if healing_points>0:
-				healing_accumulator-=float(healing_points)
-				health=min(max_health,health+healing_points)
-				update_health_bar()
-		else:
-			healing_accumulator=0.0
-		return
-	if shelter_pending:
-		if not is_instance_valid(shelter_tc) or shelter_tc.health<=0:
-			shelter_pending=false
-			shelter_tc=null
-		else:
-			if position.distance_to(shelter_tc.position)<=64.0:
-				var parent_for_healing=get_parent()
-				if shelter_tc.get("building_type")=="Healing Center" and parent_for_healing!=null and parent_for_healing.has_method("pay_healing_cost") and not parent_for_healing.pay_healing_cost(self,shelter_tc):
-					shelter_pending=false
-					shelter_tc=null
-					moving=false
-					path_pending=false
-					route=PackedVector2Array()
-					return
-				shelter_pending=false
-				sheltered=true
-				visible=false
-				moving=false
-				path_pending=false
-				route=PackedVector2Array()
-				position=shelter_tc.position
-				return
-	if soldier_data!=null and soldier_data.unit_id=="medic":
-		process_field_healing(delta)
-		if moving:
-			var medic_parent=get_parent()
-			if medic_parent!=null:move_along_route(delta,medic_parent)
-		resolve_collisions(delta)
-		return
-	# Retry storage assignment for any full worker whose storage target was lost.
-	if carried_amount>=cargo_capacity and storage_target==null and not storage_blocked_by_capacity:
-		storage_retry_timer-=delta
-		if storage_retry_timer<=0.0:
-			return_to_storage()
-	if storage_target!=null:
-		# Periodically reassess storage options while travelling; switch immediately
-		# if another live storage has become the closest to the worker's current position.
-		storage_recheck_timer-=delta
-		if storage_recheck_timer<=0.0:
-			storage_recheck_timer=0.6
-			var parent_for_storage=get_parent()
-			if parent_for_storage!=null and parent_for_storage.has_method("get_nearest_storage"):
-				var closest_storage=parent_for_storage.get_nearest_storage(position,carried_type,team)
-				if closest_storage!=storage_target:
-					storage_target=closest_storage
-					path_pending=false
-					route=PackedVector2Array()
-					route_index=0
-					if storage_target!=null:
-						destination=storage_target.position
-						set_route(destination)
-		if not is_instance_valid(storage_target) or storage_target.health<=0:
-			return_to_storage()
-		elif position.distance_to(storage_target.position)<=76.0:
-			moving=false
-			var parent=get_parent()
-			if parent!=null and carried_amount>0:
-				var delivered=parent.deliver_resource(carried_type,carried_amount,team)
-				carried_amount-=delivered
-				if carried_amount<=0:
-					var old_type=carried_type
-					resume_after_delivery(old_type,parent)
-				else:
-					# Storage is full: stop here instead of repeatedly attempting an impossible deposit.
-					storage_target=null
-					storage_blocked_by_capacity=true
-					moving=false
-		else:
-			moving=true
-			var approach_direction=(position-storage_target.position).normalized()
-			if approach_direction.length()<0.1:approach_direction=Vector2(1,0)
-			destination=storage_target.position
-			if route.is_empty() or route[route.size()-1].distance_to(destination)>8.0:set_route(destination)
-	if harvest_target_node!=null and storage_target==null:
-		if not is_instance_valid(harvest_target_node) or harvest_target_node.amount<=0:
-			var exhausted_type=carried_type if carried_type!="" else harvest_target_node.resource_type if is_instance_valid(harvest_target_node) else ""
-			harvest_target_node=null
-			if carried_amount>0:return_to_storage()
-			elif exhausted_type!="":
-				var next=get_parent().get_nearest_resource_node(position,exhausted_type)
-				if next!=null:harvest_target(next)
-			else:moving=false
-		else:
-			var d_h=position.distance_to(harvest_target_node.position)
-			if d_h>HARVEST_RANGE:
-				moving=true
-				destination=harvest_target_node.position
-				if route.is_empty() or route[route.size()-1].distance_to(destination)>8.0:set_route(destination)
-			else:
-				moving=false
-				harvest_timer+=delta
-				if carried_amount>=cargo_capacity:return_to_storage()
-				elif harvest_timer>=1.5:
-					harvest_timer=0.0
-					var gather_amount:=10
-					var parent_for_production=get_parent()
-					if team==0 and parent_for_production!=null and parent_for_production.has_method("get_motivation_gather_amount"):
-						gather_amount=parent_for_production.get_motivation_gather_amount(gather_amount)
-					var amount=harvest_target_node.harvest(min(gather_amount,cargo_capacity-carried_amount))
-					carried_amount+=amount
-					carried_type=harvest_target_node.resource_type
-					if carried_amount>=cargo_capacity or harvest_target_node.amount<=0:return_to_storage()
-	if production_target_building!=null and (not is_instance_valid(production_target_building) or not production_target_building.is_complete or production_target_building.health<=0):
-		clear_production_assignment()
-	if upgrade_target_building!=null:
-		if not is_instance_valid(upgrade_target_building) or not upgrade_target_building.is_upgrading:
-			if is_instance_valid(upgrade_target_building):
-				upgrade_target_building.unregister_upgrade_worker(self)
-			upgrade_target_building=null
-			moving=false
-			if carried_amount>0:
-				return_to_storage()
-		elif position.distance_to(destination)<=12.0:
-			moving=false
-			path_pending=false
-			route=PackedVector2Array()
-			var worker_count=max(1,upgrade_target_building.get_upgrade_active_worker_count())
-			var speed_multiplier=upgrade_target_building.get_upgrade_speed_multiplier()
-			upgrade_target_building.add_upgrade_work(delta*8.0*speed_multiplier/float(worker_count))
-		else:
-			moving=true
-			# Keep the assigned approach slot stable while travelling.
-			if route.is_empty() or route[route.size()-1].distance_to(destination)>8.0:set_route(destination)
-	if build_target_site!=null:
-		if not is_instance_valid(build_target_site) or build_target_site.is_complete:
-			build_target_site=null
-			moving=false
-		elif position.distance_to(destination)<=12.0:
-			moving=false
-			path_pending=false
-			route=PackedVector2Array()
-			build_target_site.add_build_work(delta*10.0)
-		else:
-			moving=true
-			# Keep the assigned approach slot stable while travelling.
-			if route.is_empty() or route[route.size()-1].distance_to(destination)>8.0:set_route(destination)
-	attack_timer=max(0.0,attack_timer-delta)
-	acquire_timer-=delta
-	var parent_for_enemy=get_parent()
-	var enemy_active=parent_for_enemy!=null and parent_for_enemy.get("enemy_enabled")
-	if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0:
-		acquire_timer=1.5
-		acquire_player_target()
-	elif team==0 and acquire_timer<=0.0 and not volley_focus_managed:
-		acquire_timer=0.8
-		auto_acquire_enemy()
-	if auto_engaged and target!=null and position.distance_to(auto_origin)>detection_range*1.6:
-		return_from_auto_engagement()
-	if not volley_focus_managed and target!=null:
-		if not is_instance_valid(target) or target.health<=0:target=null
-		else:
-			var d=target.position-position
-			if hold_position and d.length()>attack_range:
-				target=null
-			elif d.length()>attack_range:
-				var parent=get_parent()
-				target_path_timer-=delta
-				if route.is_empty() or target_path_timer<=0.0:
-					destination=target.position
-					set_route(destination)
-					target_path_timer=1.25
-				move_along_route(delta,parent,target)
-			elif attack_timer<=0.0:
-				if soldier_data!=null and soldier_data.attack_type=="ranged":
-					var projectile:Node2D=Node2D.new()
-					projectile.set_script(ProjectileScript)
-					projectile.set("target",target)
-					projectile.set("damage",get_damage_for_target(target))
-					projectile.set("attacker_team",team)
-					projectile.set("attacker",self)
-					projectile.set("speed",420.0)
-					if soldier_data.unit_id=="catapult":projectile.set("arc_height",100.0)
-					projectile.position=position+Vector2(0,-6)
-					var projectile_parent=get_parent()
-					if projectile_parent!=null:projectile_parent.add_child(projectile)
-					else:target.take_damage(get_damage_for_target(target))
-				else:
-					var melee_damage:=get_damage_for_target(target)
-					var tactical_parent:=get_parent()
-					if tactical_parent!=null and tactical_parent.has_method("get_tactical_attack_damage_multiplier"):
-						melee_damage=roundi(float(melee_damage)*float(tactical_parent.call("get_tactical_attack_damage_multiplier",self,target)))
-					if tactical_parent!=null and tactical_parent.has_method("notify_tactical_attack_hit"):
-						tactical_parent.call("notify_tactical_attack_hit",self,target)
-					target.take_damage(melee_damage)
-				attack_timer=attack_cooldown
-				if is_instance_valid(target) and target.health>0 and target.has_method("attack_target") and target.team!=team:target.attack_target(self)
-	if moving and target==null:
-		var parent=get_parent()
-		if parent!=null:move_along_route(delta,parent,storage_target)
-	update_archer_walk_animation(delta)
-	resolve_collisions(delta)
+        update_terrain_effect(delta)
+        if stunned_timer>0.0:
+                stunned_timer=maxf(0.0,stunned_timer-delta)
+                modulate=Color(1.0,1.0,0.45) if stunned_timer>0.0 else Color.WHITE
+                if stunned_timer>0.0:return
+        # An idle Shield Wall unit keeps turning toward the nearest enemy in range.
+        if shield_wall_active and not moving and not path_pending and not is_instance_valid(target):
+                shield_refacing_timer-=delta
+                if shield_refacing_timer<=0.0:
+                        shield_refacing_timer=0.5
+                        face_nearest_enemy(detection_range)
+                        update_shield_visual()
+        if sheltered:
+                if is_instance_valid(shelter_tc) and shelter_tc.get("building_type")=="Healing Center" and health<max_health:
+                        healing_accumulator+=delta*5.0
+                        var healing_points:=int(floor(healing_accumulator))
+                        if healing_points>0:
+                                healing_accumulator-=float(healing_points)
+                                health=min(max_health,health+healing_points)
+                                update_health_bar()
+                else:
+                        healing_accumulator=0.0
+                return
+        if shelter_pending:
+                if not is_instance_valid(shelter_tc) or shelter_tc.health<=0:
+                        shelter_pending=false
+                        shelter_tc=null
+                else:
+                        if position.distance_to(shelter_tc.position)<=64.0:
+                                var parent_for_healing=get_parent()
+                                if shelter_tc.get("building_type")=="Healing Center" and parent_for_healing!=null and parent_for_healing.has_method("pay_healing_cost") and not parent_for_healing.pay_healing_cost(self,shelter_tc):
+                                        shelter_pending=false
+                                        shelter_tc=null
+                                        moving=false
+                                        path_pending=false
+                                        route=PackedVector2Array()
+                                        return
+                                shelter_pending=false
+                                sheltered=true
+                                visible=false
+                                moving=false
+                                path_pending=false
+                                route=PackedVector2Array()
+                                position=shelter_tc.position
+                                return
+        if soldier_data!=null and soldier_data.unit_id=="medic":
+                process_field_healing(delta)
+                if moving:
+                        var medic_parent=get_parent()
+                        if medic_parent!=null:move_along_route(delta,medic_parent)
+                resolve_collisions(delta)
+                return
+        # Retry storage assignment for any full worker whose storage target was lost.
+        if carried_amount>=cargo_capacity and storage_target==null and not storage_blocked_by_capacity:
+                storage_retry_timer-=delta
+                if storage_retry_timer<=0.0:
+                        return_to_storage()
+        if storage_target!=null:
+                # Periodically reassess storage options while travelling; switch immediately
+                # if another live storage has become the closest to the worker's current position.
+                storage_recheck_timer-=delta
+                if storage_recheck_timer<=0.0:
+                        storage_recheck_timer=0.6
+                        var parent_for_storage=get_parent()
+                        if parent_for_storage!=null and parent_for_storage.has_method("get_nearest_storage"):
+                                var closest_storage=parent_for_storage.get_nearest_storage(position,carried_type,team)
+                                if closest_storage!=storage_target:
+                                        storage_target=closest_storage
+                                        path_pending=false
+                                        route=PackedVector2Array()
+                                        route_index=0
+                                        if storage_target!=null:
+                                                destination=storage_target.position
+                                                set_route(destination)
+                if not is_instance_valid(storage_target) or storage_target.health<=0:
+                        return_to_storage()
+                elif position.distance_to(storage_target.position)<=76.0:
+                        moving=false
+                        var parent=get_parent()
+                        if parent!=null and carried_amount>0:
+                                var delivered=parent.deliver_resource(carried_type,carried_amount,team)
+                                carried_amount-=delivered
+                                if carried_amount<=0:
+                                        var old_type=carried_type
+                                        resume_after_delivery(old_type,parent)
+                                else:
+                                        # Storage is full: stop here instead of repeatedly attempting an impossible deposit.
+                                        storage_target=null
+                                        storage_blocked_by_capacity=true
+                                        moving=false
+                else:
+                        moving=true
+                        var approach_direction=(position-storage_target.position).normalized()
+                        if approach_direction.length()<0.1:approach_direction=Vector2(1,0)
+                        destination=storage_target.position
+                        if route.is_empty() or route[route.size()-1].distance_to(destination)>8.0:set_route(destination)
+        if harvest_target_node!=null and storage_target==null:
+                if not is_instance_valid(harvest_target_node) or harvest_target_node.amount<=0:
+                        var exhausted_type=carried_type if carried_type!="" else harvest_target_node.resource_type if is_instance_valid(harvest_target_node) else ""
+                        harvest_target_node=null
+                        if carried_amount>0:return_to_storage()
+                        elif exhausted_type!="":
+                                var next=get_parent().get_nearest_resource_node(position,exhausted_type)
+                                if next!=null:harvest_target(next)
+                        else:moving=false
+                else:
+                        var d_h=position.distance_to(harvest_target_node.position)
+                        if d_h>HARVEST_RANGE:
+                                moving=true
+                                destination=harvest_target_node.position
+                                if route.is_empty() or route[route.size()-1].distance_to(destination)>8.0:set_route(destination)
+                        else:
+                                moving=false
+                                harvest_timer+=delta
+                                if carried_amount>=cargo_capacity:return_to_storage()
+                                elif harvest_timer>=1.5:
+                                        harvest_timer=0.0
+                                        var gather_amount:=10
+                                        var parent_for_production=get_parent()
+                                        if team==0 and parent_for_production!=null and parent_for_production.has_method("get_motivation_gather_amount"):
+                                                gather_amount=parent_for_production.get_motivation_gather_amount(gather_amount)
+                                        var amount=harvest_target_node.harvest(min(gather_amount,cargo_capacity-carried_amount))
+                                        carried_amount+=amount
+                                        carried_type=harvest_target_node.resource_type
+                                        if carried_amount>=cargo_capacity or harvest_target_node.amount<=0:return_to_storage()
+        if production_target_building!=null and (not is_instance_valid(production_target_building) or not production_target_building.is_complete or production_target_building.health<=0):
+                clear_production_assignment()
+        if upgrade_target_building!=null:
+                if not is_instance_valid(upgrade_target_building) or not upgrade_target_building.is_upgrading:
+                        if is_instance_valid(upgrade_target_building):
+                                upgrade_target_building.unregister_upgrade_worker(self)
+                        upgrade_target_building=null
+                        moving=false
+                        if carried_amount>0:
+                                return_to_storage()
+                elif position.distance_to(destination)<=12.0:
+                        moving=false
+                        path_pending=false
+                        route=PackedVector2Array()
+                        var worker_count=max(1,upgrade_target_building.get_upgrade_active_worker_count())
+                        var speed_multiplier=upgrade_target_building.get_upgrade_speed_multiplier()
+                        upgrade_target_building.add_upgrade_work(delta*8.0*speed_multiplier/float(worker_count))
+                else:
+                        moving=true
+                        # Keep the assigned approach slot stable while travelling.
+                        if route.is_empty() or route[route.size()-1].distance_to(destination)>8.0:set_route(destination)
+        if build_target_site!=null:
+                if not is_instance_valid(build_target_site) or build_target_site.is_complete:
+                        build_target_site=null
+                        moving=false
+                elif position.distance_to(destination)<=12.0:
+                        moving=false
+                        path_pending=false
+                        route=PackedVector2Array()
+                        build_target_site.add_build_work(delta*10.0)
+                else:
+                        moving=true
+                        # Keep the assigned approach slot stable while travelling.
+                        if route.is_empty() or route[route.size()-1].distance_to(destination)>8.0:set_route(destination)
+        attack_timer=max(0.0,attack_timer-delta)
+        acquire_timer-=delta
+        var parent_for_enemy=get_parent()
+        var enemy_active=parent_for_enemy!=null and parent_for_enemy.get("enemy_enabled")
+        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0:
+                acquire_timer=1.5
+                acquire_player_target()
+        elif team==0 and acquire_timer<=0.0 and not volley_focus_managed:
+                acquire_timer=0.8
+                auto_acquire_enemy()
+        if auto_engaged and target!=null and position.distance_to(auto_origin)>detection_range*1.6:
+                return_from_auto_engagement()
+        if not volley_focus_managed and target!=null:
+                if not is_instance_valid(target) or target.health<=0:target=null
+                else:
+                        var d=target.position-position
+                        if hold_position and d.length()>attack_range:
+                                target=null
+                        elif d.length()>attack_range:
+                                var parent=get_parent()
+                                target_path_timer-=delta
+                                if route.is_empty() or target_path_timer<=0.0:
+                                        destination=target.position
+                                        set_route(destination)
+                                        target_path_timer=1.25
+                                move_along_route(delta,parent,target)
+                        elif attack_timer<=0.0:
+                                if soldier_data!=null and soldier_data.attack_type=="ranged":
+                                        var projectile:Node2D=Node2D.new()
+                                        projectile.set_script(ProjectileScript)
+                                        projectile.set("target",target)
+                                        projectile.set("damage",get_damage_for_target(target))
+                                        projectile.set("attacker_team",team)
+                                        projectile.set("attacker",self)
+                                        projectile.set("speed",420.0)
+                                        if soldier_data.unit_id=="catapult":projectile.set("arc_height",100.0)
+                                        projectile.position=position+Vector2(0,-6)
+                                        var projectile_parent=get_parent()
+                                        if projectile_parent!=null:projectile_parent.add_child(projectile)
+                                        else:target.take_damage(get_damage_for_target(target))
+                                else:
+                                        var melee_damage:=get_damage_for_target(target)
+                                        var tactical_parent:=get_parent()
+                                        if tactical_parent!=null and tactical_parent.has_method("get_tactical_attack_damage_multiplier"):
+                                                melee_damage=roundi(float(melee_damage)*float(tactical_parent.call("get_tactical_attack_damage_multiplier",self,target)))
+                                        if tactical_parent!=null and tactical_parent.has_method("notify_tactical_attack_hit"):
+                                                tactical_parent.call("notify_tactical_attack_hit",self,target)
+                                        target.take_damage(melee_damage)
+                                attack_timer=attack_cooldown
+                                if is_instance_valid(target) and target.health>0 and target.has_method("attack_target") and target.team!=team:target.attack_target(self)
+        if moving and target==null:
+                var parent=get_parent()
+                if parent!=null:move_along_route(delta,parent,storage_target)
+        update_archer_walk_animation(delta)
+        resolve_collisions(delta)
 
 func process_field_healing(delta:float)->void:
-	if team!=0 or health<=0:return
-	if is_instance_valid(field_heal_target):
-		if field_heal_target.health>=field_heal_target.max_health or field_heal_target.sheltered or field_heal_target.shelter_pending or position.distance_to(field_heal_target.position)>100.0:
-			if field_heal_target.field_healer==self:field_heal_target.field_healer=null
-			field_heal_target=null
-			field_heal_accumulator=0.0
-	if not is_instance_valid(field_heal_target):
-		var parent=get_parent()
-		var closest:Node2D=null
-		var nearest:=100.0
-		if parent!=null:
-			for candidate in parent.units:
-				if not is_instance_valid(candidate) or candidate==self or candidate.team!=0 or candidate.health<=0 or candidate.soldier_data==null:continue
-				if candidate.soldier_data.unit_id in ["medic","catapult","battering_ram","siege_tower"] or candidate.sheltered or candidate.shelter_pending or candidate.health>=candidate.max_health:continue
-				if is_instance_valid(candidate.field_healer) and candidate.field_healer!=self and candidate.field_healer.health>0:continue
-				var distance:=position.distance_to(candidate.position)
-				if distance<=nearest:
-					nearest=distance
-					closest=candidate
-		if closest!=null:
-			field_heal_target=closest
-			closest.field_healer=self
-	if is_instance_valid(field_heal_target) and position.distance_to(field_heal_target.position)<=100.0:
-		field_heal_accumulator+=delta*3.0
-		var points:=int(floor(field_heal_accumulator))
-		if points>0:
-			field_heal_accumulator-=float(points)
-			field_heal_target.health=min(field_heal_target.max_health,field_heal_target.health+points)
-			field_heal_target.update_health_bar()
-	else:
-		field_heal_accumulator=0.0
+        if team!=0 or health<=0:return
+        if is_instance_valid(field_heal_target):
+                if field_heal_target.health>=field_heal_target.max_health or field_heal_target.sheltered or field_heal_target.shelter_pending or position.distance_to(field_heal_target.position)>100.0:
+                        if field_heal_target.field_healer==self:field_heal_target.field_healer=null
+                        field_heal_target=null
+                        field_heal_accumulator=0.0
+        if not is_instance_valid(field_heal_target):
+                var parent=get_parent()
+                var closest:Node2D=null
+                var nearest:=100.0
+                if parent!=null:
+                        for candidate in parent.units:
+                                if not is_instance_valid(candidate) or candidate==self or candidate.team!=0 or candidate.health<=0 or candidate.soldier_data==null:continue
+                                if candidate.soldier_data.unit_id in ["medic","catapult","battering_ram","siege_tower"] or candidate.sheltered or candidate.shelter_pending or candidate.health>=candidate.max_health:continue
+                                if is_instance_valid(candidate.field_healer) and candidate.field_healer!=self and candidate.field_healer.health>0:continue
+                                var distance:=position.distance_to(candidate.position)
+                                if distance<=nearest:
+                                        nearest=distance
+                                        closest=candidate
+                if closest!=null:
+                        field_heal_target=closest
+                        closest.field_healer=self
+        if is_instance_valid(field_heal_target) and position.distance_to(field_heal_target.position)<=100.0:
+                field_heal_accumulator+=delta*3.0
+                var points:=int(floor(field_heal_accumulator))
+                if points>0:
+                        field_heal_accumulator-=float(points)
+                        field_heal_target.health=min(field_heal_target.max_health,field_heal_target.health+points)
+                        field_heal_target.update_health_bar()
+        else:
+                field_heal_accumulator=0.0
 
 func get_damage_for_target(enemy:Node2D)->int:
-	var parent=get_parent()
-	if soldier_data!=null and soldier_data.unit_id in ["catapult","battering_ram"] and parent!=null:
-		for list_name in ["buildings","enemy_buildings"]:
-			var list=parent.get(list_name)
-			if list!=null and list.has(enemy):
-				if soldier_data.unit_id=="battering_ram" and enemy.get("building_type")!="Wall" and not bool(enemy.get("is_gate")):return 0
-				return building_damage
-	if soldier_data!=null and soldier_data.unit_id in ["battering_ram","siege_tower"]:return 0
-	if soldier_data!=null and is_instance_valid(enemy) and enemy.has_method("apply_soldier_data"):
-		var target_data:Resource=enemy.get("soldier_data")
-		if target_data!=null:
-			var target_class:=str(target_data.get("unit_class"))
-			var multiplier:=float(soldier_data.bonus_damage_vs_unit_classes.get(target_class,1.0))
-			return maxi(0,roundi(float(attack_damage)*multiplier))
-	return attack_damage
+        var parent=get_parent()
+        if soldier_data!=null and soldier_data.unit_id in ["catapult","battering_ram"] and parent!=null:
+                for list_name in ["buildings","enemy_buildings"]:
+                        var list=parent.get(list_name)
+                        if list!=null and list.has(enemy):
+                                if soldier_data.unit_id=="battering_ram" and enemy.get("building_type")!="Wall" and not bool(enemy.get("is_gate")):return 0
+                                return building_damage
+        if soldier_data!=null and soldier_data.unit_id in ["battering_ram","siege_tower"]:return 0
+        if soldier_data!=null and is_instance_valid(enemy) and enemy.has_method("apply_soldier_data"):
+                var target_data:Resource=enemy.get("soldier_data")
+                if target_data!=null:
+                        var target_class:=str(target_data.get("unit_class"))
+                        var multiplier:=float(soldier_data.bonus_damage_vs_unit_classes.get(target_class,1.0))
+                        return maxi(0,roundi(float(attack_damage)*multiplier))
+        return attack_damage
 
 func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
-	if path_pending:return
-	if route.is_empty():set_route(destination)
-	if route.is_empty():return
-	if route_index>=route.size():route_index=route.size()-1
-	var waypoint=route[route_index]
-	if position.distance_to(waypoint)<14.0 and route_index<route.size()-1:
-		route_index+=1
-		waypoint=route[route_index]
-	var direction=waypoint-position
-	if direction.length()<3.0:
-		if route_index>=route.size()-1:
-			moving=false
-			stuck_replans=0
-			return
-		route_index+=1
-		return
-	var move_direction:Vector2=direction.normalized()
-	var lateral:=Vector2(-move_direction.y,move_direction.x)
-	var steer:=Vector2.ZERO
-	for other in parent.units:
-		if is_instance_valid(other) and other!=self and other.health>0 and not other.sheltered and not is_same_formation_unit(other):
-			var separation:Vector2=position-other.position
-			var distance:=separation.length()
-			if distance>0.0 and distance<30.0:
-				var weight:=(30.0-distance)/30.0
-				steer+=separation.normalized()*weight
-				# Someone is ahead: pass on the right so head-on units do not deadlock.
-				if (-separation.normalized()).dot(move_direction)>0.4:
-					steer+=lateral*weight*0.8
-	if steer.length()>0.01:
-		move_direction=(move_direction+steer*0.5).normalized()
-	var distance_before_move:=position.distance_to(waypoint)
-	var step_length:=minf((minf(speed,speed_cap) if speed_cap>0.0 else speed)*terrain_speed_multiplier*(slow_factor if slow_timer>0.0 else 1.0)*delta,direction.length())
-	position+=move_direction*step_length
-	push_out_of_obstacles(parent,move_direction,step_length)
-	if position.distance_to(waypoint)<distance_before_move-0.5:
-		stuck_timer=0.0
-		stuck_replans=0
-	else:
-		stuck_timer+=delta
-		if stuck_timer>=0.75:
-			stuck_timer=0.0
-			stuck_replans+=1
-			# Close to an unreachable final point: stop instead of replanning forever.
-			if route_index>=route.size()-1 and position.distance_to(waypoint)<60.0 and stuck_replans>=2:
-				moving=false
-				stuck_replans=0
-			else:
-				set_route(destination)
+        if path_pending:return
+        if route.is_empty():set_route(destination)
+        if route.is_empty():return
+        if route_index>=route.size():route_index=route.size()-1
+        var waypoint=route[route_index]
+        if position.distance_to(waypoint)<14.0 and route_index<route.size()-1:
+                route_index+=1
+                waypoint=route[route_index]
+        var direction=waypoint-position
+        if direction.length()<3.0:
+                if route_index>=route.size()-1:
+                        moving=false
+                        stuck_replans=0
+                        return
+                route_index+=1
+                return
+        var move_direction:Vector2=direction.normalized()
+        var lateral:=Vector2(-move_direction.y,move_direction.x)
+        var steer:=Vector2.ZERO
+        for other in parent.units:
+                if is_instance_valid(other) and other!=self and other.health>0 and not other.sheltered and not is_same_formation_unit(other):
+                        var separation:Vector2=position-other.position
+                        var distance:=separation.length()
+                        if distance>0.0 and distance<30.0:
+                                var weight:=(30.0-distance)/30.0
+                                steer+=separation.normalized()*weight
+                                # Someone is ahead: pass on the right so head-on units do not deadlock.
+                                if (-separation.normalized()).dot(move_direction)>0.4:
+                                        steer+=lateral*weight*0.8
+        if steer.length()>0.01:
+                move_direction=(move_direction+steer*0.5).normalized()
+        var distance_before_move:=position.distance_to(waypoint)
+        var step_length:=minf((minf(speed,speed_cap) if speed_cap>0.0 else speed)*terrain_speed_multiplier*(slow_factor if slow_timer>0.0 else 1.0)*delta,direction.length())
+        position+=move_direction*step_length
+        push_out_of_obstacles(parent,move_direction,step_length)
+        if position.distance_to(waypoint)<distance_before_move-0.5:
+                stuck_timer=0.0
+                stuck_replans=0
+        else:
+                stuck_timer+=delta
+                if stuck_timer>=0.75:
+                        stuck_timer=0.0
+                        stuck_replans+=1
+                        # Close to an unreachable final point: stop instead of replanning forever.
+                        if route_index>=route.size()-1 and position.distance_to(waypoint)<60.0 and stuck_replans>=2:
+                                moving=false
+                                stuck_replans=0
+                        elif stuck_replans>=8:
+                                # Far from an unreachable destination: give up on the order after
+                                # ~6s of no progress instead of replanning forever. The unit
+                                # becomes idle so the player or the AI can re-task it.
+                                moving=false
+                                stuck_replans=0
+                        else:
+                                set_route(destination)
 
 
 func collision_pushability()->float:
-	# Higher value = this unit yields more when overlapped.
-	if moving or target!=null:return 0.4
-	if is_instance_valid(harvest_target_node) or is_instance_valid(build_target_site) or is_instance_valid(upgrade_target_building) or is_instance_valid(storage_target):return 0.2
-	return 1.0
+        # Higher value = this unit yields more when overlapped.
+        if moving or target!=null:return 0.4
+        if is_instance_valid(harvest_target_node) or is_instance_valid(build_target_site) or is_instance_valid(upgrade_target_building) or is_instance_valid(storage_target):return 0.2
+        return 1.0
 
 func resolve_collisions(delta:float)->void:
-	var parent=get_parent()
-	if parent==null:return
-	push_out_of_obstacles(parent,Vector2.ZERO,0.0)
-	separate_from_units(parent,delta)
-	push_out_of_obstacles(parent,Vector2.ZERO,0.0)
+        var parent=get_parent()
+        if parent==null:return
+        push_out_of_obstacles(parent,Vector2.ZERO,0.0)
+        separate_from_units(parent,delta)
+        push_out_of_obstacles(parent,Vector2.ZERO,0.0)
 
 func push_out_of_circle(center:Vector2,radius:float,move_direction:Vector2,step_length:float)->void:
-	var offset:Vector2=position-center
-	var dist:=offset.length()
-	if dist>=radius:return
-	var normal:Vector2=offset/dist if dist>0.001 else Vector2(0,1)
-	position=center+normal*radius
-	# Heading straight into the obstacle would stall completely, so slide sideways.
-	if step_length>0.0 and move_direction!=Vector2.ZERO and -normal.dot(move_direction)>0.75:
-		var tangent:=Vector2(-normal.y,normal.x)
-		var side:=tangent.dot(destination-position)
-		if absf(side)<1.0:
-			side=1.0 if get_instance_id()%2==0 else -1.0
-		position+=tangent*signf(side)*step_length*0.6
+        var offset:Vector2=position-center
+        var dist:=offset.length()
+        if dist>=radius:return
+        var normal:Vector2=offset/dist if dist>0.001 else Vector2(0,1)
+        position=center+normal*radius
+        # Heading straight into the obstacle would stall completely, so slide sideways.
+        if step_length>0.0 and move_direction!=Vector2.ZERO and -normal.dot(move_direction)>0.75:
+                var tangent:=Vector2(-normal.y,normal.x)
+                var side:=tangent.dot(destination-position)
+                if absf(side)<1.0:
+                        side=1.0 if get_instance_id()%2==0 else -1.0
+                position+=tangent*signf(side)*step_length*0.6
 
 func push_out_of_obstacles(parent:Node,move_direction:Vector2,step_length:float)->void:
-	for list_name in ["buildings","enemy_buildings"]:
-		var list=parent.get(list_name)
-		if list==null:continue
-		for structure in list:
-			if is_instance_valid(structure) and structure.health>0:
-				if structure.has_method("is_passable") and structure.is_passable():
-					continue
-				var structure_offset:Vector2=position-structure.position
-				if absf(structure_offset.x)>=BUILDING_COLLISION_RADIUS or absf(structure_offset.y)>=BUILDING_COLLISION_RADIUS:continue
-				push_out_of_circle(structure.position,BUILDING_COLLISION_RADIUS,move_direction,step_length)
-	var trees=parent.get("tree_positions")
-	if trees!=null:
-		for tree_pos in trees:
-			if absf(position.x-tree_pos.x)>=TREE_COLLISION_RADIUS or absf(position.y-tree_pos.y)>=TREE_COLLISION_RADIUS:continue
-			push_out_of_circle(tree_pos,TREE_COLLISION_RADIUS,move_direction,step_length)
+        for list_name in ["buildings","enemy_buildings"]:
+                var list=parent.get(list_name)
+                if list==null:continue
+                for structure in list:
+                        if is_instance_valid(structure) and structure.health>0:
+                                if structure.has_method("is_passable") and structure.is_passable():
+                                        continue
+                                var structure_offset:Vector2=position-structure.position
+                                if absf(structure_offset.x)>=BUILDING_COLLISION_RADIUS or absf(structure_offset.y)>=BUILDING_COLLISION_RADIUS:continue
+                                push_out_of_circle(structure.position,BUILDING_COLLISION_RADIUS,move_direction,step_length)
+        var trees=parent.get("tree_positions")
+        if trees!=null:
+                for tree_pos in trees:
+                        if absf(position.x-tree_pos.x)>=TREE_COLLISION_RADIUS or absf(position.y-tree_pos.y)>=TREE_COLLISION_RADIUS:continue
+                        push_out_of_circle(tree_pos,TREE_COLLISION_RADIUS,move_direction,step_length)
 
 func separate_from_units(parent:Node,delta:float)->void:
-	var all_units=parent.get("units")
-	if all_units==null:return
-	var my_push:=collision_pushability()
-	var total:=Vector2.ZERO
-	for other in all_units:
-		if not is_instance_valid(other) or other==self or other.health<=0 or other.sheltered or is_same_formation_unit(other):continue
-		var offset:Vector2=position-other.position
-		var dist:=offset.length()
-		if dist>=UNIT_SEPARATION:continue
-		var direction:Vector2
-		if dist>0.01:
-			direction=offset/dist
-		else:
-			var angle:=float(get_instance_id()%360)*PI/180.0
-			direction=Vector2(cos(angle),sin(angle))
-		var other_push:float=other.collision_pushability()
-		total+=direction*(UNIT_SEPARATION-dist)*(my_push/(my_push+other_push))
-	if total!=Vector2.ZERO:
-		position+=total.limit_length(maxf(speed*delta*0.8,4.0))
+        var all_units=parent.get("units")
+        if all_units==null:return
+        var my_push:=collision_pushability()
+        var total:=Vector2.ZERO
+        for other in all_units:
+                if not is_instance_valid(other) or other==self or other.health<=0 or other.sheltered or is_same_formation_unit(other):continue
+                var offset:Vector2=position-other.position
+                var dist:=offset.length()
+                if dist>=UNIT_SEPARATION:continue
+                var direction:Vector2
+                if dist>0.01:
+                        direction=offset/dist
+                else:
+                        var angle:=float(get_instance_id()%360)*PI/180.0
+                        direction=Vector2(cos(angle),sin(angle))
+                var other_push:float=other.collision_pushability()
+                total+=direction*(UNIT_SEPARATION-dist)*(my_push/(my_push+other_push))
+        if total!=Vector2.ZERO:
+                position+=total.limit_length(maxf(speed*delta*0.8,4.0))
 
 func get_free_destination(p:Vector2)->Vector2:
-	var parent=get_parent()
-	if parent==null:return p
-	for pass_index in range(3):
-		var moved:=false
-		for list_name in ["buildings","enemy_buildings"]:
-			var list=parent.get(list_name)
-			if list==null:continue
-			for structure in list:
-				if not is_instance_valid(structure) or structure.health<=0:continue
-				if structure.has_method("is_passable") and structure.is_passable():
-					continue
-				var offset:Vector2=p-structure.position
-				var dist:=offset.length()
-				if dist<BUILDING_COLLISION_RADIUS+4.0:
-					var normal:Vector2=offset/dist if dist>0.001 else Vector2(0,1)
-					p=structure.position+normal*(BUILDING_COLLISION_RADIUS+6.0)
-					moved=true
-		var trees=parent.get("tree_positions")
-		if trees!=null:
-			for tree_pos in trees:
-				var offset:Vector2=p-tree_pos
-				var dist:=offset.length()
-				if dist<TREE_COLLISION_RADIUS+4.0:
-					var normal:Vector2=offset/dist if dist>0.001 else Vector2(0,1)
-					p=tree_pos+normal*(TREE_COLLISION_RADIUS+6.0)
-					moved=true
-		if not moved:break
-	return p
+        var parent=get_parent()
+        if parent==null:return p
+        for pass_index in range(3):
+                var moved:=false
+                for list_name in ["buildings","enemy_buildings"]:
+                        var list=parent.get(list_name)
+                        if list==null:continue
+                        for structure in list:
+                                if not is_instance_valid(structure) or structure.health<=0:continue
+                                if structure.has_method("is_passable") and structure.is_passable():
+                                        continue
+                                var offset:Vector2=p-structure.position
+                                var dist:=offset.length()
+                                if dist<BUILDING_COLLISION_RADIUS+4.0:
+                                        var normal:Vector2=offset/dist if dist>0.001 else Vector2(0,1)
+                                        p=structure.position+normal*(BUILDING_COLLISION_RADIUS+6.0)
+                                        moved=true
+                var trees=parent.get("tree_positions")
+                if trees!=null:
+                        for tree_pos in trees:
+                                var offset:Vector2=p-tree_pos
+                                var dist:=offset.length()
+                                if dist<TREE_COLLISION_RADIUS+4.0:
+                                        var normal:Vector2=offset/dist if dist>0.001 else Vector2(0,1)
+                                        p=tree_pos+normal*(TREE_COLLISION_RADIUS+6.0)
+                                        moved=true
+                if not moved:break
+        return p
