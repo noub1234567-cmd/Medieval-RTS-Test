@@ -26,6 +26,8 @@ on:
       - "tests/test_deep_raid.gd"
       - "scripts/heavy_lancers.gd"
       - "tests/test_heavy_lancers.gd"
+      - "scripts/unbreakable_phalanx.gd"
+      - "tests/test_unbreakable_phalanx.gd"
       - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
@@ -108,6 +110,9 @@ jobs:
 
       - name: Run Heavy Lancers tests
         run: godot --headless --path . --script tests/test_heavy_lancers.gd
+
+      - name: Run Unbreakable Phalanx tests
+        run: godot --headless --path . --script tests/test_unbreakable_phalanx.gd
 
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd

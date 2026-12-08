@@ -16,6 +16,7 @@ const TacticManagerScript := preload("res://scripts/tactic_manager.gd")
 const BreachStormScript := preload("res://scripts/breach_storm.gd")
 const DeepRaidScript := preload("res://scripts/deep_raid.gd")
 const HeavyLancersScript := preload("res://scripts/heavy_lancers.gd")
+const PhalanxScript := preload("res://scripts/unbreakable_phalanx.gd")
 const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
 const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
 const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
@@ -44,6 +45,8 @@ var tactic_manager = TacticManagerScript.new()
 var breach_storm = BreachStormScript.new()
 var deep_raid = DeepRaidScript.new()
 var heavy_lancers = HeavyLancersScript.new()
+var phalanx_button:Button=null
+var phalanx_units:Array=[]
 var deep_raid_check_timer:=0.0
 var pathfinding_queue:Array[Node2D]=[]
 var pathfinding_budget:=2
@@ -842,7 +845,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
 	if is_instance_valid(minimap) and minimap.get_global_rect().has_point(screen_pos):return true
-	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,volley_focus_button,hold_button,formation_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button]:
+	for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,volley_focus_button,phalanx_button,hold_button,formation_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button]:
 		if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
 	return false
 
@@ -1428,8 +1431,39 @@ func process_deep_raid(delta:float)->void:
 	if tactic_manager.start_tactic_with_requirements("deep_raid",definition,0,raiders,float(definition.get("duration",10.0)),modifiers_by_unit):
 		help_label.text="Deep Raid: light cavalry are striking isolated enemies (+20% speed)."
 
+func activate_unbreakable_phalanx()->void:
+	if not phalanx_units.is_empty():return
+	var members:Array=PhalanxScript.collect_members(selected)
+	if not PhalanxScript.can_brace(members):
+		help_label.text="Phalanx needs selected Spearmen and Large Shield Bearers."
+		return
+	if PhalanxScript.cavalry_too_close(members,units):
+		help_label.text="Too late: enemy cavalry are already on the formation."
+		return
+	var definition:Dictionary=TacticDefinitionsScript.get_definition("unbreakable_phalanx")
+	if not tactic_manager.start_tactic_with_requirements("unbreakable_phalanx",definition,0,members,float(definition.get("duration",10.0)),{}):
+		help_label.text="Phalanx could not form (units are busy with another tactic)."
+		return
+	phalanx_units=members
+	for unit in members:
+		unit.hold_position=true
+		unit.target=null
+		unit.moving=false
+		unit.auto_engaged=false
+	help_label.text="Phalanx braced: Spearmen deal +50% against cavalry for 10 seconds."
+	refresh_command_buttons()
+
+func process_phalanx()->void:
+	if phalanx_units.is_empty() or tactic_manager.is_tactic_active("unbreakable_phalanx",0):return
+	for unit in phalanx_units:
+		if is_instance_valid(unit):unit.hold_position=false
+	phalanx_units=[]
+	refresh_command_buttons()
+
 func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
 	var multiplier:=1.0
+	if PhalanxScript.is_spearman(attacker) and tactic_manager.get_active_tactic_for_unit(attacker)=="unbreakable_phalanx" and is_instance_valid(target) and target.get("soldier_data")!=null and str(target.soldier_data.unit_class)=="cavalry":
+		multiplier*=PhalanxScript.SPEARMAN_VS_CAVALRY
 	if is_instance_valid(target) and target.get("soldier_data")!=null and int(target.get("team"))==1 and heavy_lancers.is_charged(attacker):
 		multiplier*=heavy_lancers.DAMAGE_MULTIPLIER
 	if active_pincer_flank.is_empty():return multiplier
@@ -1666,6 +1700,10 @@ func selected_combat_units()->Array[Node2D]:
 
 func refresh_command_buttons()->void:
 	if not is_instance_valid(hold_button) or not is_instance_valid(formation_button):return
+	if is_instance_valid(phalanx_button):
+		var members:Array=PhalanxScript.collect_members(selected)
+		phalanx_button.visible=PhalanxScript.can_brace(members) or not phalanx_units.is_empty()
+		phalanx_button.text="Phalanx: BRACED" if not phalanx_units.is_empty() else "Phalanx (Brace)"
 	var combat:=selected_combat_units()
 	hold_button.visible=not combat.is_empty()
 	formation_button.visible=combat.size()>=2
@@ -2369,6 +2407,21 @@ func create_hud() -> void:
 	hold_button.visible=false
 	hold_button.pressed.connect(toggle_selected_hold)
 	hud.add_child(hold_button)
+	phalanx_button=Button.new()
+	phalanx_button.text="Phalanx (Brace)"
+	phalanx_button.custom_minimum_size=Vector2(176,44)
+	phalanx_button.anchor_left=1.0
+	phalanx_button.anchor_right=1.0
+	phalanx_button.anchor_top=1.0
+	phalanx_button.anchor_bottom=1.0
+	phalanx_button.offset_left=-920.0
+	phalanx_button.offset_right=-744.0
+	phalanx_button.offset_top=-58.0
+	phalanx_button.offset_bottom=-8.0
+	phalanx_button.z_index=100
+	phalanx_button.visible=false
+	phalanx_button.pressed.connect(activate_unbreakable_phalanx)
+	hud.add_child(phalanx_button)
 	formation_button=Button.new()
 	formation_button.text="Formation: Free"
 	formation_button.custom_minimum_size=Vector2(176,44)
@@ -4264,6 +4317,7 @@ func _process(delta:float) -> void:
 	process_breach_and_storm(delta)
 	process_deep_raid(delta)
 	heavy_lancers.update(units,delta)
+	process_phalanx()
 	process_traps(delta)
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:
