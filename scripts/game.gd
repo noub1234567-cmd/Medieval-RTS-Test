@@ -2590,10 +2590,10 @@ func create_hud() -> void:
         add_selection_mode_button.anchor_right=1.0
         add_selection_mode_button.anchor_top=1.0
         add_selection_mode_button.anchor_bottom=1.0
-        add_selection_mode_button.offset_left=-184.0
-        add_selection_mode_button.offset_right=-8.0
-        add_selection_mode_button.offset_top=-108.0
-        add_selection_mode_button.offset_bottom=-64.0
+        add_selection_mode_button.offset_left=-736.0
+        add_selection_mode_button.offset_right=-560.0
+        add_selection_mode_button.offset_top=-118.0
+        add_selection_mode_button.offset_bottom=-68.0
         add_selection_mode_button.z_index=100
         add_selection_mode_button.pressed.connect(toggle_add_selection_mode)
         hud.add_child(add_selection_mode_button)
@@ -2666,8 +2666,8 @@ func create_hud() -> void:
         shield_wall_button.anchor_bottom=1.0
         shield_wall_button.offset_left=-184.0
         shield_wall_button.offset_right=-8.0
-        shield_wall_button.offset_top=-158.0
-        shield_wall_button.offset_bottom=-114.0
+        shield_wall_button.offset_top=-178.0
+        shield_wall_button.offset_bottom=-128.0
         shield_wall_button.z_index=100
         shield_wall_button.visible=false
         shield_wall_button.pressed.connect(toggle_selected_shield_wall)
@@ -2692,8 +2692,8 @@ func create_hud() -> void:
         hold_button.anchor_bottom=1.0
         hold_button.offset_left=-184.0
         hold_button.offset_right=-8.0
-        hold_button.offset_top=-112.0
-        hold_button.offset_bottom=-62.0
+        hold_button.offset_top=-118.0
+        hold_button.offset_bottom=-68.0
         hold_button.z_index=100
         hold_button.visible=false
         hold_button.pressed.connect(toggle_selected_hold)
@@ -2707,8 +2707,8 @@ func create_hud() -> void:
         fighting_retreat_button.anchor_bottom=1.0
         fighting_retreat_button.offset_left=-368.0
         fighting_retreat_button.offset_right=-192.0
-        fighting_retreat_button.offset_top=-112.0
-        fighting_retreat_button.offset_bottom=-62.0
+        fighting_retreat_button.offset_top=-118.0
+        fighting_retreat_button.offset_bottom=-68.0
         fighting_retreat_button.z_index=100
         fighting_retreat_button.visible=false
         fighting_retreat_button.pressed.connect(activate_fighting_retreat)
@@ -2722,8 +2722,8 @@ func create_hud() -> void:
         siege_escort_button.anchor_bottom=1.0
         siege_escort_button.offset_left=-552.0
         siege_escort_button.offset_right=-376.0
-        siege_escort_button.offset_top=-112.0
-        siege_escort_button.offset_bottom=-62.0
+        siege_escort_button.offset_top=-118.0
+        siege_escort_button.offset_bottom=-68.0
         siege_escort_button.z_index=100
         siege_escort_button.visible=false
         siege_escort_button.pressed.connect(activate_siege_escort)
@@ -2750,10 +2750,10 @@ func create_hud() -> void:
         formation_button.anchor_right=1.0
         formation_button.anchor_top=1.0
         formation_button.anchor_bottom=1.0
-        formation_button.offset_left=-184.0
-        formation_button.offset_right=-8.0
-        formation_button.offset_top=-166.0
-        formation_button.offset_bottom=-116.0
+        formation_button.offset_left=-368.0
+        formation_button.offset_right=-192.0
+        formation_button.offset_top=-178.0
+        formation_button.offset_bottom=-128.0
         formation_button.z_index=100
         formation_button.visible=false
         formation_button.pressed.connect(cycle_formation)
@@ -2768,8 +2768,8 @@ func create_hud() -> void:
         siege_tower_load_button.anchor_bottom=1.0
         siege_tower_load_button.offset_left=-184.0
         siege_tower_load_button.offset_right=-8.0
-        siege_tower_load_button.offset_top=-258.0
-        siege_tower_load_button.offset_bottom=-214.0
+        siege_tower_load_button.offset_top=-298.0
+        siege_tower_load_button.offset_bottom=-248.0
         siege_tower_load_button.z_index=100
         siege_tower_load_button.visible=false
         siege_tower_load_button.pressed.connect(load_selected_soldiers_into_siege_tower)
@@ -2783,8 +2783,8 @@ func create_hud() -> void:
         siege_tower_unload_button.anchor_bottom=1.0
         siege_tower_unload_button.offset_left=-184.0
         siege_tower_unload_button.offset_right=-8.0
-        siege_tower_unload_button.offset_top=-208.0
-        siege_tower_unload_button.offset_bottom=-164.0
+        siege_tower_unload_button.offset_top=-238.0
+        siege_tower_unload_button.offset_bottom=-188.0
         siege_tower_unload_button.z_index=100
         siege_tower_unload_button.visible=false
         siege_tower_unload_button.pressed.connect(begin_siege_tower_unload)
