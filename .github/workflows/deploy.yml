@@ -42,6 +42,7 @@ jobs:
           godot --headless --path . --script tests/test_unbreakable_phalanx.gd
           godot --headless --path . --script tests/test_tower_support.gd
           godot --headless --path . --script tests/test_last_stand.gd
+          godot --headless --path . --script tests/test_citadel_bastion.gd
           mkdir -p build/web
           godot --headless --path . --export-release "Web" build/web/index.html
       - name: Upload Pages artifact

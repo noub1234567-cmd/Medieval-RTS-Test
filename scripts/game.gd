@@ -19,6 +19,7 @@ const HeavyLancersScript := preload("res://scripts/heavy_lancers.gd")
 const PhalanxScript := preload("res://scripts/unbreakable_phalanx.gd")
 const TowerSupportScript := preload("res://scripts/tower_support.gd")
 const LastStandScript := preload("res://scripts/last_stand.gd")
+const CitadelBastionScript := preload("res://scripts/citadel_bastion.gd")
 const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
 const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
 const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
@@ -53,6 +54,8 @@ var tower_support = TowerSupportScript.new()
 var tower_support_timer:=0.0
 var last_stand = LastStandScript.new()
 var last_stand_timer:=0.0
+var citadel_bastion = CitadelBastionScript.new()
+var citadel_bastion_timer:=0.0
 var deep_raid_check_timer:=0.0
 var pathfinding_queue:Array[Node2D]=[]
 var pathfinding_budget:=2
@@ -1484,6 +1487,19 @@ func process_last_stand(delta:float)->void:
 	for unit in defenders:modifiers_by_unit[unit]=last_stand.modifiers_for(unit)
 	if tactic_manager.start_tactic_with_requirements("last_stand_at_the_gate",definition,0,defenders,float(definition.get("duration",10.0)),modifiers_by_unit):
 		help_label.text="Last Stand: the gate is failing, defenders fight with fury (+30% attack speed, +20% damage reduction)."
+
+func process_citadel_bastion(delta:float)->void:
+	citadel_bastion_timer-=delta
+	if citadel_bastion_timer>0.0:return
+	citadel_bastion_timer=0.5
+	if tactic_manager.is_tactic_active("citadel_last_bastion",0):return
+	var defenders:Array=citadel_bastion.detect(buildings,units)
+	if defenders.is_empty():return
+	var definition:Dictionary=TacticDefinitionsScript.get_definition("citadel_last_bastion")
+	var modifiers_by_unit:Dictionary={}
+	for unit in defenders:modifiers_by_unit[unit]=citadel_bastion.modifiers_for(unit)
+	if tactic_manager.start_tactic_with_requirements("citadel_last_bastion",definition,0,defenders,float(definition.get("duration",12.0)),modifiers_by_unit):
+		help_label.text="Citadel Last Bastion: defenders hold the Keep (+25% archer speed, temporary shield for infantry)."
 
 func process_phalanx()->void:
 	if phalanx_units.is_empty() or tactic_manager.is_tactic_active("unbreakable_phalanx",0):return
@@ -4352,6 +4368,7 @@ func _process(delta:float) -> void:
 	process_phalanx()
 	process_tower_support(delta)
 	process_last_stand(delta)
+	process_citadel_bastion(delta)
 	process_traps(delta)
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:

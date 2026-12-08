@@ -32,6 +32,8 @@ on:
       - "tests/test_tower_support.gd"
       - "scripts/last_stand.gd"
       - "tests/test_last_stand.gd"
+      - "scripts/citadel_bastion.gd"
+      - "tests/test_citadel_bastion.gd"
       - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
@@ -123,6 +125,9 @@ jobs:
 
       - name: Run Last Stand tests
         run: godot --headless --path . --script tests/test_last_stand.gd
+
+      - name: Run Citadel Bastion tests
+        run: godot --headless --path . --script tests/test_citadel_bastion.gd
 
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd
