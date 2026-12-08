@@ -14,6 +14,7 @@ const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
 const GeneralManagerScript := preload("res://scripts/general_manager.gd")
 const TacticManagerScript := preload("res://scripts/tactic_manager.gd")
 const BreachStormScript := preload("res://scripts/breach_storm.gd")
+const DeepRaidScript := preload("res://scripts/deep_raid.gd")
 const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
 const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
 const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
@@ -40,6 +41,8 @@ var units: Array[Node2D] = []
 var general_manager = GeneralManagerScript.new()
 var tactic_manager = TacticManagerScript.new()
 var breach_storm = BreachStormScript.new()
+var deep_raid = DeepRaidScript.new()
+var deep_raid_check_timer:=0.0
 var pathfinding_queue:Array[Node2D]=[]
 var pathfinding_budget:=2
 var selected: Array[Node2D] = []
@@ -1408,6 +1411,19 @@ func process_breach_and_storm(delta:float)->void:
 			if str(unit.soldier_data.unit_id)==breach_storm.INFANTRY_ID:modifiers_by_unit[unit]=breach_storm.infantry_modifiers()
 		if tactic_manager.start_tactic_with_requirements("breach_and_storm",definition,0,candidates,float(definition.get("duration",8.0)),modifiers_by_unit):
 			help_label.text="Breach & Storm: the wall fell and the infantry rush the gap!"
+
+func process_deep_raid(delta:float)->void:
+	deep_raid_check_timer-=delta
+	if deep_raid_check_timer>0.0:return
+	deep_raid_check_timer=0.4
+	if tactic_manager.is_tactic_active("deep_raid",0):return
+	var raiders:Array=deep_raid.detect(units)
+	if raiders.is_empty():return
+	var definition:Dictionary=TacticDefinitionsScript.get_definition("deep_raid")
+	var modifiers_by_unit:Dictionary={}
+	for unit in raiders:modifiers_by_unit[unit]=deep_raid.raider_modifiers()
+	if tactic_manager.start_tactic_with_requirements("deep_raid",definition,0,raiders,float(definition.get("duration",10.0)),modifiers_by_unit):
+		help_label.text="Deep Raid: light cavalry are striking isolated enemies (+20% speed)."
 
 func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
 	if active_pincer_flank.is_empty():return 1.0
@@ -4231,6 +4247,7 @@ func _process(delta:float) -> void:
 	process_pending_pincer_flank(delta)
 	process_pincer_area_queue()
 	process_breach_and_storm(delta)
+	process_deep_raid(delta)
 	process_traps(delta)
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:

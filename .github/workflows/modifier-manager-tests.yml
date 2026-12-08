@@ -22,6 +22,8 @@ on:
       - "tests/test_pincer_flank_monitor.gd"
       - "scripts/breach_storm.gd"
       - "tests/test_breach_storm.gd"
+      - "scripts/deep_raid.gd"
+      - "tests/test_deep_raid.gd"
       - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
@@ -98,6 +100,9 @@ jobs:
 
       - name: Run Breach and Storm tests
         run: godot --headless --path . --script tests/test_breach_storm.gd
+
+      - name: Run Deep Raid tests
+        run: godot --headless --path . --script tests/test_deep_raid.gd
 
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd
