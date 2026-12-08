@@ -38,6 +38,7 @@ jobs:
           godot --headless --path . --script tests/test_pincer_flank_monitor.gd
           godot --headless --path . --script tests/test_breach_storm.gd
           godot --headless --path . --script tests/test_deep_raid.gd
+          godot --headless --path . --script tests/test_heavy_lancers.gd
           mkdir -p build/web
           godot --headless --path . --export-release "Web" build/web/index.html
       - name: Upload Pages artifact

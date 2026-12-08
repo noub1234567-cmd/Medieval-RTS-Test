@@ -24,6 +24,8 @@ on:
       - "tests/test_breach_storm.gd"
       - "scripts/deep_raid.gd"
       - "tests/test_deep_raid.gd"
+      - "scripts/heavy_lancers.gd"
+      - "tests/test_heavy_lancers.gd"
       - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
@@ -103,6 +105,9 @@ jobs:
 
       - name: Run Deep Raid tests
         run: godot --headless --path . --script tests/test_deep_raid.gd
+
+      - name: Run Heavy Lancers tests
+        run: godot --headless --path . --script tests/test_heavy_lancers.gd
 
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd

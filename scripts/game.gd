@@ -15,6 +15,7 @@ const GeneralManagerScript := preload("res://scripts/general_manager.gd")
 const TacticManagerScript := preload("res://scripts/tactic_manager.gd")
 const BreachStormScript := preload("res://scripts/breach_storm.gd")
 const DeepRaidScript := preload("res://scripts/deep_raid.gd")
+const HeavyLancersScript := preload("res://scripts/heavy_lancers.gd")
 const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
 const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
 const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
@@ -42,6 +43,7 @@ var general_manager = GeneralManagerScript.new()
 var tactic_manager = TacticManagerScript.new()
 var breach_storm = BreachStormScript.new()
 var deep_raid = DeepRaidScript.new()
+var heavy_lancers = HeavyLancersScript.new()
 var deep_raid_check_timer:=0.0
 var pathfinding_queue:Array[Node2D]=[]
 var pathfinding_budget:=2
@@ -1374,6 +1376,7 @@ func process_pending_pincer_flank(delta:float)->void:
 
 
 func notify_tactical_attack_hit(attacker:Node,target:Node)->void:
+	resolve_heavy_lancer_hit(attacker,target)
 	if active_pincer_flank.is_empty() or target!=active_pincer_flank.get("target"):return
 	var result:Dictionary=pincer_flank_monitor.record_hit(attacker,target)
 	if not bool(result.get("accepted",false)):return
@@ -1426,8 +1429,20 @@ func process_deep_raid(delta:float)->void:
 		help_label.text="Deep Raid: light cavalry are striking isolated enemies (+20% speed)."
 
 func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
-	if active_pincer_flank.is_empty():return 1.0
-	return pincer_flank_monitor.get_attack_damage_multiplier(attacker,target)
+	var multiplier:=1.0
+	if is_instance_valid(target) and target.get("soldier_data")!=null and int(target.get("team"))==1 and heavy_lancers.is_charged(attacker):
+		multiplier*=heavy_lancers.DAMAGE_MULTIPLIER
+	if active_pincer_flank.is_empty():return multiplier
+	return multiplier*pincer_flank_monitor.get_attack_damage_multiplier(attacker,target)
+
+func resolve_heavy_lancer_hit(attacker:Node,target:Node)->void:
+	if not is_instance_valid(target) or target.get("soldier_data")==null or int(target.get("team"))!=1 or not heavy_lancers.is_charged(attacker):return
+	var charged:Array=heavy_lancers.charged_units(units)
+	var definition:Dictionary=TacticDefinitionsScript.get_definition("heavy_lancers_charge")
+	if tactic_manager.start_tactic_with_requirements("heavy_lancers_charge",definition,0,charged,float(definition.get("duration",6.0)),{}):
+		help_label.text="Heavy Lancers Charge: the charge crashes into the enemy line!"
+	heavy_lancers.apply_slow(target)
+	heavy_lancers.spend_charge(attacker)
 
 
 func cancel_pincer_flank()->void:
@@ -4248,6 +4263,7 @@ func _process(delta:float) -> void:
 	process_pincer_area_queue()
 	process_breach_and_storm(delta)
 	process_deep_raid(delta)
+	heavy_lancers.update(units,delta)
 	process_traps(delta)
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:
