@@ -13,6 +13,7 @@ const BuildingScript := preload("res://scripts/building.gd")
 const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
 const GeneralManagerScript := preload("res://scripts/general_manager.gd")
 const TacticManagerScript := preload("res://scripts/tactic_manager.gd")
+const BreachStormScript := preload("res://scripts/breach_storm.gd")
 const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
 const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
 const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
@@ -38,6 +39,7 @@ const TERRAIN_CHUNK_SIZE := 8
 var units: Array[Node2D] = []
 var general_manager = GeneralManagerScript.new()
 var tactic_manager = TacticManagerScript.new()
+var breach_storm = BreachStormScript.new()
 var pathfinding_queue:Array[Node2D]=[]
 var pathfinding_budget:=2
 var selected: Array[Node2D] = []
@@ -1396,6 +1398,16 @@ func notify_tactical_attack_hit(attacker:Node,target:Node)->void:
 			help_label.text="Pincer conditions met, but the tactic could not activate."
 	refresh_pincer_flank_button()
 
+
+func process_breach_and_storm(delta:float)->void:
+	for breach in breach_storm.update(enemy_buildings,units,delta):
+		var definition:Dictionary=TacticDefinitionsScript.get_definition("breach_and_storm")
+		var candidates:Array=breach_storm.collect_candidates(breach,units)
+		var modifiers_by_unit:Dictionary={}
+		for unit in candidates:
+			if str(unit.soldier_data.unit_id)==breach_storm.INFANTRY_ID:modifiers_by_unit[unit]=breach_storm.infantry_modifiers()
+		if tactic_manager.start_tactic_with_requirements("breach_and_storm",definition,0,candidates,float(definition.get("duration",8.0)),modifiers_by_unit):
+			help_label.text="Breach & Storm: the wall fell and the infantry rush the gap!"
 
 func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
 	if active_pincer_flank.is_empty():return 1.0
@@ -4218,6 +4230,7 @@ func _process(delta:float) -> void:
 	process_pending_volley_focus(delta)
 	process_pending_pincer_flank(delta)
 	process_pincer_area_queue()
+	process_breach_and_storm(delta)
 	process_traps(delta)
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:

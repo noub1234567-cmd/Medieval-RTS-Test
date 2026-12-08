@@ -20,6 +20,8 @@ on:
       - "tests/test_volley_focus.gd"
       - "scripts/pincer_flank_monitor.gd"
       - "tests/test_pincer_flank_monitor.gd"
+      - "scripts/breach_storm.gd"
+      - "tests/test_breach_storm.gd"
       - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
@@ -93,6 +95,9 @@ jobs:
 
       - name: Run Pincer Flank Monitor tests
         run: godot --headless --path . --script tests/test_pincer_flank_monitor.gd
+
+      - name: Run Breach and Storm tests
+        run: godot --headless --path . --script tests/test_breach_storm.gd
 
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd
