@@ -34,6 +34,18 @@ on:
       - "tests/test_last_stand.gd"
       - "scripts/citadel_bastion.gd"
       - "tests/test_citadel_bastion.gd"
+      - "scripts/ambush_cover.gd"
+      - "tests/test_ambush_cover.gd"
+      - "scripts/bait_flank_hammer.gd"
+      - "tests/test_bait_flank_hammer.gd"
+      - "scripts/vanguard_perimeter_hold.gd"
+      - "tests/test_vanguard_perimeter_hold.gd"
+      - "scripts/fighting_retreat.gd"
+      - "tests/test_fighting_retreat.gd"
+      - "scripts/siege_escort.gd"
+      - "tests/test_siege_escort.gd"
+      - "scripts/double_front_pressure.gd"
+      - "tests/test_double_front_pressure.gd"
       - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
@@ -128,6 +140,24 @@ jobs:
 
       - name: Run Citadel Bastion tests
         run: godot --headless --path . --script tests/test_citadel_bastion.gd
+
+      - name: Run Ambush Cover tests
+        run: godot --headless --path . --script tests/test_ambush_cover.gd
+
+      - name: Run Bait and Flank Hammer tests
+        run: godot --headless --path . --script tests/test_bait_flank_hammer.gd
+
+      - name: Run Vanguard Perimeter Hold tests
+        run: godot --headless --path . --script tests/test_vanguard_perimeter_hold.gd
+
+      - name: Run Fighting Retreat tests
+        run: godot --headless --path . --script tests/test_fighting_retreat.gd
+
+      - name: Run Siege Escort tests
+        run: godot --headless --path . --script tests/test_siege_escort.gd
+
+      - name: Run Double-Front Pressure tests
+        run: godot --headless --path . --script tests/test_double_front_pressure.gd
 
       - name: Run Tactic Manager Foundation tests
         run: godot --headless --path . --script tests/test_tactic_manager.gd
