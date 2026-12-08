@@ -21,7 +21,7 @@ static func is_damaged_gate(structure:Node)->bool:
 # Defenders at a damaged gate with enemies close by and at least one defender fighting.
 func detect(buildings:Array,all_units:Array)->Array:
 	for gate in buildings:
-		if not is_damaged_gate(gate):continue
+		if not is_instance_valid(gate) or not is_damaged_gate(gate):continue
 		var enemies:=0
 		var defenders:Array=[]
 		var engaged:=false
