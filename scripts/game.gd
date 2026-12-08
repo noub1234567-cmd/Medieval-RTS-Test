@@ -18,6 +18,7 @@ const DeepRaidScript := preload("res://scripts/deep_raid.gd")
 const HeavyLancersScript := preload("res://scripts/heavy_lancers.gd")
 const PhalanxScript := preload("res://scripts/unbreakable_phalanx.gd")
 const TowerSupportScript := preload("res://scripts/tower_support.gd")
+const LastStandScript := preload("res://scripts/last_stand.gd")
 const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
 const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
 const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
@@ -50,6 +51,8 @@ var phalanx_button:Button=null
 var phalanx_units:Array=[]
 var tower_support = TowerSupportScript.new()
 var tower_support_timer:=0.0
+var last_stand = LastStandScript.new()
+var last_stand_timer:=0.0
 var deep_raid_check_timer:=0.0
 var pathfinding_queue:Array[Node2D]=[]
 var pathfinding_budget:=2
@@ -1468,6 +1471,19 @@ func process_tower_support(delta:float)->void:
 	for unit in defenders:modifiers_by_unit[unit]=tower_support.defender_modifiers()
 	if tactic_manager.start_tactic_with_requirements("tower_support_defense",definition,0,defenders,float(definition.get("duration",10.0)),modifiers_by_unit):
 		help_label.text="Tower Support: defenders fight under tower cover (+15% damage reduction, +10% attack speed)."
+
+func process_last_stand(delta:float)->void:
+	last_stand_timer-=delta
+	if last_stand_timer>0.0:return
+	last_stand_timer=0.5
+	if tactic_manager.is_tactic_active("last_stand_at_the_gate",0):return
+	var defenders:Array=last_stand.detect(buildings,units)
+	if defenders.is_empty():return
+	var definition:Dictionary=TacticDefinitionsScript.get_definition("last_stand_at_the_gate")
+	var modifiers_by_unit:Dictionary={}
+	for unit in defenders:modifiers_by_unit[unit]=last_stand.modifiers_for(unit)
+	if tactic_manager.start_tactic_with_requirements("last_stand_at_the_gate",definition,0,defenders,float(definition.get("duration",10.0)),modifiers_by_unit):
+		help_label.text="Last Stand: the gate is failing, defenders fight with fury (+30% attack speed, +20% damage reduction)."
 
 func process_phalanx()->void:
 	if phalanx_units.is_empty() or tactic_manager.is_tactic_active("unbreakable_phalanx",0):return
@@ -4335,6 +4351,7 @@ func _process(delta:float) -> void:
 	heavy_lancers.update(units,delta)
 	process_phalanx()
 	process_tower_support(delta)
+	process_last_stand(delta)
 	process_traps(delta)
 	if placing_building and is_instance_valid(building_ghost):update_building_ghost()
 	if worker_training_remaining>0.0:
