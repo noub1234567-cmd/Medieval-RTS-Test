@@ -7,7 +7,7 @@ concurrency:
 on:
   workflow_dispatch:
   push:
-    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation]
+    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation, enemy-ai-parity]
     paths:
       - ".github/workflows/modifier-manager-tests.yml"
       - "scripts/modifier_manager.gd"
@@ -47,6 +47,9 @@ on:
       - "scripts/double_front_pressure.gd"
       - "tests/test_double_front_pressure.gd"
       - "tests/test_tactic_button_layout.gd"
+      - "scripts/player_bot.gd"
+      - "scripts/sanity_monitor.gd"
+      - "tests/test_bot_vs_bot_soak.gd"
       - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
@@ -231,4 +234,14 @@ jobs:
       - name: Run Minimap tests
         run: godot --headless --path . --script tests/test_minimap.gd
 
-# This workflow validates all 16 tactic definitions, Shielded Advance and Pincer Flank formation assembly and battlefield event monitor, the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith integration, General foundation, and explicit soldier role IDs.
+      - name: Run Bot vs Bot soak test
+        run: |
+          godot --headless --path . --fixed-fps 60 --script tests/test_bot_vs_bot_soak.gd 2>&1 | tee /tmp/soak.log
+          code=${PIPESTATUS[0]}
+          if grep -q "SCRIPT ERROR" /tmp/soak.log; then
+            echo "::error::Script errors occurred during the bot-vs-bot soak match"
+            code=1
+          fi
+          exit $code
+
+# This workflow validates all 16 tactic definitions, Shielded Advance and Pincer Flank formation assembly and battlefield event monitor, the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith integration, General foundation, explicit soldier role IDs, and a full self-playing bot-vs-bot soak match that acts as an automated bug detector.
