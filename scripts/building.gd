@@ -569,9 +569,10 @@ func _process(delta:float)->void:
 		parent.add_child(projectile)
 		attack_timer=get_effective_cooldown(attack_cooldown)
 
-# The AI's Guard Towers shoot the player's units like the player's own Guard Tower does.
+# The AI's towers (Guard, Archer, Cannon) shoot the player's units like the player's own towers do;
+# Cannon Towers also bombard the player's buildings with splash damage.
 func process_enemy_tower(delta:float)->void:
-	if building_type!="Guard Tower":return
+	if building_type not in ["Guard Tower","Archer Tower","Cannon Tower"]:return
 	attack_timer=maxf(0.0,attack_timer-delta)
 	if attack_timer>0.0:return
 	var parent:=get_parent()
@@ -584,6 +585,13 @@ func process_enemy_tower(delta:float)->void:
 			if d<nearest:
 				nearest=d
 				target=u
+	if building_type=="Cannon Tower":
+		for player_structure in parent.buildings:
+			if is_instance_valid(player_structure) and player_structure.health>0 and not player_structure.is_terrain_work():
+				var structure_distance:=position.distance_to(player_structure.position)
+				if structure_distance<nearest:
+					nearest=structure_distance
+					target=player_structure
 	if target==null:return
 	var projectile:=Node2D.new()
 	projectile.set_script(ProjectileScript)
@@ -591,8 +599,12 @@ func process_enemy_tower(delta:float)->void:
 	projectile.damage=attack_damage
 	projectile.attacker_team=team
 	projectile.position=position+Vector2(0,-24)
+	if building_type=="Cannon Tower":
+		projectile.speed=300.0
+		projectile.arc_height=70.0
+		projectile.splash_radius=60.0
 	parent.add_child(projectile)
-	attack_timer=attack_cooldown
+	attack_timer=get_effective_cooldown(attack_cooldown)
 
 func process_beacon(delta:float,parent:Node)->void:
 	beacon_cooldown=maxf(0.0,beacon_cooldown-delta)

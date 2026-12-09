@@ -36,8 +36,11 @@ static func ring_cells()->Array:
 	return cells
 
 static func tower_cell(index:int)->Vector2i:
-	var line:=[Vector2i(23,23),Vector2i(23,26),Vector2i(26,23),Vector2i(22,25),Vector2i(25,22)]
+	var line:=[Vector2i(23,23),Vector2i(23,26),Vector2i(26,23),Vector2i(22,25),Vector2i(25,22),Vector2i(21,24)]
 	return line[index%line.size()]
+
+func tower_count(game:Node)->int:
+	return count_type(game,"Guard Tower")+count_type(game,"Archer Tower")+count_type(game,"Cannon Tower")
 
 func count_type(game:Node,type:String,only_complete:bool=false)->int:
 	var count:=0
@@ -60,8 +63,8 @@ func can_afford(game:Node,type:String)->bool:
 
 # Picks a valid spot for the building type; fixed cells for towers, walls and traps.
 func find_spot(game:Node,type:String)->Variant:
-	if type=="Guard Tower":
-		return game.grid_to_screen(tower_cell(count_type(game,type)))
+	if type in ["Guard Tower","Archer Tower","Cannon Tower"]:
+		return game.grid_to_screen(tower_cell(tower_count(game)))
 	if type=="Wall":
 		return game.grid_to_screen(WALL_CELLS[mini(count_type(game,type),WALL_CELLS.size()-1)])
 	if type=="Spike Trap" or type=="Pit Trap":
@@ -110,8 +113,13 @@ func next_building(game:Node,level:int)->String:
 	if level>=1 and count_type(game,"Archery Range")<1:return "Archery Range"
 	if level>=2 and count_type(game,"Stable")<1:return "Stable"
 	if level>=2 and count_type(game,"Quarry")<1:return "Quarry"
-	if level>=1 and count_type(game,"Guard Tower")<mini(level,3):return "Guard Tower"
+	if level>=1 and tower_count(game)<mini(level,5):
+		if count_type(game,"Guard Tower")<1:return "Guard Tower"
+		if level>=2 and count_type(game,"Archer Tower")<2:return "Archer Tower"
+		if level>=4 and count_type(game,"Cannon Tower")<1:return "Cannon Tower"
+		return "Guard Tower"
 	if level>=3 and count_type(game,"Barracks")<2:return "Barracks"
+	if level>=3 and count_type(game,"Siege Workshop")<1:return "Siege Workshop"
 	var settings:Dictionary=DIFFICULTIES[game.enemy_difficulty]
 	if bool(settings["walls"]) and level>=2 and count_type(game,"Wall")<WALL_CELLS.size():return "Wall"
 	var trap_count:=count_type(game,"Spike Trap")+count_type(game,"Pit Trap")
@@ -171,15 +179,22 @@ func economy_step(game:Node)->void:
 
 # --- Military ---
 
-# Candidate soldiers: [SoldierData, producing building type, weight, minimum level].
+# Siege engines cost wood, gold and stone (same prices as the player's Siege Workshop buttons).
+const SIEGE_COSTS:={"battering_ram":{"wood":180,"gold":100,"stone":100},"catapult":{"wood":200,"gold":100,"stone":150}}
+
+# Candidate soldiers: [SoldierData, producing building type, weight, minimum level, army cap].
 func roster(game:Node)->Array:
 	return [
-		[game.SPEARMAN_DATA,"Barracks",3.0,0],
-		[game.LARGE_SHIELD_BEARER_DATA,"Barracks",1.0,2],
-		[game.ARCHER_DATA,"Archery Range",2.0,1],
-		[game.CROSSBOWMAN_DATA,"Archery Range",1.0,3],
-		[game.LIGHT_CAVALRY_DATA,"Stable",1.0,2],
-		[game.HEAVY_CAVALRY_DATA,"Stable",1.0,4]
+		[game.SPEARMAN_DATA,"Barracks",3.0,0,99],
+		[game.LIGHT_INFANTRY_DATA,"Barracks",1.0,0,99],
+		[game.HEAVY_INFANTRY_DATA,"Barracks",1.5,2,99],
+		[game.LARGE_SHIELD_BEARER_DATA,"Barracks",1.0,2,99],
+		[game.ARCHER_DATA,"Archery Range",2.0,1,99],
+		[game.CROSSBOWMAN_DATA,"Archery Range",1.0,3,99],
+		[game.LIGHT_CAVALRY_DATA,"Stable",1.0,2,99],
+		[game.HEAVY_CAVALRY_DATA,"Stable",1.0,4,99],
+		[game.BATTERING_RAM_DATA,"Siege Workshop",0.5,3,2],
+		[game.CATAPULT_DATA,"Siege Workshop",0.4,4,2]
 	]
 
 func count_army_of(game:Node,unit_id:String)->int:
@@ -188,16 +203,28 @@ func count_army_of(game:Node,unit_id:String)->int:
 		if is_instance_valid(u) and u.team==1 and u.health>0 and u.soldier_data!=null and u.soldier_data.unit_id==unit_id:count+=1
 	return count
 
+# Resource cost of one unit: SoldierData food/gold, or the siege table.
+func unit_cost(data:Resource)->Dictionary:
+	if SIEGE_COSTS.has(data.unit_id):return SIEGE_COSTS[data.unit_id]
+	return {"food":data.food_cost,"gold":data.gold_cost}
+
+func can_pay(game:Node,cost:Dictionary)->bool:
+	for key in cost:
+		if int(game.enemy_resources.get(key,0))<int(cost[key]):return false
+	return true
+
 func choose_recruit(game:Node,level:int)->Array:
 	var best:Array=[]
 	var best_score:=INF
 	for entry in roster(game):
 		var data:Resource=entry[0]
 		if level<int(entry[3]) or count_type(game,entry[1],true)==0:continue
-		if game.enemy_resources.food<data.food_cost or game.enemy_resources.gold<data.gold_cost:continue
+		if not can_pay(game,unit_cost(data)):continue
 		if game.enemy_population+data.population_cost>game.enemy_population_cap:continue
+		var owned:=count_army_of(game,data.unit_id)
+		if owned>=int(entry[4]):continue
 		# Keep the army balanced: favour the type that is furthest below its weight.
-		var score:=float(count_army_of(game,data.unit_id))/float(entry[2])
+		var score:=float(owned)/float(entry[2])
 		if score<best_score:
 			best_score=score
 			best=entry
@@ -213,14 +240,14 @@ func recruit(game:Node,level:int)->Node2D:
 			producer=b
 			break
 	if producer==null:return null
-	game.enemy_resources.food-=data.food_cost
-	game.enemy_resources.gold-=data.gold_cost
+	var cost:Dictionary=unit_cost(data)
+	for key in cost:game.enemy_resources[key]=int(game.enemy_resources[key])-int(cost[key])
 	game.enemy_population+=data.population_cost
 	var soldier:Node2D=game.UnitScene.instantiate()
 	game.add_child(soldier)
 	soldier.apply_soldier_data(data)
 	soldier.set_team(1)
-	soldier.position=producer.position+Vector2(randf_range(-30.0,30.0),34.0+randf_range(0.0,14.0))
+	soldier.position=game.find_spawn_position(producer.position)
 	game.units.append(soldier)
 	return soldier
 

@@ -66,13 +66,13 @@ func _initialize()->void:
 		game.enemy_ai.step(game)
 		finish_sites(game)
 	var ai=game.enemy_ai
-	for type in ["Farm","Lumber Mill","Gold Mine","Archery Range","Stable","Guard Tower","House"]:
+	for type in ["Farm","Lumber Mill","Gold Mine","Archery Range","Stable","Guard Tower","House","Archer Tower","Cannon Tower","Siege Workshop"]:
 		if ai.count_type(game,type)==0:return fail("AI must build "+type)
-	if ai.count_type(game,"Guard Tower")>3:return fail("tower cap")
+	if ai.tower_count(game)>5:return fail("tower cap")
 	var kinds:={}
 	for u in game.units:
 		if is_instance_valid(u) and u.team==1 and u.soldier_data!=null:kinds[u.soldier_data.unit_id]=true
-	if kinds.size()<3:return fail("AI must field a mixed army, got %s" % str(kinds.keys()))
+	if kinds.size()<5:return fail("AI must field a mixed army, got %s" % str(kinds.keys()))
 	if game.enemy_population>game.enemy_population_cap:return fail("population cap respected")
 	if game.enemy_population!=enemy_pop_sum(game):return fail("enemy population accounting %d vs %d" % [game.enemy_population,enemy_pop_sum(game)])
 	# Deaths free population by the unit's real cost (Heavy Cavalry costs 2).
@@ -96,7 +96,19 @@ func _initialize()->void:
 	game.units.append(victim)
 	victim.position=tower.position+Vector2(120,0)
 	await create_timer(1.8).timeout
-	if victim.health>=victim.max_health:return fail("Guard Tower must shoot player units")
+	if is_instance_valid(victim) and victim.health>=victim.max_health:return fail("Guard Tower must shoot player units")
+	# Enemy Archer and Cannon Towers fight too; the Cannon Tower bombards player buildings.
+	var cannon:Node2D=null
+	for b in game.enemy_buildings:
+		if b.building_type=="Cannon Tower":cannon=b
+	if cannon==null:return fail("cannon tower exists")
+	var target_building:Node2D=null
+	for b in game.buildings:
+		if is_instance_valid(b) and b.building_type=="Town Center":target_building=b
+	target_building.position=cannon.position+Vector2(250,0)
+	var hp_before:int=target_building.health
+	await create_timer(6.0).timeout
+	if target_building.health>=hp_before:return fail("Cannon Tower must bombard player buildings")
 	var easy:=await simulate("Easy")
 	var normal:=await simulate("Normal")
 	var hard:=await simulate("Hard")
