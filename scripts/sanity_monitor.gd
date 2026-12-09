@@ -99,7 +99,7 @@ func step(game: Node, sim_time: float) -> Array:
                                                 _stuck_detail_printed = true
                                                 var unit_id := "worker"
                                                 if u.soldier_data != null: unit_id = str(u.soldier_data.unit_id)
-                                                print("STUCK DETAIL: team=%d unit_id=%s pos=%s moving=%s path_pending=%s route_size=%d speed=%.1f sheltered=%s stunned=%.1f" % [u.team, unit_id, pos, u.moving, u.path_pending, u.route.size(), u.speed, u.sheltered, u.stunned_timer])
+                                                print("STUCK DETAIL: team=%d unit_id=%s pos=%s moving=%s path_pending=%s route_size=%d speed=%.1f sheltered=%s stunned=%.1f shelter_pending=%s shelter_tc=%s shelter_cd=%.1f storage=%s upgrade=%s volley=%s target=%s harvest=%s build=%s dest=%s carried=%.1f hp=%.1f" % [u.team, unit_id, pos, u.moving, u.path_pending, u.route.size(), u.speed, u.sheltered, u.stunned_timer, u.shelter_pending, u.shelter_tc != null, u.shelter_cooldown, u.storage_target != null, u.upgrade_target_building != null, u.volley_focus_managed, u.target != null, u.harvest_target_node != null, u.build_target_site != null, u.destination, u.carried_amount, u.health])
                         else:
                                 _stuck_sweeps[id] = 0
                         _stuck_pos[id] = pos
