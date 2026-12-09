@@ -80,12 +80,24 @@ func _initialize() -> void:
                                 violations.append(v)
                                 print("VIOLATION @ %.0fs: %s" % [next_sanity, v])
                         next_sanity += SANITY_EVERY
+                        if OS.get_environment("SOAK_TRACE") != "" and sim_time >= 70.0 and sim_time <= 76.0:
+                                for u in game.units:
+                                        if not is_instance_valid(u): continue
+                                        var utype := "worker"
+                                        if u.soldier_data != null: utype = str(u.soldier_data.unit_id)
+                                        var utgt := "none"
+                                        if u.target != null and is_instance_valid(u.target): utgt = "%s@%.0f,%.0f" % [u.target.get_class(), u.target.position.x, u.target.position.y]
+                                        print("U t=%.0f team=%d %s x=%.2f y=%.2f hp=%.1f mov=%s pp=%s tgt=%s dst=%.1f,%.1f route=%d ri=%d cap=%.1f" % [sim_time, u.team, utype, u.position.x, u.position.y, u.health, str(u.moving), str(u.path_pending), utgt, u.destination.x, u.destination.y, u.route.size(), u.route_index, u.speed_cap])
                 if violations.size() >= MAX_VIOLATIONS:
                         result = "sanity violations exceeded the limit (%d) - match aborted" % violations.size()
                         break
                 if sim_time >= next_bot:
                         bot.step(game, BOT_EVERY)
                         next_bot += BOT_EVERY
+                        if OS.get_environment("SOAK_TRACE") != "":
+                                var ps := side_stats(game, PLAYER_TEAM)
+                                var es := side_stats(game, ENEMY_TEAM)
+                                print("TRACE t=%d res=%s pw=%d psol=%d ew=%d esol=%d eb=%d atk=%s" % [int(sim_time), str(game.resources), ps["workers"], ps["soldiers"], es["workers"], es["soldiers"], es["buildings"], str(bot.attacks_launched)])
                 if not alive_side(game, PLAYER_TEAM):
                         result = "enemy wins (player eliminated)"
                         break
