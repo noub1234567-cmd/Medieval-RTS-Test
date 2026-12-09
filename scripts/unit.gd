@@ -407,6 +407,10 @@ func is_working_for_production(site:Node2D)->bool:
 func move_to_formation(p:Vector2,group_id:int)->void:
         move_to(p,false)
         formation_group_id=group_id
+        # Formation discipline (player units): a soldier holding a formation slot
+        # engages only what enters weapon reach and never chases, so enemy presence
+        # can no longer tear the ranks apart while they march or after they settle.
+        formation_hold=team==0
 
 func is_same_formation_unit(other:Node)->bool:
         return is_instance_valid(other) and formation_group_id>=0 and int(other.get("formation_group_id"))==formation_group_id
@@ -416,6 +420,7 @@ func move_to(p:Vector2,snap_to_cell:bool=true)->void:
         if manual_order_parent!=null and manual_order_parent.has_method("notify_volley_focus_manual_order"):
                 manual_order_parent.notify_volley_focus_manual_order(self)
         formation_group_id=-1
+        formation_hold=false
         auto_engaged=false
         hold_position=false
         speed_cap=0.0
@@ -611,8 +616,12 @@ func upgrade_target(site:Node2D)->bool:
         set_route(destination)
         return true
 
-func attack_target(enemy:Node2D)->void:
+func attack_target(enemy:Node2D,release_formation:=true)->void:
         auto_engaged=false
+        # An explicit attack command releases formation discipline (the unit may
+        # chase); the automatic in-reach engagement keeps the soldier on its slot.
+        if release_formation:
+                formation_hold=false
         # A unit holding position only fights what is already within weapon reach.
         if hold_position and is_instance_valid(enemy) and position.distance_to(enemy.position)>attack_range:return
         speed_cap=0.0
@@ -641,6 +650,10 @@ func attack_target(enemy:Node2D)->void:
 
 var auto_engaged:=false
 var hold_position:=false
+# Set by move_to_formation for player units: keep the assigned formation slot,
+# attack only within weapon reach (like hold_position), never chase. Cleared by
+# any manual move_to or an explicit attack_target order.
+var formation_hold:=false
 var speed_cap:=0.0
 var auto_origin:=Vector2.ZERO
 const AUTO_ATTACK_EXCLUDED:=["medic","siege_tower","battering_ram","scout"]
@@ -667,8 +680,9 @@ func auto_acquire_enemy()->void:
                 return_from_auto_engagement()
                 return
         if target!=null or not can_auto_attack():return
+        var disciplined:=hold_position or formation_hold
         var closest:Node2D=null
-        var nearest:=attack_range if hold_position else detection_range
+        var nearest:=attack_range if disciplined else detection_range
         for candidate in parent.units:
                 if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and not candidate.sheltered:
                         var d:=position.distance_to(candidate.position)
@@ -677,8 +691,8 @@ func auto_acquire_enemy()->void:
                                 closest=candidate
         if closest==null:return
         var origin:=position
-        attack_target(closest)
-        auto_engaged=not hold_position
+        attack_target(closest,false)
+        auto_engaged=not disciplined
         auto_origin=origin
 
 func acquire_player_target()->void:
@@ -1014,7 +1028,7 @@ func _process(delta:float)->void:
                 if not is_instance_valid(target) or target.health<=0:target=null
                 else:
                         var d=target.position-position
-                        if hold_position and d.length()>attack_range:
+                        if (hold_position or formation_hold) and d.length()>attack_range:
                                 target=null
                         elif d.length()>attack_range:
                                 var parent=get_parent()
@@ -1047,7 +1061,7 @@ func _process(delta:float)->void:
                                                 tactical_parent.call("notify_tactical_attack_hit",self,target)
                                         target.take_damage(melee_damage)
                                 attack_timer=attack_cooldown
-                                if is_instance_valid(target) and target.health>0 and target.has_method("attack_target") and target.team!=team:target.attack_target(self)
+                                if is_instance_valid(target) and target.health>0 and target.has_method("attack_target") and target.team!=team:target.attack_target(self,false)
         if moving and target==null:
                 var parent=get_parent()
                 if parent!=null:move_along_route(delta,parent,storage_target)
