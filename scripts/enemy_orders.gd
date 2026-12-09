@@ -32,6 +32,10 @@ const WING_OFFSET := 150.0
 
 var decision_timer := 0.0
 var clock := 0.0
+const GROUP_STALL_SECONDS := 8.0
+const GROUP_STALL_DISTANCE := 6.0
+var group_stall_pos := {}
+var group_stall_time := {}
 var cooldown_until := {}
 var phalanx_units: Array = []
 var retreat_shields: Array = []
@@ -55,6 +59,7 @@ func process(game: Node, delta: float) -> void:
 	_process_bait(game, delta)
 	_process_vanguard(game, delta)
 	_process_escort(game, delta)
+	_release_stalled_orders(delta)
 	_release_finished(game)
 	decision_timer -= delta
 	if decision_timer > 0.0:
@@ -65,6 +70,52 @@ func process(game: Node, delta: float) -> void:
 	_volley_step(game)
 	_pincer_step(game)
 	_bait_step(game)
+
+
+# A blocked formation is a failed formation: when a long-running order keeps units
+# 'moving' with no target, no task and no progress for a while, release them before
+# the sanity monitor would flag them as stuck. Actively fighting groups (units with
+# a target or standing still on purpose) are never touched.
+func _release_stalled_orders(delta: float) -> void:
+	if not volley.is_empty() and _stall_check("volley", volley.get("participants", []), delta):
+		_finish_volley(true)
+	if not advance.is_empty() and _stall_check("advance", advance.get("participants", []), delta):
+		_finish_advance(true)
+	if not pincer.is_empty() and _stall_check("pincer", pincer.get("participants", []), delta):
+		_end_pincer(true)
+	if not bait.is_empty() and _stall_check("bait", bait.get("bait", []) + bait.get("hammer", []), delta):
+		_finish_bait(false)
+	if not vanguard.is_empty() and str(vanguard.get("phase", "")) == "gathering" \
+				and _stall_check("vanguard", vanguard.get("units", []), delta):
+		_finish_vanguard()
+	if not escort.is_empty() and _stall_check("escort", escort.get("escorts", []), delta):
+		_finish_escort()
+
+
+func _stall_check(key: String, units: Array, delta: float) -> bool:
+	var stuck: Array = []
+	for unit in units:
+		if not _alive(unit):
+			continue
+		if bool(unit.get("moving")) and not bool(unit.get("path_pending")) and unit.get("target") == null \
+					and unit.get("harvest_target_node") == null and unit.get("build_target_site") == null:
+			stuck.append(unit)
+	if stuck.is_empty():
+		group_stall_pos.erase(key)
+		group_stall_time.erase(key)
+		return false
+	var centroid := Vector2.ZERO
+	for unit in stuck:
+		centroid += unit.position
+	centroid /= float(stuck.size())
+	var last: Variant = group_stall_pos.get(key)
+	if last == null or (last as Vector2).distance_to(centroid) > GROUP_STALL_DISTANCE:
+		group_stall_pos[key] = centroid
+		group_stall_time[key] = 0.0
+		return false
+	var stalled: float = float(group_stall_time.get(key, 0.0)) + delta
+	group_stall_time[key] = stalled
+	return stalled >= GROUP_STALL_SECONDS
 
 
 func _ready_for(key: String) -> bool:

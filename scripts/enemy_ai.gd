@@ -120,7 +120,10 @@ func next_building(game:Node,level:int)->String:
 		if level>=4 and count_type(game,"Cannon Tower")<1:return "Cannon Tower"
 		return "Guard Tower"
 	if level>=3 and count_type(game,"Barracks")<2:return "Barracks"
+	if level>=3 and count_type(game,"Generals Hall")<1:return "Generals Hall"
 	if level>=3 and count_type(game,"Siege Workshop")<1:return "Siege Workshop"
+	if level>=3 and count_type(game,"Healing Center")<1:return "Healing Center"
+	if level>=4 and count_type(game,"Keep")<1:return "Keep"
 	var settings:Dictionary=DIFFICULTIES[game.enemy_difficulty]
 	if bool(settings["walls"]) and level>=2 and count_type(game,"Wall")<WALL_CELLS.size():return "Wall"
 	var trap_count:=count_type(game,"Spike Trap")+count_type(game,"Pit Trap")
@@ -191,7 +194,7 @@ func blacksmith_step(game:Node)->void:
 # --- Military ---
 
 # Siege engines cost wood, gold and stone (same prices as the player's Siege Workshop buttons).
-const SIEGE_COSTS:={"battering_ram":{"wood":180,"gold":100,"stone":100},"catapult":{"wood":200,"gold":100,"stone":150}}
+const SIEGE_COSTS:={"battering_ram":{"wood":180,"gold":100,"stone":100},"catapult":{"wood":200,"gold":100,"stone":150},"siege_tower":{"wood":250,"gold":150,"stone":200}}
 
 # Candidate soldiers: [SoldierData, producing building type, weight, minimum level, army cap].
 func roster(game:Node)->Array:
@@ -205,7 +208,11 @@ func roster(game:Node)->Array:
 		[game.LIGHT_CAVALRY_DATA,"Stable",1.0,2,99],
 		[game.HEAVY_CAVALRY_DATA,"Stable",1.0,4,99],
 		[game.BATTERING_RAM_DATA,"Siege Workshop",0.5,3,2],
-		[game.CATAPULT_DATA,"Siege Workshop",0.4,4,2]
+		[game.CATAPULT_DATA,"Siege Workshop",0.4,4,2],
+		# The same support and transport units the player can train.
+		[game.SCOUT_DATA,"Town Center",0.3,0,2],
+		[game.MEDIC_DATA,"Healing Center",0.6,3,3],
+		[game.SIEGE_TOWER_DATA,"Siege Workshop",0.3,4,1]
 	]
 
 func count_army_of(game:Node,unit_id:String)->int:
@@ -213,6 +220,13 @@ func count_army_of(game:Node,unit_id:String)->int:
 	for u in game.units:
 		if is_instance_valid(u) and u.team==1 and u.health>0 and u.soldier_data!=null and u.soldier_data.unit_id==unit_id:count+=1
 	return count
+
+# Highest completed Healing Center upgrade level (the player needs Level 2 for medics).
+func healing_center_level(game:Node)->int:
+	var level:=0
+	for b in game.enemy_buildings:
+		if is_instance_valid(b) and b.health>0 and b.is_complete and b.building_type=="Healing Center":level=maxi(level,int(b.building_upgrade_level))
+	return level
 
 # Resource cost of one unit: SoldierData food/gold, or the siege table.
 func unit_cost(data:Resource)->Dictionary:
@@ -234,8 +248,13 @@ func choose_recruit(game:Node,level:int)->Array:
 		if game.enemy_population+data.population_cost>game.enemy_population_cap:continue
 		var owned:=count_army_of(game,data.unit_id)
 		if owned>=int(entry[4]):continue
+		# The medic needs a Level 2 Healing Center, exactly like the player's requirement.
+		if data.unit_id=="medic" and healing_center_level(game)<2:continue
 		# Keep the army balanced: favour the type that is furthest below its weight.
 		var score:=float(owned)/float(entry[2])
+		# Scarce special units (scout, medic, siege tower) train before the growing
+		# army fills the population cap — without this they would almost never appear.
+		if int(entry[4])<=3:score-=0.5
 		if score<best_score:
 			best_score=score
 			best=entry
@@ -276,6 +295,30 @@ func step(game:Node)->void:
 	economy_step(game)
 	if tick_count%STRATEGY_EVERY_TICKS==0:strategy_step(game)
 	if tick_count%(STRATEGY_EVERY_TICKS*2)==0:blacksmith_step(game)
+	if tick_count%(STRATEGY_EVERY_TICKS*2)==0:generals_step(game)
+	if tick_count%(STRATEGY_EVERY_TICKS*2)==1:upgrades_step(game)
+
+# Generals: the AI recruits from its own pool like the player does, one living general at a time.
+func generals_step(game:Node)->void:
+	if count_type(game,"Generals Hall",true)==0:return
+	for u in game.units:
+		if is_instance_valid(u) and u.team==1 and u.health>0 and u.is_general:return
+	var general_id:String=game.best_enemy_general()
+	if general_id!="":game.recruit_enemy_general(general_id)
+
+# Building upgrades mirror the player's path: Town Center Level 2 first, then Blacksmith
+# and Healing Center (the latter unlocks tier-2 smith purchases and medics).
+func upgrades_step(game:Node)->void:
+	for type in ["Town Center","Blacksmith","Healing Center"]:
+		var structure:Node2D=null
+		for b in game.enemy_buildings:
+			if is_instance_valid(b) and b.health>0 and b.is_complete and b.building_type==type:
+				structure=b
+				break
+		if structure==null:continue
+		var level:int=int(structure.town_center_level) if type=="Town Center" else int(structure.building_upgrade_level)
+		if level>=2:continue
+		if game.upgrade_enemy_building(structure):return
 
 func strategy_step(game:Node)->void:
 	var level:int=game.enemy_attack_level

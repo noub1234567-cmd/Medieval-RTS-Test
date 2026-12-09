@@ -51,6 +51,8 @@ const TERRAIN_CHUNK_SIZE := 8
 
 var units: Array[Node2D] = []
 var general_manager = GeneralManagerScript.new()
+# The AI owns its own general pool so both sides can recruit the same 8 generals.
+var enemy_general_manager = GeneralManagerScript.new()
 var tactic_manager = TacticManagerScript.new()
 var breach_storm = BreachStormScript.new()
 var deep_raid = DeepRaidScript.new()
@@ -228,6 +230,9 @@ var enemy_attack_cooldown := 35.0
 var enemy_attack_level := 0
 var enemy_attack_group: Array[Node2D] = []
 var enemy_attack_active := false
+# The building the current enemy wave is marching on; siege towers unload infantry beside it.
+var enemy_wave_target: Node2D = null
+var enemy_tower_order_cooldown := 0.0
 var enemy_enabled := true
 var enemy_difficulty:="Normal"
 var player_auto_attack:=true
@@ -306,8 +311,13 @@ func _ready() -> void:
 func register_general_definitions()->void:
         for path in GENERAL_DATA_PATHS:
                 var data:Resource=load(path)
-                if data==null or not general_manager.register_general(data):
-                        push_error("Failed to register general definition: "+path)
+                if data==null:
+                        push_error("Failed to load general definition: "+path)
+                        continue
+                if not general_manager.register_general(data):
+                        push_error("Failed to register player general definition: "+path)
+                if not enemy_general_manager.register_general(data):
+                        push_error("Failed to register enemy general definition: "+path)
 
 func build_terrain() -> void:
         # Terrain is drawn in chunks so off-screen parts are skipped by the renderer.
@@ -2252,7 +2262,12 @@ func begin_siege_tower_unload()->void:
         help_label.text="Tap a landing point across an enemy wall (within 260). Press Escape to cancel."
 
 func siege_tower_crosses_enemy_wall(start_pos:Vector2,end_pos:Vector2)->bool:
-        for structure in enemy_buildings:
+        return siege_tower_crosses_wall_of_team(start_pos,end_pos,1)
+
+# defender_team = the side whose walls/gates must be crossed (1 for the player, 0 for the AI).
+func siege_tower_crosses_wall_of_team(start_pos:Vector2,end_pos:Vector2,defender_team:int)->bool:
+        var structures:Array=enemy_buildings if defender_team==1 else buildings
+        for structure in structures:
                 if not is_instance_valid(structure) or structure.health<=0:continue
                 if structure.building_type!="Wall" and not structure.is_gate:continue
                 if structure.is_gate and structure.gate_is_open:continue
@@ -2272,6 +2287,18 @@ func unload_siege_tower_at(landing_pos:Vector2)->void:
         if not siege_tower_crosses_enemy_wall(tower.position,landing_pos):
                 help_label.text="Choose a landing point on the other side of an enemy wall or closed gate."
                 return
+        unload_siege_tower_passengers_for_team(tower,landing_pos,1)
+        siege_tower_unload_mode=false
+        active_siege_tower=null
+        help_label.text="Unloaded %d soldier(s) beyond the wall. %d remain aboard." % [_last_siege_unload_count,tower.transported_units.size()]
+        refresh_siege_tower_buttons()
+        update_status()
+
+var _last_siege_unload_count:=0
+
+# Shared unload mechanics for both teams; the AI drops infantry behind the player's wall.
+func unload_siege_tower_passengers_for_team(tower:Node2D,landing_pos:Vector2,defender_team:int)->int:
+        if not is_instance_valid(tower) or tower.health<=0:return 0
         var offsets:Array[Vector2]=[Vector2(42,0),Vector2(-42,0),Vector2(0,42),Vector2(0,-42),Vector2(30,30),Vector2(-30,-30),Vector2(30,-30),Vector2(-30,30)]
         var unloaded:=0
         for passenger in tower.transported_units.duplicate():
@@ -2295,11 +2322,54 @@ func unload_siege_tower_at(landing_pos:Vector2)->void:
                         tower.transported_units.erase(passenger)
                         unloaded+=1
                         break
-        siege_tower_unload_mode=false
-        active_siege_tower=null
-        help_label.text="Unloaded %d soldier(s) beyond the wall. %d remain aboard." % [unloaded,tower.transported_units.size()]
-        refresh_siege_tower_buttons()
-        update_status()
+        _last_siege_unload_count=unloaded
+        return unloaded
+
+# AI mirror of load_selected_soldiers_into_siege_tower: boards nearby team-1 infantry.
+func load_enemy_soldiers_into_siege_tower(tower:Node2D)->int:
+        if not is_instance_valid(tower) or tower.health<=0 or tower.team!=1:return 0
+        var loaded:=0
+        for unit in units:
+                if not is_instance_valid(unit) or unit.team!=1 or unit.health<=0 or unit.soldier_data==null:continue
+                if unit.sheltered or unit.shelter_pending or unit.position.distance_to(tower.position)>80.0:continue
+                if not unit.soldier_data.role_ids.has("infantry"):continue
+                if tower.transported_units.size()>=SIEGE_TOWER_CAPACITY:break
+                unit.clear_production_assignment()
+                if unit.has_method("set_shield_wall_active") and unit.shield_wall_active:unit.set_shield_wall_active(false)
+                unit.target=null
+                unit.harvest_target_node=null
+                unit.resume_harvest_node=null
+                unit.storage_target=null
+                unit.build_target_site=null
+                unit.upgrade_target_building=null
+                unit.moving=false
+                unit.path_pending=false
+                unit.route=PackedVector2Array()
+                unit.route_index=0
+                unit.sheltered=true
+                unit.shelter_pending=false
+                unit.shelter_tc=tower
+                unit.visible=false
+                tower.transported_units.append(unit)
+                loaded+=1
+        return loaded
+
+# Drops the tower's infantry beyond the player's wall line, marching toward the wave target.
+func enemy_siege_tower_unload_step(tower:Node2D,target_pos:Vector2)->int:
+        if not is_instance_valid(tower) or tower.health<=0 or tower.transported_units.is_empty():return 0
+        if tower.position.distance_to(target_pos)>SIEGE_TOWER_MAX_UNLOAD_DISTANCE:return 0
+        var direction:Vector2=(target_pos-tower.position).normalized()
+        for dist in [220.0,180.0,140.0,100.0]:
+                var landing:Vector2=tower.position+direction*dist
+                if not is_position_inside_map(landing):continue
+                if not siege_tower_crosses_wall_of_team(tower.position,landing,0):continue
+                var passengers:Array=tower.transported_units.duplicate()
+                var unloaded:=unload_siege_tower_passengers_for_team(tower,landing,0)
+                for passenger in passengers:
+                        if is_instance_valid(passenger) and is_instance_valid(enemy_wave_target):
+                                passenger.attack_target(enemy_wave_target)
+                return unloaded
+        return 0
 
 func release_siege_tower_passengers(tower:Node2D)->void:
         if not is_instance_valid(tower) or tower.transported_units.is_empty():return
@@ -3261,6 +3331,57 @@ func recruit_general(general_id:String,hall:Node2D)->void:
         if is_instance_valid(hall):
                 selected_building=hall
                 open_building_action_window()
+
+# AI mirror of recruit_general: the enemy recruits from its own pool, paying the same
+# 1 population and the same free-of-resources rule used for the player during testing.
+func recruit_enemy_general(general_id:String)->Node2D:
+        var hall:Node2D=null
+        for b in enemy_buildings:
+                if is_instance_valid(b) and b.health>0 and b.is_complete and b.building_type=="Generals Hall":
+                        hall=b
+                        break
+        if hall==null:return null
+        var data:Resource=enemy_general_manager.get_general(general_id)
+        if data==null or enemy_general_manager.get_general_state(general_id)!=GeneralManagerScript.STATE_AVAILABLE:
+                return null
+        if enemy_population+int(data.population_cost)>enemy_population_cap:
+                return null
+        if not enemy_general_manager.recruit_general(general_id):
+                return null
+        var general:Node2D=UnitScene.instantiate()
+        add_child(general)
+        general.set_team(1)
+        if not general.apply_general_data(data):
+                general.queue_free()
+                enemy_general_manager.mark_general_dead(general_id)
+                return null
+        general.position=find_spawn_position(hall.position)
+        units.append(general)
+        enemy_population+=int(data.population_cost)
+        update_status()
+        return general
+
+# Picks the general whose commanded/mastered units best match the current army.
+func best_enemy_general()->String:
+        var army_ids:Dictionary={}
+        for u in units:
+                if is_instance_valid(u) and u.team==1 and u.health>0 and u.soldier_data!=null:
+                        army_ids[u.soldier_data.unit_id]=true
+        var best_id:=""
+        var best_score:=-1
+        for general_id in enemy_general_manager.get_available_general_ids():
+                var data:Resource=enemy_general_manager.get_general(general_id)
+                if data==null:continue
+                var score:int=0
+                for unit_id in data.command_unit_ids:
+                        if army_ids.has(unit_id):score+=2
+                for unit_id in data.mastery_unit_ids:
+                        if army_ids.has(unit_id):score+=1
+                if score>best_score:
+                        best_score=score
+                        best_id=general_id
+        if best_id=="":return ""
+        return best_id
 
 func populate_generals_hall(hall:Node2D,container:VBoxContainer)->void:
         var note:=Label.new()
@@ -4459,6 +4580,42 @@ func player_unit_died(unit:Node2D)->void:
 func enemy_unit_died(unit:Node2D)->void:
         if unit!=null and unit.team==1:
                 enemy_population=max(0,enemy_population-maxi(1,unit.population_cost))
+                if unit.is_general and unit.general_data!=null:
+                        enemy_general_manager.mark_general_dead(unit.general_data.general_id)
+
+# AI mirror of the player's upgrade path: the Town Center upgrade costs the same 200/150/100,
+# every other building the same 120/80/60, and no other building may be upgraded before the
+# enemy Town Center is Level 2 (same rule as find_town_center_level()>=2 for the player).
+func enemy_town_center_level()->int:
+        for b in enemy_buildings:
+                if is_instance_valid(b) and b.health>0 and b.building_type=="Town Center":return int(b.town_center_level)
+        return 1
+
+func upgrade_enemy_building(structure:Node2D)->bool:
+        if not is_instance_valid(structure) or structure.health<=0 or not structure.is_complete or structure.is_upgrading:return false
+        var cost:Dictionary={"wood":200,"gold":150,"stone":100} if structure.building_type=="Town Center" else {"wood":120,"gold":80,"stone":60}
+        if structure.building_type!="Town Center" and enemy_town_center_level()<2:return false
+        if structure.building_type=="Town Center" and int(structure.town_center_level)>=2:return false
+        if structure.building_type!="Town Center" and structure.building_upgrade_level>=2:return false
+        for key in cost:
+                if int(enemy_resources.get(key,0))<int(cost[key]):return false
+        var worker:Node2D=null
+        var nearest:=INF
+        for w in units:
+                if is_worker_idle(w) and w.team==1:
+                        var d=w.position.distance_to(structure.position)
+                        if d<nearest:
+                                nearest=d
+                                worker=w
+        if worker==null:return false
+        for key in cost:enemy_resources[key]=int(enemy_resources[key])-int(cost[key])
+        if structure.building_type=="Town Center":structure.begin_upgrade()
+        else:structure.begin_building_upgrade()
+        if not worker.upgrade_target(structure):
+                structure.cancel_upgrade()
+                for key in cost:enemy_resources[key]=int(enemy_resources[key])+int(cost[key])
+                return false
+        return true
 
 func enemy_building_destroyed(b:Node2D)->void:
         if not is_instance_valid(b) or b.team!=1 or not b.is_complete:return
@@ -4935,32 +5092,66 @@ func begin_enemy_attack() -> void:
         var squad:Array[Node2D]=[]
         for u in units:
                 if is_instance_valid(u) and u.team==1 and u.health>0 and u.soldier_data!=null:
+                        # Medics heal the defenders at home and scouts do not fight: neither joins a wave
+                        # (the player's own auto-attack excludes the same unit IDs).
+                        if u.soldier_data.unit_id in ["medic","scout"]:continue
                         squad.append(u)
         var required:int=EnemyAIScript.squad_size_for(enemy_attack_level,enemy_difficulty)
         if squad.size()<required: return
+        # The AI loads its siege tower with infantry before marching (mirror of the player's Load button).
+        var tower:Node2D=null
+        for u in squad:
+                if is_instance_valid(u) and u.soldier_data.unit_id=="siege_tower":
+                        tower=u
+                        break
+        if tower!=null:
+                var boarded:=load_enemy_soldiers_into_siege_tower(tower)
+                if boarded>0:
+                        # Passengers ride inside the tower: they leave the visible squad.
+                        for passenger in tower.transported_units:
+                                if is_instance_valid(passenger):squad.erase(passenger)
         enemy_attack_group=squad
         enemy_attack_active=true
         enemy_attack_losses=0
         # Muster at the enemy barracks before advancing as a group.
         var muster=grid_to_screen(Vector2i(26,28))
         for i in range(squad.size()): squad[i].move_to(muster+Vector2((i%3)*22,(i/3)*20))
+        if tower!=null and is_instance_valid(tower):tower.move_to(muster)
         await get_tree().create_timer(3.0).timeout
         if not is_inside_tree() or not enemy_attack_active: return
         var target_structure:Node2D=EnemyAIScript.pick_attack_target(self)
+        enemy_wave_target=target_structure
         if target_structure!=null:
                 # Shield bearers and ranged units advance together in a Shielded Advance formation first.
                 var advance_core:Array=enemy_orders.begin_wave(self,enemy_attack_group,target_structure)
                 for soldier in enemy_attack_group:
                         if advance_core.has(soldier):continue
                         if is_instance_valid(soldier) and soldier.health>0: soldier.attack_target(target_structure)
+                if tower!=null and is_instance_valid(tower) and tower.health>0:
+                        tower.attack_target(target_structure)
         else:
+                enemy_wave_target=null
                 var fallback=grid_to_screen(Vector2i(12,12))
                 for i in range(enemy_attack_group.size()):
                         var soldier=enemy_attack_group[i]
                         if is_instance_valid(soldier) and soldier.health>0: soldier.move_to(fallback+Vector2((i%3)*24,(i/3)*24))
+                if tower!=null and is_instance_valid(tower) and tower.health>0:
+                        tower.move_to(fallback)
 
 func monitor_enemy_attack() -> void:
         if not enemy_enabled:return
+        # Marching siege towers drop their infantry behind the player's wall once they get close.
+        # Path orders are refreshed twice a second, not every frame.
+        enemy_tower_order_cooldown-=get_process_delta_time()
+        if enemy_tower_order_cooldown<=0.0:
+                enemy_tower_order_cooldown=0.5
+                for soldier in enemy_attack_group:
+                        if not is_instance_valid(soldier) or soldier.health<=0 or soldier.soldier_data==null:continue
+                        if soldier.soldier_data.unit_id!="siege_tower":continue
+                        if is_instance_valid(enemy_wave_target) and enemy_wave_target.health>0:
+                                soldier.destination=enemy_wave_target.position
+                                soldier.set_route(enemy_wave_target.position)
+                                enemy_siege_tower_unload_step(soldier,enemy_wave_target.position)
         var living:=0
         for soldier in enemy_attack_group:
                 if is_instance_valid(soldier) and soldier.health>0: living+=1
