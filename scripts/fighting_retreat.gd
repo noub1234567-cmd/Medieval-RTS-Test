@@ -21,22 +21,22 @@ static func is_shield(unit:Variant)->bool:
 	return data!=null and str(data.get("unit_id"))==SHIELD_ID
 
 # The group is fighting an enemy directly or has one inside the engage radius.
-static func in_combat(units:Array,all_units:Array)->bool:
+static func in_combat(units:Array,all_units:Array,foe_team:int=1)->bool:
 	for unit in units:
 		var target:Variant=unit.get("target")
-		if target!=null and is_instance_valid(target) and (target is Node2D) and int(target.get("team"))==1:return true
+		if target!=null and is_instance_valid(target) and (target is Node2D) and int(target.get("team"))==foe_team:return true
 	for enemy in all_units:
-		if not is_instance_valid(enemy) or int(enemy.get("team"))!=1 or int(enemy.get("health"))<=0:continue
+		if not is_instance_valid(enemy) or int(enemy.get("team"))!=foe_team or int(enemy.get("health"))<=0:continue
 		if enemy.get("soldier_data")==null:continue
 		for unit in units:
 			if unit.position.distance_to(enemy.position)<=ENGAGE_RADIUS:return true
 	return false
 
 # Living enemies pressing the group from inside the engage radius.
-static func nearby_enemies(units:Array,all_units:Array)->Array:
+static func nearby_enemies(units:Array,all_units:Array,foe_team:int=1)->Array:
 	var enemies:Array=[]
 	for enemy in all_units:
-		if not is_instance_valid(enemy) or int(enemy.get("team"))!=1 or int(enemy.get("health"))<=0:continue
+		if not is_instance_valid(enemy) or int(enemy.get("team"))!=foe_team or int(enemy.get("health"))<=0:continue
 		if enemy.get("soldier_data")==null:continue
 		for unit in units:
 			if unit.position.distance_to(enemy.position)<=ENGAGE_RADIUS:

@@ -8,7 +8,7 @@ const MIN_SLOT_SEPARATION := 32.0
 static func collect_ranged_units(candidates:Array, friendly_team:int)->Array[Node2D]:
 	var result:Array[Node2D]=[]
 	for unit in candidates:
-		if not (unit is Node2D) or not is_instance_valid(unit):continue
+		if not is_instance_valid(unit) or not (unit is Node2D):continue
 		if int(unit.get("team"))!=friendly_team or int(unit.get("health"))<=0:continue
 		var data:Resource=unit.get("soldier_data")
 		if data==null or str(data.get("unit_id")) not in ["archer","crossbowman"]:continue
@@ -22,7 +22,7 @@ static func collect_targets(unit_candidates:Array, building_candidates:Array, fr
 	if radius<=0.0:return result
 	for source in [unit_candidates,building_candidates]:
 		for target in source:
-			if not (target is Node2D) or not is_instance_valid(target):continue
+			if not is_instance_valid(target) or not (target is Node2D):continue
 			if int(target.get("team"))==friendly_team or int(target.get("health"))<=0:continue
 			if target.position.distance_squared_to(center)>radius*radius:continue
 			if result.has(target):continue

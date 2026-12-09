@@ -907,7 +907,7 @@ func _process(delta:float)->void:
         acquire_timer-=delta
         var parent_for_enemy=get_parent()
         var enemy_active=parent_for_enemy!=null and parent_for_enemy.get("enemy_enabled")
-        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0:
+        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0 and not volley_focus_managed:
                 acquire_timer=1.5
                 acquire_player_target()
         elif team==0 and acquire_timer<=0.0 and not volley_focus_managed:

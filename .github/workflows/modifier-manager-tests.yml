@@ -227,6 +227,7 @@ jobs:
 
       - name: Run Enemy Tactics tests
         run: godot --headless --path . --script tests/test_enemy_tactics.gd
+        run: godot --headless --path . --script tests/test_enemy_orders.gd
 
       - name: Run Auto-attack tests
         run: godot --headless --path . --script tests/test_auto_attack.gd

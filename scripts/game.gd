@@ -24,6 +24,7 @@ const AmbushCoverScript := preload("res://scripts/ambush_cover.gd")
 const BaitFlankScript := preload("res://scripts/bait_flank_hammer.gd")
 const VanguardHoldScript := preload("res://scripts/vanguard_perimeter_hold.gd")
 const FightingRetreatScript := preload("res://scripts/fighting_retreat.gd")
+const EnemyOrdersScript := preload("res://scripts/enemy_orders.gd")
 const SiegeEscortScript := preload("res://scripts/siege_escort.gd")
 const DoubleFrontScript := preload("res://scripts/double_front_pressure.gd")
 const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
@@ -1488,6 +1489,7 @@ func make_enemy_lancers()->Variant:
 # The AI uses the same automatic tactics as the player, evaluated for team 1 by mirrored detectors.
 var enemy_detectors:Dictionary={}
 var enemy_tactic_timer:=0.0
+var enemy_orders=EnemyOrdersScript.new()
 
 func enemy_detector(key:String,script:Script)->Variant:
         if not enemy_detectors.has(key):
@@ -1502,6 +1504,7 @@ func start_enemy_tactic(tactic_id:String,candidates:Array,modifiers_by_unit:Dict
         return tactic_manager.start_tactic_with_requirements(tactic_id,definition,1,candidates,float(definition.get("duration",fallback_duration)),modifiers_by_unit)
 
 func process_enemy_tactics(delta:float)->void:
+        enemy_orders.process(self,delta)
         # Siege breach detection tracks per-frame attackers, so it runs every frame.
         var breach=enemy_detector("breach",BreachStormScript)
         for breach_event in breach.update(buildings,units,delta):
@@ -4943,7 +4946,10 @@ func begin_enemy_attack() -> void:
         if not is_inside_tree() or not enemy_attack_active: return
         var target_structure:Node2D=EnemyAIScript.pick_attack_target(self)
         if target_structure!=null:
+                # Shield bearers and ranged units advance together in a Shielded Advance formation first.
+                var advance_core:Array=enemy_orders.begin_shielded_advance(self,enemy_attack_group,target_structure)
                 for soldier in enemy_attack_group:
+                        if advance_core.has(soldier):continue
                         if is_instance_valid(soldier) and soldier.health>0: soldier.attack_target(target_structure)
         else:
                 var fallback=grid_to_screen(Vector2i(12,12))
