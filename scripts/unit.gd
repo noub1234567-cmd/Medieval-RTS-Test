@@ -584,8 +584,7 @@ func upgrade_target(site:Node2D)->bool:
         if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
                 command_parent.notify_wall_batch_manual_order(self)
         clear_production_assignment()
-        # Both teams upgrade their own buildings: the AI pays the same costs as the player.
-        if site==null or not is_instance_valid(site) or team!=site.team or not site.is_upgrading:return false
+        if team!=0 or site==null or not is_instance_valid(site) or not site.is_upgrading:return false
         if upgrade_target_building!=null and is_instance_valid(upgrade_target_building):
                 upgrade_target_building.unregister_upgrade_worker(self)
         target=null
@@ -674,7 +673,7 @@ func auto_acquire_enemy()->void:
         auto_origin=origin
 
 func acquire_player_target()->void:
-        if sheltered or (soldier_data!=null and soldier_data.unit_id in ["medic","scout"]):return
+        if sheltered or (soldier_data!=null and soldier_data.unit_id=="medic"):return
         var parent=get_parent()
         if not parent.has_method("enemy_count"):return
         var closest:Node2D=null
@@ -719,9 +718,6 @@ func update_health_bar()->void:
 var shield_refacing_timer:=0.0
 var terrain_check_timer:=0.0
 var stunned_timer:=0.0
-var stall_watch_timer:=0.0
-var stall_watch_pos:=Vector2.ZERO
-var stall_repathed:=false
 var slow_timer:=0.0
 var slow_factor:=1.0
 var terrain_speed_multiplier:=1.0
@@ -911,7 +907,7 @@ func _process(delta:float)->void:
         acquire_timer-=delta
         var parent_for_enemy=get_parent()
         var enemy_active=parent_for_enemy!=null and parent_for_enemy.get("enemy_enabled")
-        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0 and not volley_focus_managed and formation_group_id<0:
+        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0:
                 acquire_timer=1.5
                 acquire_player_target()
         elif team==0 and acquire_timer<=0.0 and not volley_focus_managed:
@@ -919,45 +915,6 @@ func _process(delta:float)->void:
                 auto_acquire_enemy()
         if auto_engaged and target!=null and position.distance_to(auto_origin)>detection_range*1.6:
                 return_from_auto_engagement()
-        # Unreachable-order watchdog: a unit that is 'moving' but makes no progress is
-        # first re-pathed around obstacles, then — if still stuck — drops its task so the
-        # team logic can re-task it, instead of vibrating against a crowd forever.
-        if moving and not path_pending and target==null and shelter_tc==null and formation_group_id<0 and not volley_focus_managed:
-                if position.distance_to(stall_watch_pos)>8.0:
-                        stall_watch_pos=position
-                        stall_watch_timer=0.0
-                        stall_repathed=false
-                else:
-                        stall_watch_timer+=delta
-                        if not stall_repathed:
-                                if stall_watch_timer>=3.0:
-                                        stall_repathed=true
-                                        stall_watch_timer=0.0
-                                        var stall_dest:Vector2=destination
-                                        if harvest_target_node!=null and is_instance_valid(harvest_target_node):stall_dest=harvest_target_node.position
-                                        elif storage_target!=null and is_instance_valid(storage_target):stall_dest=storage_target.position
-                                        elif build_target_site!=null and is_instance_valid(build_target_site):stall_dest=build_target_site.position
-                                        elif resume_harvest_node!=null and is_instance_valid(resume_harvest_node):stall_dest=resume_harvest_node.position
-                                        set_route(stall_dest)
-                        elif stall_watch_timer>=3.0:
-                                moving=false
-                                path_pending=false
-                                route=PackedVector2Array()
-                                harvest_target_node=null
-                                resume_harvest_node=null
-                                storage_target=null
-                                if build_target_site!=null:
-                                        build_target_site=null
-                                if upgrade_target_building!=null and is_instance_valid(upgrade_target_building):
-                                        upgrade_target_building.unregister_upgrade_worker(self)
-                                        upgrade_target_building=null
-                                clear_production_assignment()
-                                stall_watch_timer=0.0
-                                stall_repathed=false
-        else:
-                stall_watch_pos=position
-                stall_watch_timer=0.0
-                stall_repathed=false
         if not volley_focus_managed and target!=null:
                 if not is_instance_valid(target) or target.health<=0:target=null
                 else:
@@ -1003,7 +960,7 @@ func _process(delta:float)->void:
         resolve_collisions(delta)
 
 func process_field_healing(delta:float)->void:
-        if health<=0:return
+        if team!=0 or health<=0:return
         if is_instance_valid(field_heal_target):
                 if field_heal_target.health>=field_heal_target.max_health or field_heal_target.sheltered or field_heal_target.shelter_pending or position.distance_to(field_heal_target.position)>100.0:
                         if field_heal_target.field_healer==self:field_heal_target.field_healer=null
@@ -1015,8 +972,7 @@ func process_field_healing(delta:float)->void:
                 var nearest:=100.0
                 if parent!=null:
                         for candidate in parent.units:
-                                # Medics heal their own team: team 0 for the player, team 1 for the AI.
-                                if not is_instance_valid(candidate) or candidate==self or candidate.team!=team or candidate.health<=0 or candidate.soldier_data==null:continue
+                                if not is_instance_valid(candidate) or candidate==self or candidate.team!=0 or candidate.health<=0 or candidate.soldier_data==null:continue
                                 if candidate.soldier_data.unit_id in ["medic","catapult","battering_ram","siege_tower"] or candidate.sheltered or candidate.shelter_pending or candidate.health>=candidate.max_health:continue
                                 if is_instance_valid(candidate.field_healer) and candidate.field_healer!=self and candidate.field_healer.health>0:continue
                                 var distance:=position.distance_to(candidate.position)
