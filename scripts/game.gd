@@ -1431,6 +1431,7 @@ func process_pending_pincer_flank(delta:float)->void:
 
 func notify_tactical_attack_hit(attacker:Node,target:Node)->void:
         resolve_heavy_lancer_hit(attacker,target)
+        enemy_orders.on_hit(self,attacker,target)
         if not pending_bait_flank.is_empty():
                 var hammer:Array=bait_flank.hammer_candidates(attacker)
                 if not hammer.is_empty():
@@ -1843,6 +1844,7 @@ func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
         if is_instance_valid(attacker) and ambush_first_strike.has(attacker.get_instance_id()):
                 ambush_first_strike.erase(attacker.get_instance_id())
                 multiplier*=AmbushCoverScript.FIRST_STRIKE_MULTIPLIER
+        multiplier*=enemy_orders.pincer_multiplier(attacker,target)
         if active_pincer_flank.is_empty():return multiplier
         return multiplier*pincer_flank_monitor.get_attack_damage_multiplier(attacker,target)
 
@@ -4947,7 +4949,7 @@ func begin_enemy_attack() -> void:
         var target_structure:Node2D=EnemyAIScript.pick_attack_target(self)
         if target_structure!=null:
                 # Shield bearers and ranged units advance together in a Shielded Advance formation first.
-                var advance_core:Array=enemy_orders.begin_shielded_advance(self,enemy_attack_group,target_structure)
+                var advance_core:Array=enemy_orders.begin_wave(self,enemy_attack_group,target_structure)
                 for soldier in enemy_attack_group:
                         if advance_core.has(soldier):continue
                         if is_instance_valid(soldier) and soldier.health>0: soldier.attack_target(target_structure)

@@ -11,23 +11,23 @@ const FOLLOW_DISTANCE:=110.0
 const SIEGE_SPEED_BONUS:=0.15
 const SIEGE_DAMAGE_REDUCTION:=0.25
 
-static func is_siege_unit(unit:Variant)->bool:
+static func is_siege_unit(unit:Variant,own_team:int=0)->bool:
 	if unit==null or not is_instance_valid(unit):return false
-	if int(unit.get("team"))!=0 or int(unit.get("health"))<=0:return false
+	if int(unit.get("team"))!=own_team or int(unit.get("health"))<=0:return false
 	var data:Variant=unit.get("soldier_data")
 	return data!=null and SIEGE_IDS.has(str(data.get("unit_id")))
 
-static func is_escort_unit(unit:Variant)->bool:
+static func is_escort_unit(unit:Variant,own_team:int=0)->bool:
 	if unit==null or not is_instance_valid(unit):return false
-	if int(unit.get("team"))!=0 or int(unit.get("health"))<=0:return false
+	if int(unit.get("team"))!=own_team or int(unit.get("health"))<=0:return false
 	var data:Variant=unit.get("soldier_data")
 	if data==null:return false
 	return [SPEARMAN_ID,SHIELD_ID].has(str(data.get("unit_id")))
 
 # The siege engine must be advancing toward a hostile unit or building.
-static func has_hostile_target(siege:Node)->bool:
+static func has_hostile_target(siege:Node,foe_team:int=1)->bool:
 	var target:Variant=siege.get("target")
-	return target!=null and is_instance_valid(target) and (target is Node2D) and int(target.get("team"))==1
+	return target!=null and is_instance_valid(target) and (target is Node2D) and int(target.get("team"))==foe_team
 
 # Evenly distributed escort slots on a ring around the siege engine.
 static func escort_slots(escort_count:int)->Array[Vector2]:

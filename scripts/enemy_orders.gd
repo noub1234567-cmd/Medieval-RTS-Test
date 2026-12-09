@@ -10,6 +10,12 @@ const VolleyFocusFormationScript := preload("res://scripts/volley_focus_formatio
 const ShieldedAdvanceFormationScript := preload("res://scripts/shielded_advance_formation.gd")
 const TacticDefinitionsScript := preload("res://scripts/tactic_definitions.gd")
 const ProjectileScript := preload("res://scripts/projectile.gd")
+const PincerFlankFormationScript := preload("res://scripts/pincer_flank_formation.gd")
+const PincerFlankMonitorScript := preload("res://scripts/pincer_flank_monitor.gd")
+const BaitFlankScript := preload("res://scripts/bait_flank_hammer.gd")
+const VanguardHoldScript := preload("res://scripts/vanguard_perimeter_hold.gd")
+const SiegeEscortScript := preload("res://scripts/siege_escort.gd")
+const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
 
 const TEAM := 1
 const FOE := 0
@@ -21,6 +27,8 @@ const VOLLEY_MIN_RANGE := 300.0
 const VOLLEY_MAX_RANGE := 950.0
 const ADVANCE_STAGING_DISTANCE := 320.0
 const ADVANCE_TIMEOUT := 30.0
+# Lateral distance of the cavalry wings from the target.
+const WING_OFFSET := 150.0
 
 var decision_timer := 0.0
 var clock := 0.0
@@ -31,12 +39,22 @@ var retreat_archers: Array = []
 var saved_targets := {}
 var volley: Dictionary = {}
 var advance: Dictionary = {}
+var pincer: Dictionary = {}
+var pincer_monitor = PincerFlankMonitorScript.new()
+var bait: Dictionary = {}
+var vanguard: Dictionary = {}
+var escort: Dictionary = {}
+var wave_counter := 0
 
 
 func process(game: Node, delta: float) -> void:
 	clock += delta
 	_process_volley(game, delta)
 	_process_advance(game, delta)
+	_process_pincer(game, delta)
+	_process_bait(game, delta)
+	_process_vanguard(game, delta)
+	_process_escort(game, delta)
 	_release_finished(game)
 	decision_timer -= delta
 	if decision_timer > 0.0:
@@ -45,6 +63,8 @@ func process(game: Node, delta: float) -> void:
 	_phalanx_step(game)
 	_retreat_step(game)
 	_volley_step(game)
+	_pincer_step(game)
+	_bait_step(game)
 
 
 func _ready_for(key: String) -> bool:
@@ -312,7 +332,7 @@ func begin_shielded_advance(game: Node, squad: Array, target_structure: Node2D) 
 	if not advance.is_empty() or game.tactic_manager.is_tactic_active("shielded_advance", TEAM) or not is_instance_valid(target_structure):
 		return []
 	for unit in squad:
-		if not is_instance_valid(unit) or int(unit.get("health")) <= 0 or unit.get("soldier_data") == null:
+		if not is_instance_valid(unit) or int(unit.get("health")) <= 0 or unit.get("soldier_data") == null or _in_order(unit):
 			continue
 		var unit_id: String = str(unit.soldier_data.unit_id)
 		if unit_id == "large_shield_bearer":
@@ -404,3 +424,465 @@ func _release_finished(game: Node) -> void:
 			_restore_target(unit)
 		retreat_shields = []
 		retreat_archers = []
+
+
+# ---------------------------------------------------------------- helpers
+
+func _uid(unit: Variant) -> String:
+	if unit == null or not is_instance_valid(unit):
+		return ""
+	var data: Variant = unit.get("soldier_data")
+	return "" if data == null else str(data.get("unit_id"))
+
+
+func _alive(unit: Variant) -> bool:
+	return unit != null and is_instance_valid(unit) and int(unit.get("health")) > 0
+
+
+# True while a unit belongs to any long-running order, so two orders never fight over it.
+func _in_order(unit: Variant) -> bool:
+	for group in [advance.get("participants", []), pincer.get("participants", []), bait.get("bait", []), bait.get("hammer", []), vanguard.get("units", []), escort.get("units", []), phalanx_units, retreat_shields, retreat_archers, volley.get("participants", [])]:
+		if group.has(unit):
+			return true
+	return false
+
+
+func _free_units(game: Node, ids: Array) -> Array:
+	var result: Array = []
+	for unit in game.units:
+		if _alive(unit) and int(unit.get("team")) == TEAM and ids.has(_uid(unit)) and not _in_order(unit):
+			result.append(unit)
+	return result
+
+
+func _nearest(from: Vector2, candidates: Array) -> Node2D:
+	var best: Node2D = null
+	var best_distance := INF
+	for candidate in candidates:
+		var distance: float = candidate.position.distance_to(from)
+		if distance < best_distance:
+			best_distance = distance
+			best = candidate
+	return best
+
+
+func _centroid(units: Array) -> Vector2:
+	var center := Vector2.ZERO
+	for unit in units:
+		center += unit.position
+	return center / float(maxi(1, units.size()))
+
+
+# ---------------------------------------------------------------- attack-wave hand-off
+
+# Called when an attack wave leaves the base. Returns the units that were taken by an
+# order (Siege Escort, Vanguard Hold or Shielded Advance); everyone else attacks directly.
+func begin_wave(game: Node, squad: Array, target_structure: Node2D) -> Array:
+	var claimed: Array = []
+	if not is_instance_valid(target_structure):
+		return claimed
+	wave_counter += 1
+	claimed.append_array(_begin_escort(game, squad, target_structure))
+	var rest: Array = []
+	for unit in squad:
+		if not claimed.has(unit):
+			rest.append(unit)
+	if wave_counter % 2 == 0:
+		var held: Array = _begin_vanguard(game, rest, target_structure)
+		if held.is_empty():
+			held = begin_shielded_advance(game, rest, target_structure)
+		claimed.append_array(held)
+	else:
+		var moved: Array = begin_shielded_advance(game, rest, target_structure)
+		if moved.is_empty():
+			moved = _begin_vanguard(game, rest, target_structure)
+		claimed.append_array(moved)
+	return claimed
+
+
+# ---------------------------------------------------------------- Siege Escort
+
+func _begin_escort(game: Node, squad: Array, target_structure: Node2D) -> Array:
+	if not escort.is_empty() or game.tactic_manager.is_tactic_active("siege_escort", TEAM):
+		return []
+	var siege: Node2D = null
+	var spearmen: Array = []
+	var shields: Array = []
+	for unit in squad:
+		if not _alive(unit) or _in_order(unit):
+			continue
+		if SiegeEscortScript.is_siege_unit(unit, TEAM):
+			if siege == null:
+				siege = unit
+		elif _uid(unit) == SiegeEscortScript.SPEARMAN_ID:
+			spearmen.append(unit)
+		elif _uid(unit) == SiegeEscortScript.SHIELD_ID:
+			shields.append(unit)
+	if siege == null or spearmen.is_empty() or shields.is_empty():
+		return []
+	var escorts: Array = spearmen + shields
+	var slots: Array = SiegeEscortScript.escort_slots(escorts.size())
+	var slot_by_unit: Dictionary = {}
+	for i in range(escorts.size()):
+		slot_by_unit[escorts[i]] = slots[i]
+	siege.attack_target(target_structure)
+	var units: Array = [siege]
+	units.append_array(escorts)
+	escort = {"siege": siege, "escorts": escorts, "slots": slot_by_unit, "units": units, "target": target_structure, "follow_timer": 1.0, "last_pos": siege.position, "restart_timer": 0.0}
+	_start_escort_tactic(game)
+	for unit in escorts:
+		unit.move_to(siege.position + slot_by_unit[unit], false)
+	return units
+
+
+func _start_escort_tactic(game: Node) -> void:
+	var definition: Dictionary = TacticDefinitionsScript.get_definition("siege_escort")
+	var siege: Node2D = escort["siege"]
+	game.tactic_manager.start_tactic_with_requirements("siege_escort", definition, TEAM, escort["units"], float(definition.get("duration", 10.0)), {siege: SiegeEscortScript.siege_modifiers()})
+
+
+func _process_escort(game: Node, delta: float) -> void:
+	if escort.is_empty():
+		return
+	var siege: Variant = escort["siege"]
+	var target: Variant = escort["target"]
+	if not _alive(siege) or target == null or not is_instance_valid(target) or int(target.get("health")) <= 0:
+		_finish_escort()
+		return
+	escort["restart_timer"] = float(escort["restart_timer"]) - delta
+	if float(escort["restart_timer"]) <= 0.0 and not game.tactic_manager.is_tactic_active("siege_escort", TEAM):
+		escort["restart_timer"] = 12.0
+		_start_escort_tactic(game)
+	escort["follow_timer"] = float(escort["follow_timer"]) - delta
+	if float(escort["follow_timer"]) > 0.0:
+		return
+	escort["follow_timer"] = 1.0
+	if siege.position.distance_to(escort["last_pos"]) < SiegeEscortScript.FOLLOW_DISTANCE:
+		return
+	escort["last_pos"] = siege.position
+	var slots: Dictionary = escort["slots"]
+	for unit in escort["escorts"]:
+		if not _alive(unit) or bool(unit.get("moving")) or bool(unit.get("path_pending")) or unit.get("target") != null:
+			continue
+		unit.move_to(siege.position + slots[unit], false)
+
+
+func _finish_escort() -> void:
+	var target: Variant = escort.get("target")
+	for unit in escort.get("escorts", []):
+		if _alive(unit) and target != null and is_instance_valid(target) and int(target.get("health")) > 0:
+			unit.attack_target(target)
+	escort.clear()
+
+
+# ---------------------------------------------------------------- Vanguard Perimeter Hold
+
+func _begin_vanguard(game: Node, squad: Array, target_structure: Node2D) -> Array:
+	if not vanguard.is_empty() or game.tactic_manager.is_tactic_active("vanguard_perimeter_hold", TEAM):
+		return []
+	var members: Array = []
+	var seen: Dictionary = {}
+	for unit in squad:
+		if _alive(unit) and not _in_order(unit) and VanguardHoldScript.is_member(unit, TEAM):
+			members.append(unit)
+			seen[_uid(unit)] = true
+	for needed in VanguardHoldScript.MEMBER_IDS:
+		if not seen.has(needed):
+			return []
+	var point: Vector2 = game.map_center()
+	for i in range(members.size()):
+		members[i].move_to(point + Vector2(float(i % 3) * 30.0, float(i / 3) * 30.0), false)
+	vanguard = {"units": members, "target": target_structure, "phase": "gathering", "elapsed": 0.0, "progress": 0.0, "regen_timer": 0.0, "point": point}
+	return members
+
+
+func _process_vanguard(game: Node, delta: float) -> void:
+	if vanguard.is_empty():
+		return
+	vanguard["elapsed"] = float(vanguard["elapsed"]) + delta
+	var living: Array = []
+	for unit in vanguard["units"]:
+		if _alive(unit):
+			living.append(unit)
+	if living.is_empty():
+		vanguard.clear()
+		return
+	vanguard["units"] = living
+	if str(vanguard["phase"]) == "gathering":
+		var settled := true
+		for unit in living:
+			if bool(unit.get("moving")) or bool(unit.get("path_pending")):
+				settled = false
+		if settled or float(vanguard["elapsed"]) > 25.0:
+			vanguard["phase"] = "holding"
+			vanguard["elapsed"] = 0.0
+			for unit in living:
+				unit.hold_position = true
+				unit.target = null
+				unit.moving = false
+		return
+	var active: bool = game.tactic_manager.is_tactic_active("vanguard_perimeter_hold", TEAM)
+	if active:
+		vanguard["regen_timer"] = float(vanguard["regen_timer"]) + delta
+		if float(vanguard["regen_timer"]) >= 2.0:
+			vanguard["regen_timer"] = 0.0
+			for unit in living:
+				var max_hp: int = int(unit.get("max_health"))
+				if int(unit.get("health")) < max_hp:
+					unit.set("health", mini(max_hp, int(unit.get("health")) + maxi(1, roundi(float(max_hp) * VanguardHoldScript.REGEN_FRACTION_PER_TICK))))
+		return
+	if bool(vanguard.get("tactic_started", false)) or float(vanguard["elapsed"]) > 50.0:
+		_finish_vanguard()
+		return
+	if VanguardHoldScript.under_combat(living, game.units, FOE):
+		vanguard["progress"] = float(vanguard["progress"]) + delta
+	else:
+		vanguard["progress"] = 0.0
+	if float(vanguard["progress"]) < VanguardHoldScript.HOLD_TIME:
+		return
+	var definition: Dictionary = TacticDefinitionsScript.get_definition("vanguard_perimeter_hold")
+	var validation: Dictionary = TacticRequirementValidatorScript.validate(definition, living, TEAM)
+	if not bool(validation.get("valid", false)):
+		vanguard["progress"] = 0.0
+		return
+	var participants: Array = validation.get("participants", [])
+	var modifiers_by_unit: Dictionary = {}
+	for unit in participants:
+		modifiers_by_unit[unit] = VanguardHoldScript.perimeter_modifiers()
+	if game.tactic_manager.start_tactic("vanguard_perimeter_hold", TEAM, participants, float(definition.get("duration", 10.0)), modifiers_by_unit):
+		vanguard["tactic_started"] = true
+	vanguard["progress"] = 0.0
+
+
+func _finish_vanguard() -> void:
+	var target: Variant = vanguard.get("target")
+	for unit in vanguard.get("units", []):
+		if not _alive(unit):
+			continue
+		unit.hold_position = false
+		if target != null and is_instance_valid(target) and int(target.get("health")) > 0:
+			unit.attack_target(target)
+	vanguard.clear()
+
+
+# ---------------------------------------------------------------- Bait & Flank Hammer
+
+func _bait_step(game: Node) -> void:
+	if not bait.is_empty() or game.tactic_manager.is_tactic_active("bait_and_flank_hammer", TEAM) or not _ready_for("bait"):
+		return
+	var shield: Node2D = null
+	for unit in _free_units(game, ["large_shield_bearer"]):
+		var foe: Variant = unit.get("target")
+		if foe != null and is_instance_valid(foe) and (foe is Node2D) and int(foe.get("team")) == FOE and foe.get("soldier_data") != null and unit.position.distance_to(foe.position) < 90.0:
+			shield = unit
+			break
+	if shield == null:
+		return
+	var pursuer: Node2D = shield.get("target")
+	var hammer: Array = []
+	for rider in _free_units(game, ["light_cavalry"]):
+		if rider.position.distance_to(pursuer.position) < 420.0:
+			hammer.append(rider)
+	if hammer.is_empty():
+		return
+	var bait_units: Array = []
+	for unit in _free_units(game, BaitFlankScript.BAIT_IDS):
+		if unit.position.distance_to(shield.position) <= 160.0:
+			bait_units.append(unit)
+	var has_infantry := false
+	for unit in bait_units:
+		if ["light_infantry", "heavy_infantry", "spearman"].has(_uid(unit)):
+			has_infantry = true
+	if not has_infantry:
+		_cool("bait", 8.0)
+		return
+	var away: Vector2 = (shield.position - pursuer.position).normalized()
+	if away.length() < 0.1:
+		away = Vector2(0, -1)
+	for unit in bait_units:
+		_remember_target(unit)
+		unit.move_to(unit.position + away * 140.0, false)
+	for rider in hammer:
+		_remember_target(rider)
+	bait = {"bait": bait_units, "hammer": hammer, "pursuer": pursuer, "window": BaitFlankScript.WINDOW, "strike_delay": 1.0, "struck": false}
+
+
+func _process_bait(game: Node, delta: float) -> void:
+	if bait.is_empty():
+		return
+	bait["window"] = float(bait["window"]) - delta
+	bait["strike_delay"] = float(bait["strike_delay"]) - delta
+	var pursuer: Variant = bait["pursuer"]
+	if not bool(bait["struck"]) and float(bait["strike_delay"]) <= 0.0 and _alive(pursuer):
+		bait["struck"] = true
+		for rider in bait["hammer"]:
+			if _alive(rider):
+				rider.attack_target(pursuer)
+	if float(bait["window"]) <= 0.0 or game.tactic_manager.is_tactic_active("bait_and_flank_hammer", TEAM):
+		_finish_bait(float(bait["window"]) > 0.0)
+
+
+func _finish_bait(_success: bool) -> void:
+	for unit in bait.get("bait", []) + bait.get("hammer", []):
+		_restore_target(unit)
+	bait.clear()
+	_cool("bait", 40.0)
+
+
+# ---------------------------------------------------------------- Pincer Flank
+
+func _pincer_step(game: Node) -> void:
+	if not pincer.is_empty() or game.tactic_manager.is_tactic_active("pincer_flank", TEAM) or not _ready_for("pincer"):
+		return
+	var cavalry: Array = _free_units(game, ["light_cavalry", "heavy_cavalry"])
+	var infantry: Array = _free_units(game, ["light_infantry", "heavy_infantry", "spearman"])
+	if cavalry.size() < 4 or infantry.size() < 2:
+		return
+	var cav_center: Vector2 = _centroid(cavalry)
+	var candidates: Array = []
+	for foe in game.units:
+		if _alive(foe) and int(foe.get("team")) == FOE and foe.get("soldier_data") != null and bool(foe.get("has_facing_order")):
+			candidates.append(foe)
+	var target: Node2D = _nearest(cav_center, candidates)
+	if target == null:
+		return
+	var distance: float = target.position.distance_to(cav_center)
+	if distance < 250.0 or distance > 1000.0:
+		return
+	cavalry.sort_custom(func(a: Node2D, b: Node2D) -> bool: return a.position.distance_to(target.position) < b.position.distance_to(target.position))
+	infantry.sort_custom(func(a: Node2D, b: Node2D) -> bool: return a.position.distance_to(target.position) < b.position.distance_to(target.position))
+	cavalry = cavalry.slice(0, mini(cavalry.size(), 8))
+	infantry = infantry.slice(0, mini(infantry.size(), 6))
+	var participants: Array = infantry + cavalry
+	var anchor: Vector2 = _centroid(participants)
+	# The infantry meet the target head-on, so the formation axis runs against the target's facing.
+	var facing: Vector2 = target.get("facing_direction")
+	var forward: Vector2 = -facing.normalized() if facing.length() > 0.1 else (target.position - anchor).normalized()
+	if forward.length() < 0.1:
+		forward = Vector2.RIGHT
+	var wings: Dictionary = PincerFlankFormationScript.split_cavalry_wings(cavalry, anchor, forward)
+	if wings.is_empty():
+		_cool("pincer", 6.0)
+		return
+	var layout: Dictionary = PincerFlankFormationScript.build_layout(infantry, wings["left"], wings["right"], target.position, forward, PincerFlankFormationScript.DEFAULT_SLOT_SPACING, WING_OFFSET)
+	if layout.is_empty():
+		_cool("pincer", 6.0)
+		return
+	var positions: Dictionary = layout["positions"]
+	# Wings wait level with, and just behind, the target so their charge lands on its flank or rear.
+	var lateral := Vector2(-forward.y, forward.x)
+	for wing_key in ["left", "right"]:
+		var side := -1.0 if wing_key == "left" else 1.0
+		var ordered: Array = layout["left_cavalry"] if wing_key == "left" else layout["right_cavalry"]
+		for index in range(ordered.size()):
+			var rank: int = index / 2
+			var inner: float = (float(index % 2) - 0.5) * PincerFlankFormationScript.DEFAULT_SLOT_SPACING * 0.7
+			positions[ordered[index]] = target.position + lateral * (side * WING_OFFSET + inner) + forward * (120.0 - float(rank) * PincerFlankFormationScript.DEFAULT_SLOT_SPACING)
+	var safe_positions: Dictionary = {}
+	for unit in participants:
+		if not positions.has(unit):
+			_cool("pincer", 6.0)
+			return
+		safe_positions[unit] = unit.get_free_destination(positions[unit])
+	if not PincerFlankFormationScript.positions_are_separated(safe_positions):
+		_cool("pincer", 6.0)
+		return
+	var group_id: int = game.next_formation_group_id
+	game.next_formation_group_id += 1
+	var destinations: Dictionary = {}
+	for unit in participants:
+		_remember_target(unit)
+		unit.target = null
+		unit.move_to_formation(safe_positions[unit], group_id)
+		destinations[unit] = unit.destination
+	pincer = {
+		"center": layout["center_infantry"].duplicate(), "left": layout["left_cavalry"].duplicate(), "right": layout["right_cavalry"].duplicate(),
+		"participants": participants.duplicate(), "destinations": destinations, "group_id": group_id, "target": target,
+		"anchor": target.position, "phase": "forming", "elapsed": 0.0, "release_timer": -1.0
+	}
+
+
+func _process_pincer(game: Node, delta: float) -> void:
+	if pincer.is_empty():
+		return
+	pincer["elapsed"] = float(pincer["elapsed"]) + delta
+	var participants: Array = pincer["participants"]
+	var target: Variant = pincer["target"]
+	for unit in participants:
+		if not _alive(unit) or int(unit.get("formation_group_id")) != int(pincer["group_id"]):
+			_end_pincer(true)
+			return
+	if not _alive(target) or target.position.distance_to(pincer["anchor"]) > 160.0:
+		_end_pincer(true)
+		return
+	if str(pincer["phase"]) == "forming":
+		if float(pincer["elapsed"]) > 30.0:
+			_end_pincer(true)
+		elif PincerFlankFormationScript.all_units_arrived(participants, pincer["destinations"]):
+			pincer_monitor.clear()
+			if not pincer_monitor.begin_formation(TEAM, pincer["center"], pincer["left"], pincer["right"]):
+				_end_pincer(true)
+				return
+			pincer["phase"] = "engaged"
+			pincer["elapsed"] = 0.0
+			for unit in pincer["center"]:
+				unit.attack_target(target)
+		return
+	pincer_monitor.process(delta)
+	var release: float = float(pincer["release_timer"])
+	if release > 0.0:
+		release = maxf(0.0, release - delta)
+		pincer["release_timer"] = release
+		if release <= 0.0:
+			for rider in pincer["left"] + pincer["right"]:
+				if _alive(rider):
+					rider.attack_target(target)
+	if float(pincer["elapsed"]) > 25.0:
+		_end_pincer(true)
+
+
+func _end_pincer(_cancelled: bool) -> void:
+	for unit in pincer.get("participants", []):
+		if is_instance_valid(unit):
+			unit.formation_group_id = -1
+			_restore_target(unit)
+	pincer_monitor.clear()
+	pincer.clear()
+	_cool("pincer", 45.0)
+
+
+# Damage bonus for cavalry wings striking a flanked target (team 1 only; the player has its own monitor).
+func pincer_multiplier(attacker: Node, target: Node) -> float:
+	if pincer.is_empty():
+		return 1.0
+	return pincer_monitor.get_attack_damage_multiplier(attacker, target)
+
+
+# Called for every confirmed melee hit; drives Pincer Flank and Bait & Flank Hammer.
+func on_hit(game: Node, attacker: Node, target: Node) -> void:
+	if not is_instance_valid(attacker) or int(attacker.get("team")) != TEAM:
+		return
+	if not bait.is_empty():
+		var hammer: Array = BaitFlankScript.hammer_candidates(attacker, TEAM)
+		if not hammer.is_empty():
+			var candidates: Array = bait["bait"].duplicate()
+			candidates.append_array(hammer)
+			var modifiers_by_unit: Dictionary = {}
+			for unit in candidates:
+				modifiers_by_unit[unit] = BaitFlankScript.modifiers_for(unit)
+			game.start_enemy_tactic("bait_and_flank_hammer", candidates, modifiers_by_unit, 8.0)
+			if game.tactic_manager.is_tactic_active("bait_and_flank_hammer", TEAM):
+				bait["window"] = 0.0
+				return
+	if pincer.is_empty() or target != pincer.get("target"):
+		return
+	var result: Dictionary = pincer_monitor.record_hit(attacker, target)
+	if not bool(result.get("accepted", false)):
+		return
+	if pincer["center"].has(attacker) and float(pincer["release_timer"]) < 0.0:
+		pincer["release_timer"] = 1.0
+	if bool(result.get("completed", false)):
+		var definition: Dictionary = TacticDefinitionsScript.get_definition("pincer_flank")
+		game.tactic_manager.start_tactic("pincer_flank", TEAM, result.get("participants", []), float(definition.get("duration", 8.0)), {}, {result.get("effect_target"): {"incoming_damage_multiplier": {"mode": "multiplicative", "value": 1.15}}})
+		_end_pincer(false)
+		_cool("pincer", 50.0)

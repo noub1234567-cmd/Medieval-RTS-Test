@@ -11,17 +11,17 @@ const HOLD_TIME:=12.0
 const PERIMETER_REDUCTION:=0.20
 const REGEN_FRACTION_PER_TICK:=0.03
 
-static func is_member(unit:Variant)->bool:
+static func is_member(unit:Variant,own_team:int=0)->bool:
 	if unit==null or not is_instance_valid(unit):return false
-	if int(unit.get("team"))!=0 or int(unit.get("health"))<=0:return false
+	if int(unit.get("team"))!=own_team or int(unit.get("health"))<=0:return false
 	var data:Variant=unit.get("soldier_data")
 	return data!=null and MEMBER_IDS.has(str(data.get("unit_id")))
 
 # Units holding position close together near the middle of the map.
-func holding_group(all_units:Array,map_center:Vector2)->Array:
+func holding_group(all_units:Array,map_center:Vector2,own_team:int=0)->Array:
 	var holders:Array=[]
 	for unit in all_units:
-		if not is_member(unit):continue
+		if not is_member(unit,own_team):continue
 		if not bool(unit.get("hold_position")):continue
 		if unit.position.distance_to(map_center)>MID_MAP_RADIUS:continue
 		holders.append(unit)
@@ -34,12 +34,12 @@ func holding_group(all_units:Array,map_center:Vector2)->Array:
 	return holders
 
 # The group is fighting an enemy directly or has one inside the engage radius.
-static func under_combat(holders:Array,all_units:Array)->bool:
+static func under_combat(holders:Array,all_units:Array,foe_team:int=1)->bool:
 	for unit in holders:
 		var target:Variant=unit.get("target")
-		if target!=null and is_instance_valid(target) and (target is Node2D) and int(target.get("team"))==1:return true
+		if target!=null and is_instance_valid(target) and (target is Node2D) and int(target.get("team"))==foe_team:return true
 	for enemy in all_units:
-		if not is_instance_valid(enemy) or int(enemy.get("team"))!=1 or int(enemy.get("health"))<=0:continue
+		if not is_instance_valid(enemy) or int(enemy.get("team"))!=foe_team or int(enemy.get("health"))<=0:continue
 		if enemy.get("soldier_data")==null:continue
 		for unit in holders:
 			if unit.position.distance_to(enemy.position)<=ENGAGE_RADIUS:return true
