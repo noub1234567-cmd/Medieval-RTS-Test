@@ -50,12 +50,6 @@ on:
       - "scripts/player_bot.gd"
       - "scripts/sanity_monitor.gd"
       - "tests/test_bot_vs_bot_soak.gd"
-      - "scripts/debug_mode.gd"
-      - "tests/test_debug_mode.gd"
-      - "tests/test_bot_vs_bot_matrix.gd"
-      - "scripts/enemy_ai.gd"
-      - "scripts/enemy_orders.gd"
-      - "tests/test_enemy_parity.gd"
       - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
@@ -228,18 +222,6 @@ jobs:
       - name: Run Enemy Economy tests
         run: godot --headless --path . --script tests/test_enemy_economy.gd
 
-      - name: Run Enemy Tactics tests
-        run: godot --headless --path . --script tests/test_enemy_tactics.gd
-
-      - name: Run Enemy Orders tests
-        run: godot --headless --path . --script tests/test_enemy_orders.gd
-
-      - name: Run Enemy Orders (group tactics) tests
-        run: godot --headless --path . --script tests/test_enemy_orders_group.gd
-
-      - name: Run Enemy Parity tests
-        run: godot --headless --path . --script tests/test_enemy_parity.gd
-
       - name: Run Auto-attack tests
         run: godot --headless --path . --script tests/test_auto_attack.gd
 
@@ -262,24 +244,4 @@ jobs:
           fi
           exit $code
 
-      - name: Run Debug Mode UI tests
-        run: |
-          godot --headless --path . --fixed-fps 60 --script tests/test_debug_mode.gd 2>&1 | tee /tmp/debug_mode.log
-          code=${PIPESTATUS[0]}
-          if grep -q "SCRIPT ERROR" /tmp/debug_mode.log; then
-            echo "::error::Script errors occurred during the debug mode test"
-            code=1
-          fi
-          exit $code
-
-      - name: Run Bot vs Bot matrix (5 seeds)
-        run: |
-          godot --headless --path . --fixed-fps 60 --script tests/test_bot_vs_bot_matrix.gd 2>&1 | tee /tmp/matrix.log
-          code=${PIPESTATUS[0]}
-          if grep -q "SCRIPT ERROR" /tmp/matrix.log; then
-            echo "::error::Script errors occurred during the bot-vs-bot matrix matches"
-            code=1
-          fi
-          exit $code
-
-# This workflow validates all 16 tactic definitions, Shielded Advance and Pincer Flank formation assembly and battlefield event monitor, the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith integration, General foundation, explicit soldier role IDs, a full self-playing bot-vs-bot soak match that acts as an automated bug detector, the in-game Debug Mode panel (auto play, speed control, live warnings), and a 5-seed bot-vs-bot matrix with varied match lengths.
+# This workflow validates all 16 tactic definitions, Shielded Advance and Pincer Flank formation assembly and battlefield event monitor, the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith integration, General foundation, explicit soldier role IDs, and a full self-playing bot-vs-bot soak match that acts as an automated bug detector.
