@@ -6,7 +6,14 @@ const SoldierDataScript = preload("res://scripts/soldier_data.gd")
 
 var modifier_manager = null
 
+# Stable per-unit spawn order index. Gameplay tie-breaks (push slide direction,
+# scatter angles) must use this - NOT get_instance_id() - because instance ids
+# shift whenever unrelated object allocations change, which would silently
+# reshuffle the whole deterministic simulation.
+static var spawn_counter:int=0
+
 var team:int=0
+var spawn_index:int=0
 var soldier_data:Resource=null
 var general_data:Resource=null
 var is_general:=false
@@ -83,6 +90,8 @@ const HARVEST_RANGE:=38.0
 var stuck_replans:=0
 
 func _ready()->void:
+        spawn_index=spawn_counter
+        spawn_counter+=1
         destination=position
         body=Polygon2D.new()
         body.polygon=PackedVector2Array([Vector2(0,-14),Vector2(9,-4),Vector2(7,8),Vector2(0,13),Vector2(-7,8),Vector2(-9,-4)])
@@ -1138,7 +1147,7 @@ func push_out_of_circle(center:Vector2,radius:float,move_direction:Vector2,step_
                 var tangent:=Vector2(-normal.y,normal.x)
                 var side:=tangent.dot(destination-position)
                 if absf(side)<1.0:
-                        side=1.0 if get_instance_id()%2==0 else -1.0
+                        side=1.0 if spawn_index%2==0 else -1.0
                 position+=tangent*signf(side)*step_length*0.6
 
 func push_out_of_obstacles(parent:Node,move_direction:Vector2,step_length:float)->void:
@@ -1172,7 +1181,7 @@ func separate_from_units(parent:Node,delta:float)->void:
                 if dist>0.01:
                         direction=offset/dist
                 else:
-                        var angle:=float(get_instance_id()%360)*PI/180.0
+                        var angle:=float(spawn_index%360)*PI/180.0
                         direction=Vector2(cos(angle),sin(angle))
                 var other_push:float=other.collision_pushability()
                 total+=direction*(UNIT_SEPARATION-dist)*(my_push/(my_push+other_push))

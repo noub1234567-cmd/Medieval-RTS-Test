@@ -22,7 +22,7 @@ const MILITARY_TYPES := ["Barracks", "Archery Range", "Stable", "Guard Tower", "
 const TOWER_CELLS := [Vector2i(15, 15), Vector2i(15, 18), Vector2i(18, 15), Vector2i(14, 16), Vector2i(16, 14)]
 
 var tick_count := 0
-var attack_timer := 25.0
+var attack_timer := 35.0
 var attack_level := 0
 var attack_active := false
 var attack_phase := 0  # 1 = mustering, 2 = advancing
@@ -31,9 +31,6 @@ var attack_group: Array[Node2D] = []
 var buildings_built := 0
 var soldiers_recruited := 0
 var attacks_launched := 0
-# Worker shelter state (same mechanics as the player's Recall Workers button).
-var workers_recalled := false
-var threat_clear_ticks := 0
 
 # Candidate building spots around the base, nearest first.
 static func ring_cells() -> Array:
@@ -80,17 +77,14 @@ func can_afford(game: Node, type: String) -> bool:
                 if int(game.resources.get(key, 0)) < int(cost[key]): return false
         return true
 
-# Picks a valid spot for the building type; fixed cells for all tower types.
+# Picks a valid spot for the building type; fixed cells for guard towers.
 func find_spot(game: Node, type: String) -> Variant:
-        if type in ["Guard Tower", "Archer Tower", "Cannon Tower"]:
-                return game.grid_to_screen(tower_cell(tower_count(game)))
+        if type == "Guard Tower":
+                return game.grid_to_screen(tower_cell(count_type(game, type)))
         for offset in ring_cells():
                 var pos: Vector2 = game.grid_to_screen(BASE_CELL + offset)
                 if game.is_placement_spot_valid(type, pos): return pos
         return null
-
-func tower_count(game: Node) -> int:
-        return count_type(game, "Guard Tower") + count_type(game, "Archer Tower") + count_type(game, "Cannon Tower")
 
 # Pays the shared cost, lays a construction site (same path the player's place_building
 # uses) and sends the nearest free worker to build it.
@@ -126,7 +120,6 @@ func assign_builder(game: Node, site: Node2D) -> bool:
         return true
 
 # Decide the next building according to the current attack level (0..5).
-# The build list mirrors what the enemy AI builds, so both sides field the same toolkit.
 func next_building(game: Node) -> String:
         if game.population >= game.population_cap - 1 and count_type(game, "House") < MAX_HOUSES: return "House"
         if count_type(game, "Barracks") < 1: return "Barracks"
@@ -134,19 +127,10 @@ func next_building(game: Node) -> String:
         if count_type(game, "Lumber Mill") < 1: return "Lumber Mill"
         if count_type(game, "Gold Mine") < 1: return "Gold Mine"
         var level := attack_level
-        # Defense first: the enemy's first raid arrives around the first minute, so a
-        # fighting tower (Archer Tower actually shoots) must exist before anything else.
-        if tower_count(game) < 1: return "Guard Tower"
         if level >= 1 and count_type(game, "Archery Range") < 1: return "Archery Range"
-        if level >= 1 and tower_count(game) < mini(1 + level, 5):
-                if count_type(game, "Archer Tower") < 2: return "Archer Tower"
-                if level >= 4 and count_type(game, "Cannon Tower") < 1: return "Cannon Tower"
-                return "Guard Tower"
         if level >= 2 and count_type(game, "Stable") < 1: return "Stable"
-        if level >= 3 and count_type(game, "Blacksmith") < 1: return "Blacksmith"
+        if level >= 1 and count_type(game, "Guard Tower") < mini(level, 2): return "Guard Tower"
         if level >= 3 and count_type(game, "Barracks") < 2: return "Barracks"
-        if level >= 3 and count_type(game, "Healing Center") < 1: return "Healing Center"
-        if level >= 4 and count_type(game, "Keep") < 1: return "Keep"
         if count_type(game, "Farm") < 2 + level / 2: return "Farm"
         if count_type(game, "Gold Mine") < 1 + level / 2: return "Gold Mine"
         if count_type(game, "Lumber Mill") < 1 + level / 3: return "Lumber Mill"
@@ -209,22 +193,15 @@ func count_army_of(game: Node, data: Resource) -> int:
         return count
 
 func recruit(game: Node) -> bool:
-        # The same roster the enemy AI trains: [SoldierData, building, weight, minimum level, key].
         var entries := [
-                [game.SPEARMAN_DATA, "Barracks", 3.0, 0, "spearman"],
-                [game.LIGHT_INFANTRY_DATA, "Barracks", 1.0, 0, "soldier"],
-                [game.HEAVY_INFANTRY_DATA, "Barracks", 1.5, 2, "heavy_infantry"],
-                [game.LARGE_SHIELD_BEARER_DATA, "Barracks", 1.0, 2, "shield_bearer"],
-                [game.ARCHER_DATA, "Archery Range", 2.0, 1, "archer"],
-                [game.CROSSBOWMAN_DATA, "Archery Range", 1.0, 3, "crossbowman"],
-                [game.LIGHT_CAVALRY_DATA, "Stable", 1.0, 2, "light_cavalry"],
-                [game.HEAVY_CAVALRY_DATA, "Stable", 1.0, 4, "heavy_cavalry"],
+                [game.LIGHT_INFANTRY_DATA, "Barracks", 3.0, "soldier"],
+                [game.ARCHER_DATA, "Archery Range", 2.0, "archer"],
+                [game.CAVALRY_DATA, "Stable", 1.0, "cavalry"],
         ]
         var best_score := INF
         var best_kind := ""
         for entry in entries:
                 var data: Resource = entry[0]
-                if attack_level < int(entry[3]): continue
                 if count_type(game, entry[1], true) == 0: continue
                 if game.resources.food < data.food_cost or game.resources.gold < data.gold_cost: continue
                 if game.population + data.population_cost > game.population_cap: continue
@@ -232,95 +209,16 @@ func recruit(game: Node) -> bool:
                 var score := float(count_army_of(game, data)) / float(entry[2])
                 if score < best_score:
                         best_score = score
-                        best_kind = entry[4]
-        # Medics keep the army alive under the enemy's constant pressure (same rule as
-        # the player: a Level 2 Healing Center is required).
-        var center: Node2D = null
-        for b in game.buildings:
-                if is_instance_valid(b) and b.team == 0 and b.health > 0 and b.is_complete and b.building_type == "Healing Center":
-                        center = b
-                        break
-        if center != null and int(center.building_upgrade_level) >= 2 and attack_level >= 3 \
-                        and count_army_of(game, game.MEDIC_DATA) < 4 \
-                        and game.resources.food >= game.MEDIC_DATA.food_cost and game.resources.gold >= game.MEDIC_DATA.gold_cost \
-                        and game.population + game.MEDIC_DATA.population_cost <= game.population_cap:
-                var before_medics: int = game.units.size()
-                game.recruit_medic(center)
-                if game.units.size() > before_medics:
-                        soldiers_recruited += 1
-                        return true
+                        best_kind = entry[3]
         if best_kind == "": return false
         var before: int = game.units.size()
-        match best_kind:
-                "spearman": game.recruit_spearman()
-                "soldier": game.recruit_soldier()
-                "heavy_infantry": game.recruit_heavy_infantry()
-                "shield_bearer": game.recruit_large_shield_bearer()
-                "archer": game.recruit_archer()
-                "crossbowman": game.recruit_crossbowman()
-                "light_cavalry": game.recruit_light_cavalry()
-                "heavy_cavalry": game.recruit_heavy_cavalry()
+        if best_kind == "soldier": game.recruit_soldier()
+        elif best_kind == "archer": game.recruit_archer()
+        else: game.recruit_cavalry()
         if game.units.size() > before:
                 soldiers_recruited += 1
                 return true
         return false
-
-# Blacksmith: mirror of the enemy path — one permanent attack path, tier 1 then tier 2
-# (tier 2 needs the Blacksmith itself at Level 2, exactly like the player's rule).
-func blacksmith_step(game: Node) -> void:
-        if count_type(game, "Blacksmith", true) == 0: return
-        for group in ["barracks", "archery", "stable"]:
-                var key: String = group + "_attack"
-                if int(game.blacksmith_upgrades.get(key, 0)) >= 2: continue
-                if game.resources.gold < 100 or game.resources.stone < 80: return
-                var tier_before: int = int(game.blacksmith_upgrades.get(key, 0))
-                game.activate_blacksmith_upgrade(key)
-                if int(game.blacksmith_upgrades.get(key, 0)) > tier_before: return
-
-# Building upgrades mirror the player's path: Town Center Level 2 first (it gates every
-# other upgrade), then Blacksmith and Healing Center Level 2 for tier-2 smith purchases
-# and medics. Same costs the player pays.
-const BUILDING_UPGRADE_COST := {"wood": 120, "gold": 80, "stone": 60}
-const TC_UPGRADE_COST := {"wood": 200, "gold": 150, "stone": 100}
-
-func upgrades_step(game: Node) -> void:
-        for type in ["Town Center", "Blacksmith", "Healing Center"]:
-                var structure: Node2D = null
-                for b in game.buildings:
-                        if is_instance_valid(b) and b.team == 0 and b.health > 0 and b.is_complete and b.building_type == type:
-                                structure = b
-                                break
-                if structure == null: continue
-                var level: int = int(structure.town_center_level) if type == "Town Center" else int(structure.building_upgrade_level)
-                if level >= 2: continue
-                var cost: Dictionary = TC_UPGRADE_COST if type == "Town Center" else BUILDING_UPGRADE_COST
-                if type != "Town Center" and find_town_center_level(game) < 2: return
-                var affordable := true
-                for key in cost:
-                        if int(game.resources.get(key, 0)) < int(cost[key]): affordable = false
-                if not affordable: return
-                var worker: Node2D = null
-                var nearest := INF
-                for w in game.units:
-                        if is_instance_valid(w) and w.team == 0 and w.health > 0 and w.soldier_data == null and game.is_worker_idle(w):
-                                var d: float = w.position.distance_to(structure.position)
-                                if d < nearest:
-                                        nearest = d
-                                        worker = w
-                if worker == null: return
-                for key in cost: game.resources[key] = int(game.resources[key]) - int(cost[key])
-                if type == "Town Center": structure.begin_upgrade()
-                else: structure.begin_building_upgrade()
-                if not worker.upgrade_target(structure):
-                        structure.cancel_upgrade()
-                        for key in cost: game.resources[key] = int(game.resources[key]) + int(cost[key])
-                        return
-                return
-
-func find_town_center_level(game: Node) -> int:
-        for b in game.buildings:
-                if is_instance_valid(b) and b.team == 0 and b.building_type == "Town Center": return int(b.town_center_level)
-        return 1
 
 # --- Offense: mirror of the enemy attack squad flow (muster, advance, retreat at half strength). ---
 
@@ -338,19 +236,14 @@ func pick_attack_target(game: Node) -> Node2D:
                         best = b
         return best
 
-func begin_attack(game: Node) -> void:
+func begin_attack(game: Node) -> bool:
         var squad: Array[Node2D] = []
         for u in game.units:
                 if is_instance_valid(u) and u.team == 0 and u.health > 0 and u.soldier_data != null: squad.append(u)
-        # Keep a couple of defenders at home: idle defenders auto-engage raiders near the
-        # base, so workers are not slaughtered for free.
-        var guard_size: int = mini(2, squad.size() / 4)
-        var raiders: Array[Node2D] = []
-        for i in range(guard_size, squad.size()): raiders.append(squad[i])
         # Cap the requirement so raids keep flowing even while the army is still small;
         # otherwise the growing level threshold could deadlock the offense forever.
-        if raiders.size() < 3: return
-        attack_group = raiders
+        if squad.size() < mini(squad_size_for(attack_level), 5): return false
+        attack_group = squad
         attack_active = true
         attack_phase = 1
         muster_timer = 0.0
@@ -361,7 +254,8 @@ func begin_attack(game: Node) -> void:
                 if is_instance_valid(b) and b.team == 0 and b.health > 0 and b.is_complete and b.building_type == "Barracks":
                         muster = b.position
                         break
-        for i in range(raiders.size()): raiders[i].move_to(muster + Vector2((i % 3) * 22.0, (i / 3) * 20.0))
+        for i in range(squad.size()): squad[i].move_to(muster + Vector2((i % 3) * 22.0, (i / 3) * 20.0))
+        return true
 
 func process_attack(game: Node, delta: float) -> void:
         if attack_phase == 1:
@@ -391,81 +285,31 @@ func process_attack(game: Node, delta: float) -> void:
                         attack_group.clear()
 
 # One bot tick (every 5 simulated seconds from the soak test): the economy runs every
-# tick, the build/recruit strategy every fourth, blacksmith every eighth, attacks on their own cooldown.
+# tick, the build/recruit strategy every fourth, attacks run on their own cooldown.
 func step(game: Node, delta: float) -> void:
         tick_count += 1
         economy_step(game)
-        defense_step(game)
         if attack_active:
                 process_attack(game, delta)
         else:
                 attack_timer += delta
                 if attack_timer >= attack_cooldown_for(attack_level):
-                        attack_timer = 0.0
                         attack_level = mini(attack_level + 1, 5)
-                        begin_attack(game)
-        if tick_count % 2 == 0: strategy_step(game)
-        if tick_count % (STRATEGY_EVERY_TICKS * 2) == 0: blacksmith_step(game)
-        if tick_count % (STRATEGY_EVERY_TICKS * 2) == 1: upgrades_step(game)
-
-# Shelter the workers inside the Town Center only while enemies threaten the workers
-# themselves — a wave camping at the base must not freeze the whole economy, so workers
-# at distant resource nodes keep gathering. Release uses the game's own recall mechanics.
-func defense_step(game: Node) -> void:
-        var tc: Node2D = null
-        for b in game.buildings:
-                if is_instance_valid(b) and b.team == 0 and b.health > 0 and b.is_complete and b.building_type == "Town Center":
-                        tc = b
-                        break
-        if tc == null: return
-        var enemies: Array = []
-        for u in game.units:
-                if is_instance_valid(u) and u.team == 1 and u.health > 0 and u.soldier_data != null: enemies.append(u)
-        var workers: Array = player_workers(game)
-        if not workers_recalled:
-                var threatened := false
-                for worker in workers:
-                        if worker.sheltered or worker.shelter_pending: continue
-                        for e in enemies:
-                                if e.position.distance_to(worker.position) < 240.0:
-                                        threatened = true
-                                        break
-                        if threatened: break
-                if threatened:
-                        game.recall_workers_into_tc(tc)
-                        workers_recalled = true
-                        threat_clear_ticks = 0
-        else:
-                # Still threatened? Any enemy near the Town Center or near a worker keeps them in.
-                var safe := true
-                for e in enemies:
-                        if e.position.distance_to(tc.position) < 340.0:
-                                safe = false
-                                break
-                if safe:
-                        for worker in workers:
-                                for e in enemies:
-                                        if e.position.distance_to(worker.position) < 340.0:
-                                                safe = false
-                                                break
-                                if not safe: break
-                if safe:
-                        threat_clear_ticks += 1
-                        if threat_clear_ticks >= 2:
-                                game.release_sheltered_workers(tc)
-                                workers_recalled = false
-                                threat_clear_ticks = 0
-                else:
-                        threat_clear_ticks = 0
+                        if begin_attack(game):
+                                attack_timer = 0.0
+                        else:
+                                # Not enough soldiers alive yet: retry in ~15 s instead of
+                                # waiting out the whole cooldown, so a bad streak of losses
+                                # cannot silence the offense for minutes.
+                                attack_timer = attack_cooldown_for(attack_level) - 15.0
+        if tick_count % STRATEGY_EVERY_TICKS == 0: strategy_step(game)
 
 func strategy_step(game: Node) -> void:
-        # Up to two buildings per strategy pass: the enemy's raid tempo punishes a slow
-        # build order, and the defense (fighting towers) must be up before the first wave.
-        var builds := 0
-        while builds < 2:
-                var wanted := next_building(game)
-                if wanted == "": break
-                if build(game, wanted) == null: break
-                builds += 1
+        var wanted := next_building(game)
+        var saving := false
+        if wanted != "":
+                saving = build(game, wanted) == null
+        # While saving for a needed building, only keep a small defensive core instead of spending everything on troops.
+        if saving and army_size(game) >= 4: return
         var recruited := 0
         while recruited < 2 and recruit(game): recruited += 1
