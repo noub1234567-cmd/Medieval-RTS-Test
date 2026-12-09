@@ -62,6 +62,8 @@ on:
       - "tests/test_unit_modifier_integration.gd"
       - "tests/test_blacksmith_modifier_integration.gd"
       - "scripts/game.gd"
+      - "scripts/formation_layouts.gd"
+      - "tests/test_formation_layouts.gd"
       - "scripts/general_data.gd"
       - "scripts/general_manager.gd"
       - "tests/test_general_foundation.gd"
@@ -159,6 +161,9 @@ jobs:
 
       - name: Run Siege Escort tests
         run: godot --headless --path . --script tests/test_siege_escort.gd
+
+      - name: Run Formation Layout tests
+        run: godot --headless --path . --script tests/test_formation_layouts.gd
 
       - name: Run Double-Front Pressure tests
         run: godot --headless --path . --script tests/test_double_front_pressure.gd
