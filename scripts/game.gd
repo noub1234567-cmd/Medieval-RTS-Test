@@ -430,10 +430,10 @@ func deliver_resource(resource_type:String, quantity:int, team:int=0)->int:
 
 func create_resource_nodes() -> void:
         var deposits:Array[Dictionary]=[
-                {"type":"wood","cell":Vector2i(9,14),"amount":650},{"type":"wood","cell":Vector2i(16,7),"amount":700},{"type":"wood","cell":Vector2i(21,17),"amount":600},{"type":"wood","cell":Vector2i(35,21),"amount":700},
-                {"type":"food","cell":Vector2i(5,20),"amount":450},{"type":"food","cell":Vector2i(18,31),"amount":500},{"type":"food","cell":Vector2i(32,7),"amount":450},
-                {"type":"gold","cell":Vector2i(19,9),"amount":800},{"type":"gold","cell":Vector2i(7,25),"amount":750},{"type":"gold","cell":Vector2i(34,33),"amount":900},
-                {"type":"stone","cell":Vector2i(14,27),"amount":700},{"type":"stone","cell":Vector2i(23,5),"amount":750},{"type":"stone","cell":Vector2i(37,15),"amount":800}]
+                {"type":"wood","cell":Vector2i(9,14),"amount":5000},{"type":"wood","cell":Vector2i(16,7),"amount":5000},{"type":"wood","cell":Vector2i(21,17),"amount":5000},{"type":"wood","cell":Vector2i(35,21),"amount":5000},
+                {"type":"food","cell":Vector2i(5,20),"amount":5000},{"type":"food","cell":Vector2i(18,31),"amount":5000},{"type":"food","cell":Vector2i(32,7),"amount":5000},
+                {"type":"gold","cell":Vector2i(19,9),"amount":5000},{"type":"gold","cell":Vector2i(7,25),"amount":5000},{"type":"gold","cell":Vector2i(34,33),"amount":5000},
+                {"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(23,5),"amount":5000},{"type":"stone","cell":Vector2i(37,15),"amount":5000}]
         for deposit in deposits:
                 var node:=Node2D.new()
                 node.set_script(ResourceNodeScript)
