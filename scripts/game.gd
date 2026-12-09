@@ -176,6 +176,8 @@ var buildings: Array[Node2D] = []
 var building_upgrade_levels:Dictionary={}
 var blacksmith_upgrades:Dictionary={"barracks_attack":0,"barracks_defense":0,"archery_attack":0,"archery_defense":0,"stable_attack":0,"stable_defense":0}
 var blacksmith_path:String=""
+var enemy_blacksmith_upgrades:Dictionary={"barracks_attack":0,"barracks_defense":0,"archery_attack":0,"archery_defense":0,"stable_attack":0,"stable_defense":0}
+var enemy_blacksmith_path:String=""
 var placing_building := false
 var pending_building := ""
 var building_ghost: Node2D
@@ -2981,8 +2983,9 @@ func apply_blacksmith_bonuses(unit:Node2D, group:String)->void:
         # Replace this group's complete Blacksmith contribution from its current tier.
         # This keeps recruitment and upgrades on the same idempotent path.
         unit.remove_unit_modifiers_by_source(source_id)
-        var attack_tier=int(blacksmith_upgrades.get(group+"_attack",0))
-        var defense_tier=int(blacksmith_upgrades.get(group+"_defense",0))
+        var tiers:Dictionary=blacksmith_upgrades if unit.team==0 else enemy_blacksmith_upgrades
+        var attack_tier=int(tiers.get(group+"_attack",0))
+        var defense_tier=int(tiers.get(group+"_defense",0))
         if attack_tier>=1:
                 unit.add_unit_modifier(source_id+":attack",source_id,{
                         "attack_damage":{"mode":"additive_percent","value":1.0 if attack_tier>=2 else 0.5}
@@ -2991,6 +2994,26 @@ func apply_blacksmith_bonuses(unit:Node2D, group:String)->void:
                 unit.add_unit_modifier(source_id+":defense",source_id,{
                         "damage_reduction":{"mode":"reduction","value":0.5 if defense_tier>=2 else 0.25}
                 })
+
+# The AI buys Blacksmith upgrades with its own stock: one permanent path, level 1 until its Blacksmith is upgraded.
+func enemy_blacksmith_level()->int:
+        for b in enemy_buildings:
+                if is_instance_valid(b) and b.building_type=="Blacksmith" and b.is_complete and b.health>0:return b.building_upgrade_level
+        return 0
+
+func purchase_enemy_blacksmith_upgrade(key:String)->bool:
+        var smith_level:=enemy_blacksmith_level()
+        var current_tier:int=int(enemy_blacksmith_upgrades.get(key,0))
+        if smith_level<1 or current_tier>=2 or (current_tier==1 and smith_level<2):return false
+        if int(enemy_resources.get("gold",0))<100 or int(enemy_resources.get("stone",0))<80:return false
+        enemy_resources["gold"]=int(enemy_resources["gold"])-100
+        enemy_resources["stone"]=int(enemy_resources["stone"])-80
+        enemy_blacksmith_upgrades[key]=current_tier+1
+        var group:String=key.trim_suffix("_attack").trim_suffix("_defense")
+        for unit in units:
+                if not is_instance_valid(unit) or unit.team!=1 or unit.soldier_data==null:continue
+                if str(BLACKSMITH_GROUP_BY_UNIT.get(unit.soldier_data.unit_id,""))==group:apply_blacksmith_bonuses(unit,group)
+        return true
 
 func find_blacksmith_level()->int:
         for b in buildings:

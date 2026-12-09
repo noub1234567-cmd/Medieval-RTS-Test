@@ -66,7 +66,7 @@ func _initialize()->void:
 		game.enemy_ai.step(game)
 		finish_sites(game)
 	var ai=game.enemy_ai
-	for type in ["Farm","Lumber Mill","Gold Mine","Archery Range","Stable","Guard Tower","House","Archer Tower","Cannon Tower","Siege Workshop"]:
+	for type in ["Farm","Lumber Mill","Gold Mine","Archery Range","Stable","Guard Tower","House","Archer Tower","Cannon Tower","Siege Workshop","Blacksmith"]:
 		if ai.count_type(game,type)==0:return fail("AI must build "+type)
 	if ai.tower_count(game)>5:return fail("tower cap")
 	var kinds:={}
@@ -97,6 +97,23 @@ func _initialize()->void:
 	victim.position=tower.position+Vector2(120,0)
 	await create_timer(1.8).timeout
 	if is_instance_valid(victim) and victim.health>=victim.max_health:return fail("Guard Tower must shoot player units")
+	# The Blacksmith gives the AI's troops the same permanent upgrades the player can buy.
+	game.enemy_resources["gold"]=5000
+	game.enemy_resources["stone"]=5000
+	ai.blacksmith_step(game)
+	ai.blacksmith_step(game)
+	ai.blacksmith_step(game)
+	if game.enemy_blacksmith_path=="":return fail("AI chooses a Blacksmith path")
+	var tier_key:String="barracks_"+game.enemy_blacksmith_path
+	if int(game.enemy_blacksmith_upgrades[tier_key])!=1:return fail("AI buys the first Blacksmith upgrade (%s)"%str(game.enemy_blacksmith_upgrades))
+	if int(game.enemy_blacksmith_upgrades.get("barracks_attack" if game.enemy_blacksmith_path=="defense" else "barracks_defense"))!=0:return fail("AI follows one permanent path")
+	var spear:Node2D=null
+	for u in game.units:
+		if is_instance_valid(u) and u.team==1 and u.soldier_data!=null and u.soldier_data.unit_id=="spearman":spear=u
+	if spear==null:return fail("a spearman exists")
+	if spear.blacksmith_group!="barracks":return fail("existing troops receive the upgrade")
+	# Player upgrades stay independent.
+	if int(game.blacksmith_upgrades["barracks_attack"])!=0:return fail("player upgrades untouched")
 	# Enemy Archer and Cannon Towers fight too; the Cannon Tower bombards player buildings.
 	var cannon:Node2D=null
 	for b in game.enemy_buildings:

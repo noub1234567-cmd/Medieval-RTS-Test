@@ -113,6 +113,7 @@ func next_building(game:Node,level:int)->String:
 	if level>=1 and count_type(game,"Archery Range")<1:return "Archery Range"
 	if level>=2 and count_type(game,"Stable")<1:return "Stable"
 	if level>=2 and count_type(game,"Quarry")<1:return "Quarry"
+	if level>=3 and count_type(game,"Blacksmith")<1:return "Blacksmith"
 	if level>=1 and tower_count(game)<mini(level,5):
 		if count_type(game,"Guard Tower")<1:return "Guard Tower"
 		if level>=2 and count_type(game,"Archer Tower")<2:return "Archer Tower"
@@ -176,6 +177,16 @@ func economy_step(game:Node)->void:
 		if kind=="":break
 		var node:Node2D=game.get_nearest_resource_node(base_pos,kind)
 		if node!=null:worker.harvest_target(node)
+
+# --- Blacksmith: pick one permanent path, then buy that path's upgrades for each troop group. ---
+
+func blacksmith_step(game:Node)->void:
+	if game.enemy_blacksmith_level()<1:return
+	if game.enemy_blacksmith_path=="":
+		# Hard players (and larger armies) favour defence; otherwise attack.
+		game.enemy_blacksmith_path="defense" if game.enemy_difficulty=="Hard" else "attack"
+	for group in ["barracks","archery","stable"]:
+		if game.purchase_enemy_blacksmith_upgrade(group+"_"+game.enemy_blacksmith_path):return
 
 # --- Military ---
 
@@ -249,6 +260,8 @@ func recruit(game:Node,level:int)->Node2D:
 	soldier.set_team(1)
 	soldier.position=game.find_spawn_position(producer.position)
 	game.units.append(soldier)
+	var smith_group:String=str(game.BLACKSMITH_GROUP_BY_UNIT.get(data.unit_id,""))
+	if smith_group!="":game.apply_blacksmith_bonuses(soldier,smith_group)
 	return soldier
 
 func army_size(game:Node)->int:
@@ -262,6 +275,7 @@ func step(game:Node)->void:
 	tick_count+=1
 	economy_step(game)
 	if tick_count%STRATEGY_EVERY_TICKS==0:strategy_step(game)
+	if tick_count%(STRATEGY_EVERY_TICKS*2)==0:blacksmith_step(game)
 
 func strategy_step(game:Node)->void:
 	var level:int=game.enemy_attack_level
