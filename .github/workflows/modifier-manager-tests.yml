@@ -53,6 +53,9 @@ on:
       - "scripts/debug_mode.gd"
       - "tests/test_debug_mode.gd"
       - "tests/test_bot_vs_bot_matrix.gd"
+      - "scripts/enemy_ai.gd"
+      - "scripts/enemy_orders.gd"
+      - "tests/test_enemy_parity.gd"
       - "tests/test_shielded_advance_formation.gd"
       - "scripts/tactic_requirement_validator.gd"
       - "tests/test_tactic_requirement_validator.gd"
@@ -233,6 +236,9 @@ jobs:
 
       - name: Run Enemy Orders (group tactics) tests
         run: godot --headless --path . --script tests/test_enemy_orders_group.gd
+
+      - name: Run Enemy Parity tests
+        run: godot --headless --path . --script tests/test_enemy_parity.gd
 
       - name: Run Auto-attack tests
         run: godot --headless --path . --script tests/test_auto_attack.gd
