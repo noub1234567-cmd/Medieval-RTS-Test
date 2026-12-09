@@ -37,6 +37,7 @@ const VolleyFocusFormationScript := preload("res://scripts/volley_focus_formatio
 const VolleyFocusOverlayScript := preload("res://scripts/volley_focus_area_overlay.gd")
 const ProjectileScript := preload("res://scripts/projectile.gd")
 const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
+const FormationLayoutsScript := preload("res://scripts/formation_layouts.gd")
 const GENERAL_DATA_PATHS: Array[String] = [
         "res://resources/generals/ironclad_vanguard.tres",
         "res://resources/generals/storm_marshal.tres",
@@ -97,6 +98,8 @@ var add_selection_mode:=false
 var shielded_advance_target_mode:=false
 var pending_shielded_advance:Dictionary={}
 var next_formation_group_id:=1
+# tactic_id -> units arranged into a tactic formation; discipline is released when the tactic ends.
+var arranged_tactic_units:Dictionary={}
 var shielded_advance_enabled:=false
 var active_shielded_formation:Dictionary={}
 var active_shield_units:Array[Node2D]=[]
@@ -1487,7 +1490,16 @@ func process_breach_and_storm(delta:float)->void:
                 for unit in candidates:
                         if str(unit.soldier_data.unit_id)==breach_storm.INFANTRY_ID:modifiers_by_unit[unit]=breach_storm.infantry_modifiers()
                 if tactic_manager.start_tactic_with_requirements("breach_and_storm",definition,0,candidates,float(definition.get("duration",8.0)),modifiers_by_unit):
-                        help_label.text="Breach & Storm: the wall fell and the infantry rush the gap!"
+                        # Deployment drawing 4: the siege engines press the breach while
+                        # the heavy infantry rank up behind them and rush the gap.
+                        var storm_siege:Array=[]
+                        var storm_infantry:Array=[]
+                        for unit in candidates:
+                                if breach_storm.SIEGE_IDS.has(str(unit.soldier_data.unit_id)):storm_siege.append(unit)
+                                elif str(unit.soldier_data.unit_id)==breach_storm.INFANTRY_ID:storm_infantry.append(unit)
+                        var slots:Dictionary=FormationLayoutsScript.breach_storm_layout(storm_siege,storm_infantry,breach.get("pos",Vector2.ZERO))
+                        for unit in slots:unit.move_to(slots[unit],false)
+                        help_label.text="Breach & Storm: the wall fell and the infantry rank up behind the engines to rush the gap!"
 
 func make_enemy_lancers()->Variant:
         var lancers=HeavyLancersScript.new()
@@ -1572,6 +1584,90 @@ func process_deep_raid(delta:float)->void:
         if tactic_manager.start_tactic_with_requirements("deep_raid",definition,0,raiders,float(definition.get("duration",10.0)),modifiers_by_unit):
                 help_label.text="Deep Raid: light cavalry are striking isolated enemies (+20% speed)."
 
+# ---- tactic formation arrangement helpers ----
+# Every tactic below marches its participants into the deployment drawing of the
+# 16-tactic field guide (scripts/formation_layouts.gd). move_to_formation gives the
+# player's units formation discipline, so they settle on their slot and fight from
+# the ranks; the discipline is released automatically when the tactic ends.
+
+func living_enemy_units() -> Array:
+        var enemies: Array = []
+        for unit in units:
+                if is_instance_valid(unit) and unit.team == 1 and unit.health > 0 and unit.soldier_data != null:
+                        enemies.append(unit)
+        return enemies
+
+func arrange_tactic_units(tactic_id: String, slots: Dictionary) -> void:
+        if slots.is_empty():
+                return
+        var group_id := next_formation_group_id
+        next_formation_group_id += 1
+        for unit in slots:
+                if is_instance_valid(unit):
+                        unit.move_to_formation(slots[unit], group_id)
+        var tracked: Array = arranged_tactic_units.get(tactic_id, [])
+        for unit in slots.keys():
+                if not tracked.has(unit):
+                        tracked.append(unit)
+        arranged_tactic_units[tactic_id] = tracked
+
+func process_formation_arrangement_cleanup() -> void:
+        if arranged_tactic_units.is_empty():
+                return
+        for tactic_id in arranged_tactic_units.keys():
+                if not tactic_manager.is_tactic_active(str(tactic_id), 0):
+                        for unit in arranged_tactic_units[tactic_id]:
+                                if is_instance_valid(unit):
+                                        unit.formation_hold = false
+                                        if not bool(unit.get("moving")) and not bool(unit.get("path_pending")):
+                                                unit.formation_group_id = -1
+                        arranged_tactic_units.erase(tactic_id)
+
+func nearest_tower_for_defenders(defenders:Array) -> Vector2:
+        var anchor: Vector2 = FormationLayoutsScript.centroid(defenders)
+        var best := INF
+        var best_pos: Vector2 = anchor
+        for structure in buildings:
+                if not is_instance_valid(structure) or structure.team != 0 or structure.health <= 0 or not structure.is_complete:
+                        continue
+                if not TowerSupportScript.TOWER_TYPES.has(str(structure.building_type)):
+                        continue
+                var distance: float = structure.position.distance_to(anchor)
+                if distance < best:
+                        best = distance
+                        best_pos = structure.position
+        return best_pos
+
+func nearest_damaged_gate_for_defenders(defenders:Array) -> Vector2:
+        var anchor: Vector2 = FormationLayoutsScript.centroid(defenders)
+        var best := INF
+        var best_pos: Vector2 = anchor
+        for structure in buildings:
+                if not is_instance_valid(structure) or structure.health <= 0:
+                        continue
+                if not last_stand.is_damaged_gate(structure):
+                        continue
+                var distance: float = structure.position.distance_to(anchor)
+                if distance < best:
+                        best = distance
+                        best_pos = structure.position
+        return best_pos
+
+func nearest_keep_for_defenders(defenders:Array) -> Vector2:
+        var anchor: Vector2 = FormationLayoutsScript.centroid(defenders)
+        var best := INF
+        var best_pos: Vector2 = anchor
+        for structure in buildings:
+                if not is_instance_valid(structure) or structure.team != 0 or structure.health <= 0 or not structure.is_complete:
+                        continue
+                if str(structure.building_type) != CitadelBastionScript.KEEP_TYPE:
+                        continue
+                var distance: float = structure.position.distance_to(anchor)
+                if distance < best:
+                        best = distance
+                        best_pos = structure.position
+        return best_pos
+
 func activate_unbreakable_phalanx()->void:
         if not phalanx_units.is_empty():return
         var members:Array=PhalanxScript.collect_members(selected)
@@ -1586,12 +1682,20 @@ func activate_unbreakable_phalanx()->void:
                 help_label.text="Phalanx could not form (units are busy with another tactic)."
                 return
         phalanx_units=members
+        # Deployment drawing 7: spearmen are the front rank facing the enemy,
+        # shield bearers hold the second rank behind them.
+        var spearmen:Array=[]
+        var shield_wall:Array=[]
+        for unit in members:
+                if str(unit.soldier_data.unit_id)==PhalanxScript.SPEARMAN_ID:spearmen.append(unit)
+                else:shield_wall.append(unit)
+        var slots:Dictionary=FormationLayoutsScript.phalanx_layout(spearmen,shield_wall,living_enemy_units())
+        arrange_tactic_units("unbreakable_phalanx",slots)
         for unit in members:
                 unit.hold_position=true
                 unit.target=null
-                unit.moving=false
                 unit.auto_engaged=false
-        help_label.text="Phalanx braced: Spearmen deal +50% against cavalry for 10 seconds."
+        help_label.text="Phalanx braced: spearmen form the front rank, shields hold the second rank (+50% vs cavalry)."
         refresh_command_buttons()
 
 func process_tower_support(delta:float)->void:
@@ -1605,7 +1709,16 @@ func process_tower_support(delta:float)->void:
         var modifiers_by_unit:Dictionary={}
         for unit in defenders:modifiers_by_unit[unit]=tower_support.defender_modifiers()
         if tactic_manager.start_tactic_with_requirements("tower_support_defense",definition,0,defenders,float(definition.get("duration",10.0)),modifiers_by_unit):
-                help_label.text="Tower Support: defenders fight under tower cover (+15% damage reduction, +10% attack speed)."
+                # Deployment drawing 8: spearmen and heavy infantry hold the line in
+                # front of the tower, archers split on both sides of it.
+                var tower_line:Array=[]
+                var tower_archers:Array=[]
+                for unit in defenders:
+                        if str(unit.soldier_data.unit_id)=="archer":tower_archers.append(unit)
+                        else:tower_line.append(unit)
+                var slots:Dictionary=FormationLayoutsScript.tower_support_layout(tower_line,tower_archers,living_enemy_units(),nearest_tower_for_defenders(defenders))
+                arrange_tactic_units("tower_support_defense",slots)
+                help_label.text="Tower Support: the line holds in front of the tower while the archers flank it (+15% damage reduction, +10% attack speed)."
 
 func process_last_stand(delta:float)->void:
         last_stand_timer-=delta
@@ -1618,7 +1731,16 @@ func process_last_stand(delta:float)->void:
         var modifiers_by_unit:Dictionary={}
         for unit in defenders:modifiers_by_unit[unit]=last_stand.modifiers_for(unit)
         if tactic_manager.start_tactic_with_requirements("last_stand_at_the_gate",definition,0,defenders,float(definition.get("duration",10.0)),modifiers_by_unit):
-                help_label.text="Last Stand: the gate is failing, defenders fight with fury (+30% attack speed, +20% damage reduction)."
+                # Deployment drawing 9: shield bearers lock the gate line, heavy
+                # infantry rank up right behind them.
+                var stand_shields:Array=[]
+                var stand_infantry:Array=[]
+                for unit in defenders:
+                        if str(unit.soldier_data.unit_id)==LastStandScript.SHIELD_ID:stand_shields.append(unit)
+                        elif str(unit.soldier_data.unit_id)==LastStandScript.INFANTRY_ID:stand_infantry.append(unit)
+                var slots:Dictionary=FormationLayoutsScript.last_stand_layout(stand_shields,stand_infantry,living_enemy_units(),nearest_damaged_gate_for_defenders(defenders))
+                arrange_tactic_units("last_stand_at_the_gate",slots)
+                help_label.text="Last Stand: shields lock the gate line, heavy infantry hold the second rank (+30% attack speed, +20% damage reduction)."
 
 func process_citadel_bastion(delta:float)->void:
         citadel_bastion_timer-=delta
@@ -1631,7 +1753,16 @@ func process_citadel_bastion(delta:float)->void:
         var modifiers_by_unit:Dictionary={}
         for unit in defenders:modifiers_by_unit[unit]=citadel_bastion.modifiers_for(unit)
         if tactic_manager.start_tactic_with_requirements("citadel_last_bastion",definition,0,defenders,float(definition.get("duration",12.0)),modifiers_by_unit):
-                help_label.text="Citadel Last Bastion: defenders hold the Keep (+25% archer speed, temporary shield for infantry)."
+                # Deployment drawing 10: infantry and spearmen hold the front line
+                # toward the enemy, archers split on both sides of the keep.
+                var keep_front:Array=[]
+                var keep_archers:Array=[]
+                for unit in defenders:
+                        if str(unit.soldier_data.unit_id)=="archer":keep_archers.append(unit)
+                        else:keep_front.append(unit)
+                var slots:Dictionary=FormationLayoutsScript.citadel_layout(keep_front,keep_archers,living_enemy_units(),nearest_keep_for_defenders(defenders))
+                arrange_tactic_units("citadel_last_bastion",slots)
+                help_label.text="Citadel Last Bastion: the front line faces the enemy while archers flank the keep (+25% archer speed, temporary shield)."
 
 func process_ambush_cover(delta:float)->void:
         if not ambush_first_strike.is_empty() and not tactic_manager.is_tactic_active("ambush_cover",0):
@@ -1648,7 +1779,17 @@ func process_ambush_cover(delta:float)->void:
         var participants:Array=validation.get("participants",[])
         if tactic_manager.start_tactic("ambush_cover",0,participants,float(definition.get("duration",6.0)),{}):
                 for unit in participants:ambush_first_strike[unit.get_instance_id()]=true
-                help_label.text="Ambush sprung! The hidden units strike with a critical first hit."
+                # Deployment drawing 11: the infantry ambush line waits in front,
+                # the archer line stands behind them at the forest edge.
+                var ambush_infantry:Array=[]
+                var ambush_archers:Array=[]
+                for unit in participants:
+                        if str(unit.soldier_data.unit_id)=="archer":ambush_archers.append(unit)
+                        else:ambush_infantry.append(unit)
+                var anchor:Vector2=FormationLayoutsScript.centroid(participants)
+                var slots:Dictionary=FormationLayoutsScript.ambush_layout(ambush_infantry,ambush_archers,living_enemy_units(),anchor)
+                arrange_tactic_units("ambush_cover",slots)
+                help_label.text="Ambush sprung! The infantry line strikes first while the archers cover from behind."
 
 func process_bait_flank(delta:float)->void:
         if pending_bait_flank.is_empty():return
@@ -1672,6 +1813,22 @@ func arm_bait_flank_from_selection(target_pos:Vector2)->void:
                         if str(unit.soldier_data.unit_id)=="large_shield_bearer":retreating_shield=true
         if not retreating_shield or bait.is_empty():return
         pending_bait_flank={"bait":bait,"window":bait_flank.WINDOW}
+        # Deployment drawing 12: selected light cavalry hold a reserve position on
+        # the flank instead of retreating with the bait line.
+        var hammer:Array=[]
+        for unit in selected:
+                if is_instance_valid(unit) and str(unit.soldier_data.unit_id)==bait_flank.HAMMER_ID:hammer.append(unit)
+        if not hammer.is_empty():
+                var bait_center:Vector2=FormationLayoutsScript.centroid(bait)
+                var forward:Vector2=Vector2.RIGHT
+                var threat:Variant=bait[0].get("target")
+                if threat!=null and is_instance_valid(threat):
+                        var to_threat:Vector2=(threat.position-bait_center).normalized()
+                        if to_threat.length()>=0.1:forward=to_threat
+                var reserve:Dictionary=FormationLayoutsScript.bait_reserve_slot(hammer,bait_center,forward)
+                if not reserve.is_empty():
+                        pending_bait_flank["reserve"]=reserve
+                        for unit in reserve:unit.move_to(reserve[unit],false)
         help_label.text="The bait pulls back! Strike the exposed enemy with light cavalry within 5 seconds."
 
 func process_vanguard_hold(delta:float)->void:
@@ -1703,7 +1860,20 @@ func process_vanguard_hold(delta:float)->void:
         if tactic_manager.start_tactic("vanguard_perimeter_hold",0,participants,float(definition.get("duration",10.0)),modifiers_by_unit):
                 vanguard_hold_units=participants.duplicate()
                 vanguard_regen_timer=0.0
-                help_label.text="Vanguard perimeter held! The line regenerates slowly while it fights."
+                # Deployment drawing 13: three defensive ranks — shields in front,
+                # spearmen in the middle, archers in the rear — around the held point.
+                var hold_shields:Array=[]
+                var hold_spears:Array=[]
+                var hold_archers:Array=[]
+                for unit in participants:
+                        var holder_id:=str(unit.soldier_data.unit_id)
+                        if holder_id=="large_shield_bearer":hold_shields.append(unit)
+                        elif holder_id=="spearman":hold_spears.append(unit)
+                        else:hold_archers.append(unit)
+                var slots:Dictionary=FormationLayoutsScript.vanguard_layout(hold_shields,hold_spears,hold_archers,living_enemy_units())
+                arrange_tactic_units("vanguard_perimeter_hold",slots)
+                for unit in participants:unit.hold_position=true
+                help_label.text="Vanguard perimeter held! Shields front the line, spearmen and archers rank behind it."
 
 func map_center()->Vector2:
         return grid_to_screen(Vector2i(GRID.x/2,GRID.y/2))
@@ -1724,7 +1894,18 @@ func activate_fighting_retreat()->void:
         if not FightingRetreatScript.in_combat(candidates,units):
                 help_label.text="Fighting Retreat can only be ordered during combat."
                 return
-        var destination:Vector2=FightingRetreatScript.retreat_destination(candidates,FightingRetreatScript.nearby_enemies(candidates,units))
+        var pressing:Array=FightingRetreatScript.nearby_enemies(candidates,units)
+        var destination:Vector2=FightingRetreatScript.retreat_destination(candidates,pressing)
+        var group_center:Vector2=Vector2.ZERO
+        for unit in candidates:group_center+=unit.position
+        group_center/=float(candidates.size())
+        var forward:Vector2=Vector2(0,1)
+        if not pressing.is_empty():
+                var threat:Vector2=Vector2.ZERO
+                for enemy in pressing:threat+=enemy.position
+                threat/=float(pressing.size())
+                var to_enemy:Vector2=(threat-group_center).normalized()
+                if to_enemy.length()>=0.1:forward=to_enemy
         var modifiers_by_unit:Dictionary={}
         for unit in archers:modifiers_by_unit[unit]=FightingRetreatScript.archer_modifiers()
         for unit in shields:modifiers_by_unit[unit]=FightingRetreatScript.rearguard_modifiers()
@@ -1732,10 +1913,13 @@ func activate_fighting_retreat()->void:
         if not tactic_manager.start_tactic_with_requirements("fighting_retreat",definition,0,candidates,float(definition.get("duration",8.0)),modifiers_by_unit):
                 help_label.text="Fighting Retreat could not start (units busy with another tactic)."
                 return
-        for unit in archers:unit.move_to(destination,false)
+        # Deployment drawing 14: shields form the covering rear-guard line facing the
+        # enemy; the archers line up at the retreat point behind them.
+        var slots:Dictionary=FormationLayoutsScript.fighting_retreat_layout(archers,shields,destination,forward)
+        arrange_tactic_units("fighting_retreat",slots)
         for unit in shields:unit.hold_position=true
         fighting_retreat_shields=shields.duplicate()
-        help_label.text="Fighting Retreat! Archers fall back behind the rearguard."
+        help_label.text="Fighting Retreat! Archers fall back behind the shield cover line."
 
 func process_fighting_retreat()->void:
         if fighting_retreat_shields.is_empty() or tactic_manager.is_tactic_active("fighting_retreat",0):return
@@ -1773,7 +1957,6 @@ func activate_siege_escort()->void:
                 help_label.text="Order the siege engine toward a hostile target before forming the escort."
                 return
         var escorts:Array=spearmen+shields
-        var slots:Array=SiegeEscortScript.escort_slots(escorts.size())
         var candidates:Array=[siege]
         candidates.append_array(escorts)
         var modifiers_by_unit:Dictionary={}
@@ -1782,14 +1965,22 @@ func activate_siege_escort()->void:
         if not tactic_manager.start_tactic_with_requirements("siege_escort",definition,0,candidates,float(definition.get("duration",10.0)),modifiers_by_unit):
                 help_label.text="Siege Escort could not form (units busy with another tactic)."
                 return
+        # Deployment drawing 15: shield bearers form the front rank toward the
+        # siege engine's target, spearmen flank the engine on both sides.
+        var escort_forward:Vector2=Vector2.RIGHT
+        var siege_target:Variant=siege.get("target")
+        if siege_target!=null and is_instance_valid(siege_target):
+                var to_target:Vector2=(siege_target.position-siege.position).normalized()
+                if to_target.length()>=0.1:escort_forward=to_target
+        var escort_slots:Dictionary=FormationLayoutsScript.siege_escort_slots(shields,spearmen,escort_forward,SiegeEscortScript.ESCORT_RING)
         siege_escort_slots={}
-        for i in range(escorts.size()):
-                siege_escort_slots[escorts[i]]=slots[i]
-                escorts[i].move_to(siege.position+slots[i],false)
+        for escort in escort_slots:
+                siege_escort_slots[escort]=escort_slots[escort]
+                escort.move_to(siege.position+escort_slots[escort],false)
         siege_escort_unit=siege
         siege_escort_last_pos=siege.position
         siege_escort_follow_timer=1.0
-        help_label.text="Siege formation! The escorts surround the advancing siege engine."
+        help_label.text="Siege formation! Shields lead toward the target, spearmen flank the engine."
 
 func process_siege_escort(delta:float)->void:
         if not tactic_manager.is_tactic_active("siege_escort",0):
@@ -1833,7 +2024,12 @@ func process_double_front_pressure(delta:float)->void:
         for unit in candidates:modifiers_by_unit[unit]=double_front_pressure.group_modifiers()
         var definition:Dictionary=TacticDefinitionsScript.get_definition("double_front_pressure")
         if tactic_manager.start_tactic_with_requirements("double_front_pressure",definition,0,candidates,float(definition.get("duration",10.0)),modifiers_by_unit):
-                help_label.text="Double-Front Pressure! The enemy defense is split in two."
+                # Deployment drawing 16: each front keeps its own internal shape —
+                # the infantry front ranks up, the cavalry front rides abreast.
+                for front in fronts:
+                        var slots:Dictionary=FormationLayoutsScript.double_front_layout(front,living_enemy_units())
+                        arrange_tactic_units("double_front_pressure",slots)
+                help_label.text="Double-Front Pressure! Both fronts rank up while the enemy defense is split in two."
 
 func process_phalanx()->void:
         if phalanx_units.is_empty() or tactic_manager.is_tactic_active("unbreakable_phalanx",0):return
@@ -2496,19 +2692,33 @@ func attack_or_move(target_pos:Vector2) -> void:
                                 help_label.text="Shielded formation move order issued; ranks preserved."
                                 return
                 arm_bait_flank_from_selection(target_pos)
-                if selected.size()==1:
+                var reserve:Dictionary=pending_bait_flank.get("reserve",{}) if not pending_bait_flank.is_empty() else {}
+                var movers:Array=[]
+                for unit in selected:
+                        if reserve.has(unit):
+                                unit.move_to(reserve[unit],false)
+                        else:
+                                movers.append(unit)
+                if movers.size()==1:
                         # A single unit should move to the exact point the player clicked.
-                        selected[0].move_to(target_pos,false)
-                else:
-                        # Assign randomized, obstacle-aware arrival positions around the order point.
-                        var arrival_slots:=find_random_formation_positions(world_to_grid(target_pos),selected.size())
-                        for i in range(selected.size()):
-                                if i<arrival_slots.size():
-                                        selected[i].move_to(arrival_slots[i])
-                                else:
-                                        # Safe fallback when the nearby area has too few free cells.
-                                        selected[i].move_to(snap_to_map_cell(target_pos))
-                help_label.text="Move order issued."
+                        movers[0].move_to(target_pos,false)
+                elif not movers.is_empty():
+                        var cavalry_ranks:Dictionary=FormationLayoutsScript.cavalry_move_rows(movers,target_pos)
+                        if not cavalry_ranks.is_empty():
+                                # Deployment drawings 5 and 6: pure cavalry ride in ranks —
+                                # light cavalry abreast, heavy cavalry in two ranks.
+                                for unit in cavalry_ranks:unit.move_to(cavalry_ranks[unit],false)
+                        else:
+                                # Assign randomized, obstacle-aware arrival positions around the order point.
+                                var arrival_slots:=find_random_formation_positions(world_to_grid(target_pos),movers.size())
+                                for i in range(movers.size()):
+                                        if i<arrival_slots.size():
+                                                movers[i].move_to(arrival_slots[i])
+                                        else:
+                                                # Safe fallback when the nearby area has too few free cells.
+                                                movers[i].move_to(snap_to_map_cell(target_pos))
+                if pending_bait_flank.is_empty():
+                        help_label.text="Move order issued."
 
 func find_random_formation_positions(center_cell:Vector2i,unit_count:int)->Array[Vector2]:
         var chosen:Array[Vector2]=[]
@@ -4917,6 +5127,7 @@ func _process(delta:float) -> void:
         process_vanguard_hold(delta)
         process_siege_escort(delta)
         process_double_front_pressure(delta)
+        process_formation_arrangement_cleanup()
         process_fighting_retreat()
         process_traps(delta)
         if placing_building and is_instance_valid(building_ghost):update_building_ghost()
