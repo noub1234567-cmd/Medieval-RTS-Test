@@ -14,9 +14,15 @@ const FIRST_STRIKE_MULTIPLIER:=1.45
 # unit instance id -> accumulated stationary seconds beside a forest edge
 var _stationary:Dictionary={}
 
-static func _is_ambusher(unit:Variant)->bool:
+# The team this detector works for (0 = player, 1 = enemy AI).
+var own_team:int=0
+
+func foe_team()->int:
+	return 1-own_team
+
+func _is_ambusher(unit:Variant)->bool:
 	if unit==null or not is_instance_valid(unit):return false
-	if int(unit.get("team"))!=0 or int(unit.get("health"))<=0:return false
+	if int(unit.get("team"))!=own_team or int(unit.get("health"))<=0:return false
 	var data:Variant=unit.get("soldier_data")
 	return data!=null and AMBUSHER_IDS.has(str(data.get("unit_id")))
 
@@ -53,7 +59,7 @@ func detect(all_units:Array,tree_positions:Array)->Array:
 		if _is_ambusher(unit) and is_hidden(unit):ambushers.append(unit)
 	if ambushers.is_empty():return []
 	for enemy in all_units:
-		if not is_instance_valid(enemy) or int(enemy.get("team"))!=1 or int(enemy.get("health"))<=0:continue
+		if not is_instance_valid(enemy) or int(enemy.get("team"))!=foe_team() or int(enemy.get("health"))<=0:continue
 		if enemy.get("soldier_data")==null:continue
 		for ambusher in ambushers:
 			if ambusher.position.distance_to(enemy.position)<=APPROACH_RADIUS:return ambushers

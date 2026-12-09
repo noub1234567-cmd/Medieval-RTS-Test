@@ -15,6 +15,12 @@ const SLOW_DURATION:=3.0
 # unit instance id -> {"pos":Vector2,"dir":Vector2,"distance":float,"idle":float}
 var _state:Dictionary={}
 
+# The team this detector works for (0 = player, 1 = enemy AI).
+var own_team:int=0
+
+func foe_team()->int:
+	return 1-own_team
+
 func _is_lancer(unit:Variant)->bool:
 	if unit==null or not is_instance_valid(unit):return false
 	var data:Variant=unit.get("soldier_data")
@@ -23,7 +29,7 @@ func _is_lancer(unit:Variant)->bool:
 func update(all_units:Array,delta:float)->void:
 	var seen:Dictionary={}
 	for unit in all_units:
-		if int(unit.get("team") if is_instance_valid(unit) else -1)!=0 or not _is_lancer(unit):continue
+		if int(unit.get("team") if is_instance_valid(unit) else -1)!=own_team or not _is_lancer(unit):continue
 		var id:int=unit.get_instance_id()
 		seen[id]=true
 		if not _state.has(id):

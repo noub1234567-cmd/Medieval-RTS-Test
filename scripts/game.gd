@@ -54,6 +54,7 @@ var tactic_manager = TacticManagerScript.new()
 var breach_storm = BreachStormScript.new()
 var deep_raid = DeepRaidScript.new()
 var heavy_lancers = HeavyLancersScript.new()
+var enemy_lancers = make_enemy_lancers()
 var phalanx_button:Button=null
 var phalanx_units:Array=[]
 var tower_support = TowerSupportScript.new()
@@ -1479,6 +1480,74 @@ func process_breach_and_storm(delta:float)->void:
                 if tactic_manager.start_tactic_with_requirements("breach_and_storm",definition,0,candidates,float(definition.get("duration",8.0)),modifiers_by_unit):
                         help_label.text="Breach & Storm: the wall fell and the infantry rush the gap!"
 
+func make_enemy_lancers()->Variant:
+        var lancers=HeavyLancersScript.new()
+        lancers.own_team=1
+        return lancers
+
+# The AI uses the same automatic tactics as the player, evaluated for team 1 by mirrored detectors.
+var enemy_detectors:Dictionary={}
+var enemy_tactic_timer:=0.0
+
+func enemy_detector(key:String,script:Script)->Variant:
+        if not enemy_detectors.has(key):
+                var detector=script.new()
+                detector.own_team=1
+                enemy_detectors[key]=detector
+        return enemy_detectors[key]
+
+func start_enemy_tactic(tactic_id:String,candidates:Array,modifiers_by_unit:Dictionary,fallback_duration:float)->bool:
+        if candidates.is_empty() or tactic_manager.is_tactic_active(tactic_id,1):return false
+        var definition:Dictionary=TacticDefinitionsScript.get_definition(tactic_id)
+        return tactic_manager.start_tactic_with_requirements(tactic_id,definition,1,candidates,float(definition.get("duration",fallback_duration)),modifiers_by_unit)
+
+func process_enemy_tactics(delta:float)->void:
+        # Siege breach detection tracks per-frame attackers, so it runs every frame.
+        var breach=enemy_detector("breach",BreachStormScript)
+        for breach_event in breach.update(buildings,units,delta):
+                var storm_units:Array=breach.collect_candidates(breach_event,units)
+                var storm_modifiers:Dictionary={}
+                for unit in storm_units:
+                        if str(unit.soldier_data.unit_id)==breach.INFANTRY_ID:storm_modifiers[unit]=breach.infantry_modifiers()
+                start_enemy_tactic("breach_and_storm",storm_units,storm_modifiers,8.0)
+        enemy_tactic_timer-=delta
+        if enemy_tactic_timer>0.0:return
+        enemy_tactic_timer=0.5
+        var raiders:Array=enemy_detector("raid",DeepRaidScript).detect(units)
+        var raid_modifiers:Dictionary={}
+        for unit in raiders:raid_modifiers[unit]=DeepRaidScript.raider_modifiers()
+        start_enemy_tactic("deep_raid",raiders,raid_modifiers,10.0)
+        var support=enemy_detector("tower_support",TowerSupportScript)
+        var supporters:Array=support.detect(enemy_buildings,units)
+        var support_modifiers:Dictionary={}
+        for unit in supporters:support_modifiers[unit]=TowerSupportScript.defender_modifiers()
+        start_enemy_tactic("tower_support_defense",supporters,support_modifiers,10.0)
+        var stand=enemy_detector("last_stand",LastStandScript)
+        var gate_defenders:Array=stand.detect(enemy_buildings,units)
+        var stand_modifiers:Dictionary={}
+        for unit in gate_defenders:stand_modifiers[unit]=LastStandScript.modifiers_for(unit)
+        start_enemy_tactic("last_stand_at_the_gate",gate_defenders,stand_modifiers,10.0)
+        var bastion=enemy_detector("bastion",CitadelBastionScript)
+        var keep_defenders:Array=bastion.detect(enemy_buildings,units)
+        var bastion_modifiers:Dictionary={}
+        for unit in keep_defenders:bastion_modifiers[unit]=CitadelBastionScript.modifiers_for(unit)
+        start_enemy_tactic("citadel_last_bastion",keep_defenders,bastion_modifiers,12.0)
+        var fronts:Array=enemy_detector("double_front",DoubleFrontScript).detect(units)
+        if not fronts.is_empty():
+                var front_units:Array=fronts[0]+fronts[1]
+                var front_modifiers:Dictionary={}
+                for unit in front_units:front_modifiers[unit]=DoubleFrontScript.group_modifiers()
+                start_enemy_tactic("double_front_pressure",front_units,front_modifiers,10.0)
+        if not tactic_manager.is_tactic_active("ambush_cover",1):
+                var ambushers:Array=enemy_detector("ambush",AmbushCoverScript).detect(units,tree_positions)
+                if not ambushers.is_empty():
+                        var ambush_definition:Dictionary=TacticDefinitionsScript.get_definition("ambush_cover")
+                        var validation:Dictionary=TacticRequirementValidatorScript.validate(ambush_definition,ambushers,1)
+                        if bool(validation.get("valid",false)):
+                                var participants:Array=validation.get("participants",[])
+                                if tactic_manager.start_tactic("ambush_cover",1,participants,float(ambush_definition.get("duration",6.0)),{}):
+                                        for unit in participants:ambush_first_strike[unit.get_instance_id()]=true
+
 func process_deep_raid(delta:float)->void:
         deep_raid_check_timer-=delta
         if deep_raid_check_timer>0.0:return
@@ -1766,7 +1835,7 @@ func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
         var multiplier:=1.0
         if PhalanxScript.is_spearman(attacker) and tactic_manager.get_active_tactic_for_unit(attacker)=="unbreakable_phalanx" and is_instance_valid(target) and target.get("soldier_data")!=null and str(target.soldier_data.unit_class)=="cavalry":
                 multiplier*=PhalanxScript.SPEARMAN_VS_CAVALRY
-        if is_instance_valid(target) and target.get("soldier_data")!=null and int(target.get("team"))==1 and heavy_lancers.is_charged(attacker):
+        if is_instance_valid(attacker) and is_instance_valid(target) and target.get("soldier_data")!=null and int(target.get("team"))==1-int(attacker.get("team")) and lancers_for(attacker).is_charged(attacker):
                 multiplier*=heavy_lancers.DAMAGE_MULTIPLIER
         if is_instance_valid(attacker) and ambush_first_strike.has(attacker.get_instance_id()):
                 ambush_first_strike.erase(attacker.get_instance_id())
@@ -1774,14 +1843,20 @@ func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
         if active_pincer_flank.is_empty():return multiplier
         return multiplier*pincer_flank_monitor.get_attack_damage_multiplier(attacker,target)
 
+func lancers_for(unit:Node)->Variant:
+        return heavy_lancers if int(unit.get("team"))==0 else enemy_lancers
+
 func resolve_heavy_lancer_hit(attacker:Node,target:Node)->void:
-        if not is_instance_valid(target) or target.get("soldier_data")==null or int(target.get("team"))!=1 or not heavy_lancers.is_charged(attacker):return
-        var charged:Array=heavy_lancers.charged_units(units)
+        if not is_instance_valid(attacker) or not is_instance_valid(target) or target.get("soldier_data")==null:return
+        var side:int=int(attacker.get("team"))
+        var lancers:Variant=lancers_for(attacker)
+        if int(target.get("team"))!=1-side or not lancers.is_charged(attacker):return
+        var charged:Array=lancers.charged_units(units)
         var definition:Dictionary=TacticDefinitionsScript.get_definition("heavy_lancers_charge")
-        if tactic_manager.start_tactic_with_requirements("heavy_lancers_charge",definition,0,charged,float(definition.get("duration",6.0)),{}):
+        if tactic_manager.start_tactic_with_requirements("heavy_lancers_charge",definition,side,charged,float(definition.get("duration",6.0)),{}) and side==0:
                 help_label.text="Heavy Lancers Charge: the charge crashes into the enemy line!"
-        heavy_lancers.apply_slow(target)
-        heavy_lancers.spend_charge(attacker)
+        lancers.apply_slow(target)
+        lancers.spend_charge(attacker)
 
 
 func cancel_pincer_flank()->void:
@@ -4728,6 +4803,8 @@ func _process(delta:float) -> void:
         process_breach_and_storm(delta)
         process_deep_raid(delta)
         heavy_lancers.update(units,delta)
+        enemy_lancers.update(units,delta)
+        if enemy_enabled:process_enemy_tactics(delta)
         process_phalanx()
         process_tower_support(delta)
         process_last_stand(delta)

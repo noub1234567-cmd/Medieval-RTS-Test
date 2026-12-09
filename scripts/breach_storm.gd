@@ -14,6 +14,12 @@ const ATTACKER_MEMORY:=2.0
 var _watch:Dictionary={}
 var _clock:=0.0
 
+# The team this detector works for (0 = player, 1 = enemy AI).
+var own_team:int=0
+
+func foe_team()->int:
+	return 1-own_team
+
 func _is_siege(unit:Node)->bool:
 	var data:Variant=unit.get("soldier_data")
 	return data!=null and SIEGE_IDS.has(str(data.get("unit_id")))
@@ -35,7 +41,7 @@ func update(enemy_buildings:Array,player_units:Array,delta:float)->Array:
 		_watch.erase(wall_id)
 	var siege_units:Array=[]
 	for unit in player_units:
-		if is_instance_valid(unit) and int(unit.get("team"))==0 and int(unit.get("health"))>0 and _is_siege(unit):
+		if is_instance_valid(unit) and int(unit.get("team"))==own_team and int(unit.get("health"))>0 and _is_siege(unit):
 			siege_units.append(unit)
 	for wall_id in alive.keys():
 		var wall:Node2D=alive[wall_id]
@@ -56,7 +62,7 @@ func collect_candidates(breach:Dictionary,player_units:Array)->Array:
 		if is_instance_valid(siege_unit) and int(siege_unit.get("health"))>0:candidates.append(siege_unit)
 	var center:Vector2=breach.get("pos",Vector2.ZERO)
 	for unit in player_units:
-		if not is_instance_valid(unit) or int(unit.get("team"))!=0 or int(unit.get("health"))<=0:continue
+		if not is_instance_valid(unit) or int(unit.get("team"))!=own_team or int(unit.get("health"))<=0:continue
 		var data:Variant=unit.get("soldier_data")
 		if data==null or str(data.get("unit_id"))!=INFANTRY_ID:continue
 		if unit.position.distance_to(center)<=INFANTRY_RADIUS:candidates.append(unit)

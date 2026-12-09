@@ -11,19 +11,25 @@ const ENGAGE_MARGIN:=40.0
 const GROUP_SPEED_BONUS:=0.15
 const GROUP_ATTACK_SPEED_FACTOR:=1.0/1.15
 
+# The team this detector works for (0 = player, 1 = enemy AI).
+var own_team:int=0
+
+func foe_team()->int:
+	return 1-own_team
+
 static func _unit_id(unit:Node)->String:
 	if unit==null or not is_instance_valid(unit):return ""
 	var data:Variant=unit.get("soldier_data")
 	return "" if data==null else str(data.get("unit_id"))
 
 # Living player units locked in melee/range with a living enemy target.
-static func engaged_units(all_units:Array)->Array:
+func engaged_units(all_units:Array)->Array:
 	var engaged:Array=[]
 	for unit in all_units:
-		if not is_instance_valid(unit) or int(unit.get("team"))!=0 or int(unit.get("health"))<=0:continue
+		if not is_instance_valid(unit) or int(unit.get("team"))!=own_team or int(unit.get("health"))<=0:continue
 		if unit.get("soldier_data")==null:continue
 		var target:Variant=unit.get("target")
-		if target==null or not is_instance_valid(target) or not (target is Node2D) or int(target.get("team"))!=1 or int(target.get("health"))<=0:continue
+		if target==null or not is_instance_valid(target) or not (target is Node2D) or int(target.get("team"))!=foe_team() or int(target.get("health"))<=0:continue
 		if target.get("soldier_data")==null:continue
 		if unit.position.distance_to(target.position)>float(unit.get("attack_range"))+ENGAGE_MARGIN:continue
 		engaged.append(unit)
