@@ -66,6 +66,9 @@ const STRINGS := {
         "alert_no_room": {"en": "Not enough room for new units (population)", "ar": "لا سكان كافون للوحدات الجديدة"},
         "alert_general_down": {"en": "A general has fallen!", "ar": "سقط أحد الجنرالات!"},
         "alert_rally": {"en": "Rally cry! Nearby troops empowered for %ds", "ar": "صيحة القيادة! تعززت القوات القريبة لمدة %d ثانية"},
+        # general leadership (phase 14)
+        "alert_general_leads": {"en": "General %s now leads %s!", "ar": "الجنرال %s يقود %s الآن!"},
+        "sel_leads": {"en": "Leads", "ar": "يقود"},
         "alert_day": {"en": "Night falls - vision shrinks, ambushes thrive", "ar": "حلّ الليل - تقل الرؤية ويزدهر الكمين"},
         "alert_day2": {"en": "Dawn breaks - vision restored", "ar": "طلع الفجر - عادت الرؤية"},
         # result screen (A1)

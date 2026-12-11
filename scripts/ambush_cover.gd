@@ -11,6 +11,12 @@ const SETUP_TIME:=5.0
 const APPROACH_RADIUS:=240.0
 const FIRST_STRIKE_MULTIPLIER:=1.45
 
+# Phase 14: Shadow Archer's general bonus (ambush_setup_time_seconds 2.0)
+# shortens the setup while he leads ambush_cover for this detector's team.
+# game.gd refreshes this from GeneralLeadership every frame; the default keeps
+# the shipped 5s so standalone detector tests are untouched.
+var setup_time:float=SETUP_TIME
+
 # unit instance id -> accumulated stationary seconds beside a forest edge
 var _stationary:Dictionary={}
 
@@ -18,49 +24,49 @@ var _stationary:Dictionary={}
 var own_team:int=0
 
 func foe_team()->int:
-	return 1-own_team
+        return 1-own_team
 
 func _is_ambusher(unit:Variant)->bool:
-	if unit==null or not is_instance_valid(unit):return false
-	if int(unit.get("team"))!=own_team or int(unit.get("health"))<=0:return false
-	var data:Variant=unit.get("soldier_data")
-	return data!=null and AMBUSHER_IDS.has(str(data.get("unit_id")))
+        if unit==null or not is_instance_valid(unit):return false
+        if int(unit.get("team"))!=own_team or int(unit.get("health"))<=0:return false
+        var data:Variant=unit.get("soldier_data")
+        return data!=null and AMBUSHER_IDS.has(str(data.get("unit_id")))
 
 static func near_forest(unit:Node,tree_positions:Array)->bool:
-	for tree_pos in tree_positions:
-		if unit.position.distance_to(tree_pos)<=TREE_PROXIMITY:return true
-	return false
+        for tree_pos in tree_positions:
+                if unit.position.distance_to(tree_pos)<=TREE_PROXIMITY:return true
+        return false
 
 static func is_stationary(unit:Node)->bool:
-	return not bool(unit.get("moving")) and not bool(unit.get("path_pending"))
+        return not bool(unit.get("moving")) and not bool(unit.get("path_pending"))
 
 # Accumulate stationary time for every candidate ambusher; movement or leaving the
 # forest edge resets the setup.
 func update(all_units:Array,tree_positions:Array,delta:float)->void:
-	var seen:Dictionary={}
-	for unit in all_units:
-		if not _is_ambusher(unit):continue
-		var id:int=unit.get_instance_id()
-		seen[id]=true
-		if not is_stationary(unit) or not near_forest(unit,tree_positions):
-			_stationary.erase(id)
-			continue
-		_stationary[id]=float(_stationary.get(id,0.0))+delta
-	for id in _stationary.keys():
-		if not seen.has(id):_stationary.erase(id)
+        var seen:Dictionary={}
+        for unit in all_units:
+                if not _is_ambusher(unit):continue
+                var id:int=unit.get_instance_id()
+                seen[id]=true
+                if not is_stationary(unit) or not near_forest(unit,tree_positions):
+                        _stationary.erase(id)
+                        continue
+                _stationary[id]=float(_stationary.get(id,0.0))+delta
+        for id in _stationary.keys():
+                if not seen.has(id):_stationary.erase(id)
 
 func is_hidden(unit:Node)->bool:
-	return float(_stationary.get(unit.get_instance_id(),0.0))>=SETUP_TIME
+        return float(_stationary.get(unit.get_instance_id(),0.0))>=setup_time
 
 # Hidden units with an approaching enemy inside the trigger radius; [] otherwise.
 func detect(all_units:Array,tree_positions:Array)->Array:
-	var ambushers:Array=[]
-	for unit in all_units:
-		if _is_ambusher(unit) and is_hidden(unit):ambushers.append(unit)
-	if ambushers.is_empty():return []
-	for enemy in all_units:
-		if not is_instance_valid(enemy) or int(enemy.get("team"))!=foe_team() or int(enemy.get("health"))<=0:continue
-		if enemy.get("soldier_data")==null:continue
-		for ambusher in ambushers:
-			if ambusher.position.distance_to(enemy.position)<=APPROACH_RADIUS:return ambushers
-	return []
+        var ambushers:Array=[]
+        for unit in all_units:
+                if _is_ambusher(unit) and is_hidden(unit):ambushers.append(unit)
+        if ambushers.is_empty():return []
+        for enemy in all_units:
+                if not is_instance_valid(enemy) or int(enemy.get("team"))!=foe_team() or int(enemy.get("health"))<=0:continue
+                if enemy.get("soldier_data")==null:continue
+                for ambusher in ambushers:
+                        if ambusher.position.distance_to(enemy.position)<=APPROACH_RADIUS:return ambushers
+        return []

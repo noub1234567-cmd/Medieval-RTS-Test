@@ -98,10 +98,17 @@ func apply_hit()->void:
         # notification is now symmetric.
         if is_instance_valid(attacker) and hit_parent!=null and hit_parent.has_method("notify_tactical_attack_hit"):
                 hit_parent.call("notify_tactical_attack_hit",attacker,target)
+        # Phase 14: building-sourced projectiles (attacker unset - towers, wall
+        # weapons) respect the defender's general leadership tower-arrow evasion
+        # (Storm Marshal leading Deep Raid: cavalry take 10% less from them).
+        # Unit-sourced shots keep full damage.
+        var effective_damage:int=damage
+        if not is_instance_valid(attacker) and hit_parent!=null and hit_parent.has_method("leadership_tower_arrow_multiplier"):
+                effective_damage=int(round(float(damage)*float(hit_parent.call("leadership_tower_arrow_multiplier",target))))
         if target.has_method("is_large_shield_bearer"):
-                target.take_damage(damage,"projectile")
+                target.take_damage(effective_damage,"projectile")
         else:
-                target.take_damage(damage)
+                target.take_damage(effective_damage)
         if splash_radius<=0.0:return
         var parent:=get_parent()
         if parent==null:return

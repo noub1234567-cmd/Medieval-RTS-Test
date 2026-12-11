@@ -13,6 +13,7 @@ const BuildingScript := preload("res://scripts/building.gd")
 const TerrainChunkScript := preload("res://scripts/terrain_chunk.gd")
 const GeneralManagerScript := preload("res://scripts/general_manager.gd")
 const TacticManagerScript := preload("res://scripts/tactic_manager.gd")
+const GeneralLeadershipScript := preload("res://scripts/general_leadership.gd")
 const BreachStormScript := preload("res://scripts/breach_storm.gd")
 const DeepRaidScript := preload("res://scripts/deep_raid.gd")
 const HeavyLancersScript := preload("res://scripts/heavy_lancers.gd")
@@ -55,6 +56,12 @@ var general_manager = GeneralManagerScript.new()
 # The AI owns its own general pool so both sides can recruit the same 8 generals.
 var enemy_general_manager = GeneralManagerScript.new()
 var tactic_manager = TacticManagerScript.new()
+# Phase 14: the general <-> tactic link made real. tactic_manager notifies this
+# manager on every successful start; the owning general (recruited + alive)
+# then LEADS the formation and his general_bonus applies until the tactic ends
+# or he falls. Linked data: TacticDefinitions.general_id (authority) cross-
+# checked against every GeneralData.tactic_ids at startup.
+var general_leadership = GeneralLeadershipScript.new()
 var breach_storm = BreachStormScript.new()
 var deep_raid = DeepRaidScript.new()
 var heavy_lancers = HeavyLancersScript.new()
@@ -368,6 +375,7 @@ var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "
 
 func _ready() -> void:
         register_general_definitions()
+        setup_general_leadership()
         var overlay := OverlayScene.instantiate()
         overlay.name = "SelectionOverlay"
         add_child(overlay)
@@ -418,6 +426,56 @@ func register_general_definitions()->void:
                         push_error("Failed to register player general definition: "+path)
                 if not enemy_general_manager.register_general(data):
                         push_error("Failed to register enemy general definition: "+path)
+
+# Phase 14: wire the leadership system. The tactic->general link comes from
+# TacticDefinitions (authority); every GeneralData.tactic_ids is cross-checked
+# against it so the .tres files can never silently drift again.
+func setup_general_leadership()->void:
+        general_leadership.tactic_manager=tactic_manager
+        general_leadership.units_provider=func()->Array: return units
+        general_leadership.buildings_provider=func()->Array:
+                var all:Array=[]
+                all.append_array(buildings)
+                all.append_array(enemy_buildings)
+                return all
+        general_leadership.general_unit_provider=leadership_general_unit
+        general_leadership.activation_listener=on_general_leadership_activated
+        tactic_manager.leadership_hook=general_leadership
+        var link_problems:=GeneralLeadershipScript.validate_links(_registered_general_definitions())
+        for problem in link_problems:
+                push_error("General/tactic link broken: "+problem)
+
+# The leadership provider: a general leads only when he is recruited in HIS
+# team's pool AND alive on the battlefield (not merely registered).
+func leadership_general_unit(team_id:int,general_id:String)->Node2D:
+        var manager:Variant=general_manager if team_id==0 else enemy_general_manager
+        if not manager.is_recruited(general_id):return null
+        for u in units:
+                if is_instance_valid(u) and u.team==team_id and u.health>0 and u.is_general \
+                                and u.general_data!=null and str(u.general_data.general_id)==general_id:
+                        return u
+        return null
+
+func _registered_general_definitions()->Array:
+        var definitions:Array=[]
+        for general_id in general_manager.get_registered_general_ids():
+                var data:Resource=general_manager.get_general(str(general_id))
+                if data!=null:definitions.append(data)
+        return definitions
+
+# Leadership activation feedback: a player-facing alert for team 0, a replay
+# decision-log entry for both teams (D5 pattern).
+func on_general_leadership_activated(general_id:String,tactic_id:String,team_id:int,general_node:Node)->void:
+        var data:Resource=(general_manager if team_id==0 else enemy_general_manager).get_general(general_id)
+        var display_name:String=str(data.display_name) if data!=null else general_id
+        decision_log.append({"t":snappedf(sim_time,0.1),"type":"general_leadership","general":general_id,"tactic":tactic_id,"team":team_id})
+        if team_id==0 and is_instance_valid(general_node):
+                alert_center.push(I18NScript.tf("alert_general_leads",[display_name,GeneralLeadershipScript.tactic_display_name(tactic_id)]),general_node.position,Color(1.0,0.86,0.25),"",0.0,sim_time)
+
+# Projectile hook: tower-arrow evasion fraction for the defender's team (0 when
+# no relevant leadership -> full damage).
+func leadership_tower_arrow_multiplier(target_unit:Node)->float:
+        return general_leadership.tower_arrow_damage_multiplier(target_unit)
 
 func build_terrain() -> void:
         # Terrain is drawn in chunks so off-screen parts are skipped by the renderer.
@@ -1727,7 +1785,11 @@ func process_enemy_tactics(delta:float)->void:
         # is_hidden() reads _stationary, which only update() fills; without this
         # call the map stayed empty forever and team 1 could never trigger
         # ambush_cover no matter how long it waited beside a forest edge.
-        enemy_detector("ambush",AmbushCoverScript).update(units,tree_positions,delta)
+        # Phase 14: the setup window follows team 1's leadership (Shadow Archer
+        # leading Ambush Cover sets up 2s faster).
+        var enemy_ambush_detector:Variant=enemy_detector("ambush",AmbushCoverScript)
+        enemy_ambush_detector.setup_time=general_leadership.ambush_setup_time(1,AmbushCoverScript.SETUP_TIME)
+        enemy_ambush_detector.update(units,tree_positions,delta)
         # Siege breach detection tracks per-frame attackers, so it runs every frame.
         var breach=enemy_detector("breach",BreachStormScript)
         for breach_event in breach.update(buildings,units,delta):
@@ -2310,11 +2372,18 @@ func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
         if is_instance_valid(attacker) and ambush_first_strike.has(attacker.get_instance_id()):
                 ambush_first_strike.erase(attacker.get_instance_id())
                 multiplier*=AmbushCoverScript.FIRST_STRIKE_MULTIPLIER
+                # Phase 14: Shadow Archer leading Ambush Cover sharpens the first
+                # strike with his critical_damage_percent general bonus.
+                multiplier*=1.0+general_leadership.effect_value(int(attacker.get("team")),"ambush_cover","critical_damage_percent")
         multiplier*=enemy_orders.pincer_multiplier(attacker,target)
         # B1 (phase 13): general presence - aura within 160px, mastery bonus for
         # the general's troop types, rally cry window. All team-aware, and all
         # zero for matches without recruited generals (tests untouched).
         multiplier*=general_damage_multiplier(attacker)
+        # Phase 14: general leadership - the leading general's attack-time
+        # general_bonus (flank/rear, armor piercing, vs unarmored, vs cavalry)
+        # applies through one central, team-aware query.
+        multiplier*=general_leadership.attack_damage_multiplier(attacker,target)
         if active_pincer_flank.is_empty():return multiplier
         return multiplier*pincer_flank_monitor.get_attack_damage_multiplier(attacker,target)
 
@@ -3840,6 +3909,15 @@ func populate_generals_hall(hall:Node2D,container:VBoxContainer)->void:
                 specialization.text=data.specialization_description
                 specialization.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
                 list.add_child(specialization)
+                # Phase 14: make the real general<->tactic link visible in the hall.
+                var linked:=GeneralLeadershipScript.tactics_for_general(general_id)
+                if not linked.is_empty():
+                        var tactics_note:=Label.new()
+                        var names:Array[String]=[]
+                        for linked_id in linked:names.append(GeneralLeadershipScript.tactic_display_name(str(linked_id)))
+                        tactics_note.text=I18NScript.t("sel_leads")+": "+", ".join(names)
+                        tactics_note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+                        list.add_child(tactics_note)
 
 func recruit_scout()->void:
         recruit_data_unit(SCOUT_DATA,"Town Center","","Scout")
@@ -5419,6 +5497,7 @@ func _process(delta:float) -> void:
         update_tactic_button_progress()
         update_selection_panel()
         tactic_manager.process(delta)
+        general_leadership.process(delta)
         process_pending_shielded_advance(delta)
         process_pending_volley_focus(delta)
         process_pending_pincer_flank(delta)
@@ -5432,6 +5511,8 @@ func _process(delta:float) -> void:
         process_tower_support(delta)
         process_last_stand(delta)
         process_citadel_bastion(delta)
+        # Phase 14: the player-side ambush setup window follows leadership too.
+        ambush_cover.setup_time=general_leadership.ambush_setup_time(0,AmbushCoverScript.SETUP_TIME)
         ambush_cover.update(units,tree_positions,delta)
         process_ambush_cover(delta)
         process_bait_flank(delta)
@@ -7288,6 +7369,13 @@ func update_selection_panel()->void:
                 if is_instance_valid(first):
                         if first.is_general and first.general_data!=null:
                                 text+=" - "+I18NScript.t("sel_general")+": "+str(first.general_data.display_name)
+                                # Phase 14: show the formations this general leads
+                                # (the real, validated general<->tactic link).
+                                var linked:=GeneralLeadershipScript.tactics_for_general(str(first.general_data.general_id))
+                                if not linked.is_empty():
+                                        var names:Array[String]=[]
+                                        for linked_id in linked:names.append(GeneralLeadershipScript.tactic_display_name(linked_id))
+                                        text+=" | "+I18NScript.t("sel_leads")+": "+", ".join(names)
                         elif first.soldier_data!=null:
                                 text+=" - "+str(first.soldier_data.display_name)
                         if first.carried_amount>0.0:
