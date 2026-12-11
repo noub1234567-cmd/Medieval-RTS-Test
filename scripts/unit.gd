@@ -80,6 +80,10 @@ var population_cost:=1
 var planned_gate:Node2D=null
 var formation_group_id:int=-1
 var volley_focus_managed:=false
+# H5: remaining seconds of the Volley Focus combat effect window (+10% attack
+# range, +25% damage vs unarmored for participating ranged units, definition
+# "volley_focus" immediate_effects). Opened at volley fire time.
+var volley_focus_effect_timer:=0.0
 var transported_units:Array[Node2D]=[]
 var siege_visual:Polygon2D=null
 
@@ -411,6 +415,13 @@ func move_to_formation(p:Vector2,group_id:int)->void:
         # engages only what enters weapon reach and never chases, so enemy presence
         # can no longer tear the ranks apart while they march or after they settle.
         formation_hold=team==0
+        # M4: let the game remember this unit's slot so the periodic formation
+        # maintenance can re-issue the march when a push or a jammed crowd drags
+        # a settled soldier away from it (previously a displaced formation unit
+        # never returned to its rank until a brand new order was issued).
+        var formation_parent=get_parent()
+        if formation_parent!=null and formation_parent.has_method("record_formation_slot"):
+                formation_parent.record_formation_slot(self,p,group_id)
 
 func is_same_formation_unit(other:Node)->bool:
         return is_instance_valid(other) and formation_group_id>=0 and int(other.get("formation_group_id"))==formation_group_id
@@ -598,7 +609,10 @@ func upgrade_target(site:Node2D)->bool:
         if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
                 command_parent.notify_wall_batch_manual_order(self)
         clear_production_assignment()
-        if team!=0 or site==null or not is_instance_valid(site) or not site.is_upgrading:return false
+        # H1: the owner must match the site's owner, not hardcode team 0. The
+        # old `team!=0` check made every team 1 worker refuse upgrade work, so
+        # the enemy economy could never upgrade any building at all.
+        if site==null or not is_instance_valid(site) or team!=site.team or not site.is_upgrading:return false
         if upgrade_target_building!=null and is_instance_valid(upgrade_target_building):
                 upgrade_target_building.unregister_upgrade_worker(self)
         target=null
@@ -696,7 +710,13 @@ func auto_acquire_enemy()->void:
         auto_origin=origin
 
 func acquire_player_target()->void:
-        if sheltered or (soldier_data!=null and soldier_data.unit_id=="medic"):return
+        # H1-class parity fix: the enemy auto-acquire skipped only medics,
+        # while the player's auto-attack excludes the full AUTO_ATTACK_EXCLUDED
+        # roster (medic, siege_tower, battering_ram, scout) - so enemy scouts
+        # chased player units and enemy siege engines abandoned their roles.
+        # The enemy now honors the exact same exclusion list as the player.
+        if sheltered or shelter_pending or health<=0:return
+        if soldier_data==null or soldier_data.unit_id in AUTO_ATTACK_EXCLUDED:return
         var parent=get_parent()
         if not parent.has_method("enemy_count"):return
         var closest:Node2D=null
@@ -730,6 +750,23 @@ func take_damage(amount:int, damage_type:String="melee")->void:
                         parent.player_unit_died(self)
                 elif team==1 and parent!=null and parent.has_method("enemy_unit_died"):
                         parent.enemy_unit_died(self)
+                # Leave the game roster at death time, before queue_free. The
+                # game's health filter runs mid-_process, so a unit killed
+                # afterwards (e.g. by a projectile child node) stayed listed
+                # until the next frame; its freed corpse then sat in
+                # game.units across the frame boundary, and in intense battles
+                # the sanity monitor caught that one-frame window in 3
+                # consecutive 1Hz sweeps, flagging a false freed-reference
+                # leak (seed 1337 @ 275s).
+                if parent!=null and "units" in parent and parent.units.has(self):
+                        parent.units.erase(self)
+                # M10: a worker that dies while sheltering still carries its
+                # saved work state, whose entries reference nodes that may
+                # already be freed. Clear it (and the shelter pointers) at
+                # death like every other work reference.
+                shelter_saved_state={}
+                shelter_pending=false
+                shelter_tc=null
                 queue_free()
 
 func update_health_bar()->void:
@@ -756,6 +793,12 @@ var route_retry_timer:=0.0
 # Cooldown that blocks an immediate re-shelter after the watchdog dropped a
 # blocked shelter walk, so the caller cannot re-order it without an idle gap.
 var shelter_cooldown:=0.0
+# H3: same pattern as shelter_cooldown, but for storage walks. After the march
+# watchdog drops an unreachable storage delivery, the worker-cycle branch must
+# not re-arm `moving=true` on the very next frame - that reset the watchdog
+# counter every cycle and kept the worker flagged 'moving without progress'
+# forever (the live CI soak violations).
+var storage_cooldown:=0.0
 var slow_timer:=0.0
 var slow_factor:=1.0
 var terrain_speed_multiplier:=1.0
@@ -834,8 +877,10 @@ func _process(delta:float)->void:
                         if medic_parent!=null:move_along_route(delta,medic_parent)
                 resolve_collisions(delta)
                 return
-        # Retry storage assignment for any full worker whose storage target was lost.
-        if carried_amount>=cargo_capacity and storage_target==null and not storage_blocked_by_capacity:
+        # Retry storage assignment for any full worker whose storage target was
+        # lost. The storage cooldown keeps this retry from instantly re-arming
+        # a walk the march watchdog just dropped as unreachable.
+        if carried_amount>=cargo_capacity and storage_target==null and not storage_blocked_by_capacity and storage_cooldown<=0.0:
                 storage_retry_timer-=delta
                 if storage_retry_timer<=0.0:
                         return_to_storage()
@@ -848,7 +893,7 @@ func _process(delta:float)->void:
                         var parent_for_storage=get_parent()
                         if parent_for_storage!=null and parent_for_storage.has_method("get_nearest_storage"):
                                 var closest_storage=parent_for_storage.get_nearest_storage(position,carried_type,team)
-                                if closest_storage!=storage_target:
+                                if closest_storage!=null and closest_storage!=storage_target and position.distance_to(closest_storage.position)<position.distance_to(storage_target.position)-24.0:
                                         storage_target=closest_storage
                                         path_pending=false
                                         route=PackedVector2Array()
@@ -953,9 +998,19 @@ func _process(delta:float)->void:
         acquire_timer-=delta
         route_retry_timer=max(0.0,route_retry_timer-delta)
         shelter_cooldown=max(0.0,shelter_cooldown-delta)
+        storage_cooldown=max(0.0,storage_cooldown-delta)
+        volley_focus_effect_timer=maxf(0.0,volley_focus_effect_timer-delta)
         var parent_for_enemy=get_parent()
         var enemy_active=parent_for_enemy!=null and parent_for_enemy.get("enemy_enabled")
-        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0:
+        # H2: the enemy auto-acquire branch needs the same guards the player
+        # branch has. Without `not volley_focus_managed` the 1.5s auto-acquire
+        # pulls a Volley Focus archer (or a unit assembling a formation such as
+        # Pincer) into a chase: attack_target() sets moving=false and the
+        # chase/attack block is skipped for managed units, freezing the tactic
+        # in place until its 35s timeout. `formation_group_id<0` keeps every
+        # unit assembling an enemy formation locked on its slot until the
+        # formation finishes and clears its group id.
+        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0 and not volley_focus_managed and formation_group_id<0:
                 acquire_timer=1.5
                 acquire_player_target()
         elif team==0 and acquire_timer<=0.0 and not volley_focus_managed:
@@ -992,6 +1047,7 @@ func _process(delta:float)->void:
                         route=PackedVector2Array()
                         harvest_target_node=null
                         resume_harvest_node=null
+                        if storage_target!=null:storage_cooldown=8.0
                         storage_target=null
                         build_target_site=null
                         if upgrade_target_building!=null and is_instance_valid(upgrade_target_building):
@@ -1009,6 +1065,7 @@ func _process(delta:float)->void:
                         route=PackedVector2Array()
                         harvest_target_node=null
                         resume_harvest_node=null
+                        if storage_target!=null:storage_cooldown=8.0
                         storage_target=null
                         build_target_site=null
                         if upgrade_target_building!=null and is_instance_valid(upgrade_target_building):
@@ -1019,6 +1076,13 @@ func _process(delta:float)->void:
                                 shelter_pending=false
                                 shelter_tc=null
                                 shelter_cooldown=8.0
+                        # M4: when the watchdog abandons an unreachable march the
+                        # unit must stop claiming formation discipline while it
+                        # sits outside its rank. formation_group_id is kept so
+                        # active pincer/shielded-advance flows still recognize
+                        # the unit; the periodic formation maintenance re-issues
+                        # the slot march within a second when the tactic is live.
+                        formation_hold=false
                         march_timer=0.0
         else:
                 march_timer=0.0
@@ -1028,9 +1092,9 @@ func _process(delta:float)->void:
                 if not is_instance_valid(target) or target.health<=0:target=null
                 else:
                         var d=target.position-position
-                        if (hold_position or formation_hold) and d.length()>attack_range:
+                        if (hold_position or formation_hold) and d.length()>effective_attack_range():
                                 target=null
-                        elif d.length()>attack_range:
+                        elif d.length()>effective_attack_range():
                                 var parent=get_parent()
                                 target_path_timer-=delta
                                 if route.is_empty() or target_path_timer<=0.0:
@@ -1043,7 +1107,17 @@ func _process(delta:float)->void:
                                         var projectile:Node2D=Node2D.new()
                                         projectile.set_script(ProjectileScript)
                                         projectile.set("target",target)
-                                        projectile.set("damage",get_damage_for_target(target))
+                                        # M2: tactical damage multipliers (ambush first strike,
+                                        # lancer charge, pincer) were applied on the melee path
+                                        # only, so ranged units - the main ambush beneficiaries -
+                                        # never got them and their ambush_first_strike entries
+                                        # stayed stuck until the tactic ended. Apply the same
+                                        # multiplier at projectile launch.
+                                        var projectile_damage:=get_damage_for_target(target)
+                                        var launch_parent:=get_parent()
+                                        if launch_parent!=null and launch_parent.has_method("get_tactical_attack_damage_multiplier"):
+                                                projectile_damage=roundi(float(projectile_damage)*float(launch_parent.call("get_tactical_attack_damage_multiplier",self,target)))
+                                        projectile.set("damage",projectile_damage)
                                         projectile.set("attacker_team",team)
                                         projectile.set("attacker",self)
                                         projectile.set("speed",420.0)
@@ -1051,7 +1125,7 @@ func _process(delta:float)->void:
                                         projectile.position=position+Vector2(0,-6)
                                         var projectile_parent=get_parent()
                                         if projectile_parent!=null:projectile_parent.add_child(projectile)
-                                        else:target.take_damage(get_damage_for_target(target))
+                                        else:target.take_damage(projectile_damage)
                                 else:
                                         var melee_damage:=get_damage_for_target(target)
                                         var tactical_parent:=get_parent()
@@ -1069,7 +1143,11 @@ func _process(delta:float)->void:
         resolve_collisions(delta)
 
 func process_field_healing(delta:float)->void:
-        if team!=0 or health<=0:return
+        # H1-class fix: field healing was hardcoded to team 0 - enemy medics
+        # could never heal anyone (exposed by test_enemy_parity once H1 made
+        # the enemy upgrade tree work: "an enemy medic must heal enemy
+        # soldiers"). The medic now heals its OWN team on both sides.
+        if health<=0:return
         if is_instance_valid(field_heal_target):
                 if field_heal_target.health>=field_heal_target.max_health or field_heal_target.sheltered or field_heal_target.shelter_pending or position.distance_to(field_heal_target.position)>100.0:
                         if field_heal_target.field_healer==self:field_heal_target.field_healer=null
@@ -1081,7 +1159,7 @@ func process_field_healing(delta:float)->void:
                 var nearest:=100.0
                 if parent!=null:
                         for candidate in parent.units:
-                                if not is_instance_valid(candidate) or candidate==self or candidate.team!=0 or candidate.health<=0 or candidate.soldier_data==null:continue
+                                if not is_instance_valid(candidate) or candidate==self or candidate.team!=team or candidate.health<=0 or candidate.soldier_data==null:continue
                                 if candidate.soldier_data.unit_id in ["medic","catapult","battering_ram","siege_tower"] or candidate.sheltered or candidate.shelter_pending or candidate.health>=candidate.max_health:continue
                                 if is_instance_valid(candidate.field_healer) and candidate.field_healer!=self and candidate.field_healer.health>0:continue
                                 var distance:=position.distance_to(candidate.position)
@@ -1115,8 +1193,25 @@ func get_damage_for_target(enemy:Node2D)->int:
                 if target_data!=null:
                         var target_class:=str(target_data.get("unit_class"))
                         var multiplier:=float(soldier_data.bonus_damage_vs_unit_classes.get(target_class,1.0))
+                        # H5: Volley Focus effect - participating ranged units deal
+                        # +25% damage against unarmored units (armor<=0) while the
+                        # 8s effect window is open. Covers the synchronized volley
+                        # projectiles and any follow-up ranged attack in the window.
+                        var target_armor_value:Variant=target_data.get("armor")
+                        if volley_focus_effect_timer>0.0 and soldier_data.attack_type=="ranged" and (target_armor_value==null or int(target_armor_value)<=0):
+                                multiplier*=1.25
                         return maxi(0,roundi(float(attack_damage)*multiplier))
         return attack_damage
+
+func begin_volley_focus_effect(duration:float)->void:
+        volley_focus_effect_timer=maxf(volley_focus_effect_timer,duration)
+
+func effective_attack_range()->float:
+        # H5: Volley Focus effect - +10% attack range for participating ranged
+        # units while the effect window is open.
+        if volley_focus_effect_timer>0.0 and soldier_data!=null and soldier_data.attack_type=="ranged":
+                return attack_range*1.10
+        return attack_range
 
 func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
         if path_pending:return
@@ -1226,7 +1321,16 @@ func separate_from_units(parent:Node,delta:float)->void:
         var my_push:=collision_pushability()
         var total:=Vector2.ZERO
         for other in all_units:
-                if not is_instance_valid(other) or other==self or other.health<=0 or other.sheltered or is_same_formation_unit(other):continue
+                if not is_instance_valid(other) or other==self or other.health<=0 or other.sheltered:continue
+                # M4: same-formation members used to be fully exempt from body
+                # separation, so two soldiers of one formation could end up
+                # stacked exactly on top of each other with nothing ever pulling
+                # them apart again. Keep the exemption only while either of the
+                # two is still marching to its slot (so columns can stream
+                # through each other); once both have settled, separate them
+                # like everyone else - slots sit 38px apart, so settled
+                # neighbours never fight the layout.
+                if is_same_formation_unit(other) and (moving or other.moving or path_pending or other.path_pending):continue
                 var offset:Vector2=position-other.position
                 var dist:=offset.length()
                 if dist>=UNIT_SEPARATION:continue

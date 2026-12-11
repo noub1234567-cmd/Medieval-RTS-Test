@@ -100,6 +100,12 @@ var pending_shielded_advance:Dictionary={}
 var next_formation_group_id:=1
 # tactic_id -> units arranged into a tactic formation; discipline is released when the tactic ends.
 var arranged_tactic_units:Dictionary={}
+# M4: unit -> {"slot": Vector2, "group": int}. Filled by unit.move_to_formation
+# (every formation path goes through it: tactic arranging, pincer, shielded
+# advance, enemy orders) so the periodic maintenance can re-issue slot marches
+# for soldiers that were dragged out of their rank and never restored.
+var formation_slot_book:Dictionary={}
+var formation_maintenance_timer:=0.0
 var shielded_advance_enabled:=false
 var active_shielded_formation:Dictionary={}
 var active_shield_units:Array[Node2D]=[]
@@ -233,8 +239,16 @@ var enemy_attack_cooldown := 35.0
 var enemy_attack_level := 0
 var enemy_attack_group: Array[Node2D] = []
 var enemy_attack_active := false
+# M10: the pre-wave muster used to await a real-time SceneTreeTimer, which kept
+# ticking while the game was paused and scaled with time_scale - the wave then
+# launched while the world was frozen. The muster is now a simulation-time
+# countdown driven from _process like every other game timer.
+var enemy_muster_pending := false
+var enemy_muster_timer := 0.0
 # The building the current enemy wave is marching on; siege towers unload infantry beside it.
 var enemy_wave_target: Node2D = null
+# M10: the wave's siege tower, kept across the muster countdown for launch_enemy_wave.
+var enemy_wave_tower: Node2D = null
 var enemy_tower_order_cooldown := 0.0
 var enemy_enabled := true
 var enemy_difficulty:="Normal"
@@ -1077,15 +1091,21 @@ func process_pending_volley_focus(delta:float)->void:
         for unit in participants:
                 var assignment:Dictionary=assignments.get(unit,{})
                 var target:Node2D=assignment.get("target")
-                if not is_instance_valid(target) or target.health<=0 or unit.position.distance_to(target.position)>unit.attack_range:
+                if not is_instance_valid(target) or target.health<=0 or unit.position.distance_to(target.position)>unit.effective_attack_range():
                         cancel_volley_focus("A target moved or left firing range before the volley. Choose another area.")
                         return
+        # H5: open the formal Volley Focus effect window (+10% attack range,
+        # +25% damage vs unarmored) and book the tactic as the volley fires, so
+        # these very projectiles already carry the damage bonus.
+        start_volley_focus_combat_effects(0,participants)
         for unit in participants:
                 var target:Node2D=assignments[unit]["target"]
                 var projectile:Node2D=Node2D.new()
                 projectile.set_script(ProjectileScript)
                 projectile.set("target",target)
-                projectile.set("damage",unit.get_damage_for_target(target))
+                # M2: volley projectiles carry the tactical damage multiplier at
+                # launch like every other ranged attack path.
+                projectile.set("damage",roundi(float(unit.get_damage_for_target(target))*float(get_tactical_attack_damage_multiplier(unit,target))))
                 projectile.set("attacker_team",unit.team)
                 projectile.set("attacker",unit)
                 projectile.set("speed",420.0)
@@ -1095,6 +1115,26 @@ func process_pending_volley_focus(delta:float)->void:
         pending_volley_focus["phase"]="fired"
         pending_volley_focus["elapsed"]=0.0
         help_label.text="Volley Focus: %d arrows launched simultaneously." % participants.size()
+
+# H5: Volley Focus used to be pure theater - the ring, the slots and the
+# synchronized volley - while the two combat effects promised by its definition
+# (immediate_effects: +10% attack range, +25% damage vs unarmored for
+# participating ranged units, 8s) were never applied anywhere and the tactic
+# never went through tactic_manager. Called at volley fire time on both sides:
+# opens the per-unit effect window consumed by unit.effective_attack_range()
+# and unit.get_damage_for_target(), and books the tactic for its formal 8s
+# duration. Units already reserved by another tactic are skipped for booking
+# (start_tactic is all-or-nothing) but still receive the effect window.
+func start_volley_focus_combat_effects(team_id:int,participants:Array)->void:
+        var bookable:Array=[]
+        for unit in participants:
+                if is_instance_valid(unit) and int(unit.get("health"))>0 and not tactic_manager.is_unit_reserved(unit):
+                        bookable.append(unit)
+        if not bookable.is_empty():
+                tactic_manager.start_tactic("volley_focus",team_id,bookable,8.0,{})
+        for unit in participants:
+                if is_instance_valid(unit) and unit.has_method("begin_volley_focus_effect"):
+                        unit.begin_volley_focus_effect(8.0)
 
 func notify_volley_focus_manual_order(unit:Node2D)->void:
         if not pending_volley_focus.is_empty() and pending_volley_focus.get("participants",[]).has(unit):
@@ -1525,6 +1565,12 @@ func start_enemy_tactic(tactic_id:String,candidates:Array,modifiers_by_unit:Dict
 
 func process_enemy_tactics(delta:float)->void:
         enemy_orders.process(self,delta)
+        # H4: the enemy ambush detector must accumulate stationary time every
+        # frame exactly like the player-side ambush_cover instance does. Its
+        # is_hidden() reads _stationary, which only update() fills; without this
+        # call the map stayed empty forever and team 1 could never trigger
+        # ambush_cover no matter how long it waited beside a forest edge.
+        enemy_detector("ambush",AmbushCoverScript).update(units,tree_positions,delta)
         # Siege breach detection tracks per-frame attackers, so it runs every frame.
         var breach=enemy_detector("breach",BreachStormScript)
         for breach_event in breach.update(buildings,units,delta):
@@ -1621,7 +1667,64 @@ func process_formation_arrangement_cleanup() -> void:
                                         unit.formation_hold = false
                                         if not bool(unit.get("moving")) and not bool(unit.get("path_pending")):
                                                 unit.formation_group_id = -1
+                                # M4: a dead tactic's slot must never pull its old
+                                # holder back; drop the book entry with the tactic.
+                                formation_slot_book.erase(unit)
                         arranged_tactic_units.erase(tactic_id)
+
+# M4: formation slot bookkeeping. unit.move_to_formation records every slot it
+# is given, whatever flow issued it.
+func record_formation_slot(unit:Node2D,slot:Vector2,group_id:int)->void:
+        formation_slot_book[unit]={"slot":slot,"group":group_id}
+
+func process_formation_maintenance(delta:float)->void:
+        if formation_slot_book.is_empty():
+                return
+        formation_maintenance_timer-=delta
+        if formation_maintenance_timer>0.0:
+                return
+        formation_maintenance_timer=1.0
+        # Pass 0: drop freed/dead keys first. Units die between sweeps, and a
+        # freed object must never be touched as a dictionary key (its address
+        # can be reused by a new unit) nor queried (.get() returns null and
+        # int(null) throws "Nonexistent 'int' constructor").
+        var gone:Array=[]
+        for unit in formation_slot_book:
+                if not is_instance_valid(unit) or int(unit.get("health"))<=0:
+                        gone.append(unit)
+        for unit in gone:
+                formation_slot_book.erase(unit)
+        if formation_slot_book.is_empty():
+                return
+        # Re-issue pass: a settled formation soldier that was shoved
+        # (separation, crowd jam, obstacle) more than 20px away from its
+        # recorded slot walks back into rank, and a unit whose march was just
+        # abandoned by the unit watchdog resumes its slot march. Previously
+        # such drift was permanent until a brand new order was issued, which
+        # is the structural root of "formations do not keep their arrangement"
+        # in crowded bot battles.
+        for unit in formation_slot_book:
+                if int(unit.get("formation_group_id"))<0:continue
+                if bool(unit.get("moving")) or bool(unit.get("path_pending")):continue
+                if unit.target!=null:continue
+                if bool(unit.get("sheltered")) or bool(unit.get("shelter_pending")) or bool(unit.get("volley_focus_managed")):continue
+                if bool(unit.get("hold_position")):continue
+                if unit.build_target_site!=null or unit.harvest_target_node!=null or unit.storage_target!=null or unit.upgrade_target_building!=null or unit.production_target_building!=null:continue
+                var entry:Dictionary=formation_slot_book[unit]
+                var slot:Vector2=entry["slot"]
+                if unit.position.distance_to(slot)<=20.0:continue
+                unit.move_to_formation(slot,int(entry["group"]))
+        # Prune pass: entries that no longer represent a live formation hold.
+        # A unit that arrived after its tactic was cleaned up (formation_hold
+        # cleared, group kept for the march) drops out here instead of being
+        # recalled to a dead tactic's slot later; a manual order clears the
+        # group and drops out the same way.
+        var stale:Array=[]
+        for unit in formation_slot_book:
+                if not bool(unit.get("formation_hold")) and not bool(unit.get("moving")) and not bool(unit.get("path_pending")):
+                        stale.append(unit)
+        for unit in stale:
+                formation_slot_book.erase(unit)
 
 func nearest_tower_for_defenders(defenders:Array) -> Vector2:
         var anchor: Vector2 = FormationLayoutsScript.centroid(defenders)
@@ -3803,7 +3906,7 @@ func begin_placement(building_name:String) -> void:
 func get_placement_position(pos:Vector2)->Vector2:
         return grid_to_screen(world_to_grid(pos))
 
-func is_placement_spot_valid(building_type:String,pos:Vector2)->bool:
+func is_placement_spot_valid(building_type:String,pos:Vector2,allow_unit_overlap:bool=false)->bool:
         # Validate the full visual footprint, not just the placement center.
         var footprint:=PackedVector2Array([
                 Vector2(0,-26),Vector2(24,-10),Vector2(24,12),
@@ -3838,8 +3941,13 @@ func is_placement_spot_valid(building_type:String,pos:Vector2)->bool:
         for node in resource_nodes:
                 if is_instance_valid(node) and node.amount>0 and pos.distance_to(node.position)<42.0:return false
         # Prevent building footprints from overlapping units of either team.
-        for unit in units:
-                if is_instance_valid(unit) and unit.health>0 and pos.distance_to(unit.position)<42.0:return false
+        # M3: the enemy AI's fixed defensive cells (towers/walls/traps) skip
+        # this check - a friendly unit idling 40px away for a few seconds must
+        # not permanently veto a designed defense slot; trees, resource nodes
+        # and buildings stay enforced for those cells either way.
+        if not allow_unit_overlap:
+                for unit in units:
+                        if is_instance_valid(unit) and unit.health>0 and pos.distance_to(unit.position)<42.0:return false
         return true
 
 func is_building_placement_valid(pos:Vector2)->bool:
@@ -4732,6 +4840,10 @@ func enemy_unit_died(unit:Node2D)->void:
                 enemy_population=max(0,enemy_population-maxi(1,unit.population_cost))
                 if unit.is_general and unit.general_data!=null:
                         enemy_general_manager.mark_general_dead(unit.general_data.general_id)
+                # M10: drop the dead unit's per-unit bookkeeping in enemy_orders
+                # (saved restore targets, group stall trackers) so long battles
+                # do not accumulate entries for units that will never return.
+                enemy_orders.forget_unit(unit)
 
 # AI mirror of the player's upgrade path: the Town Center upgrade costs the same 200/150/100,
 # every other building the same 120/80/60, and no other building may be upgraded before the
@@ -5128,6 +5240,7 @@ func _process(delta:float) -> void:
         process_siege_escort(delta)
         process_double_front_pressure(delta)
         process_formation_arrangement_cleanup()
+        process_formation_maintenance(delta)
         process_fighting_retreat()
         process_traps(delta)
         if placing_building and is_instance_valid(building_ghost):update_building_ghost()
@@ -5151,6 +5264,12 @@ func _process(delta:float) -> void:
                 if motivation_time_remaining<=0.0:
                         motivation_time_remaining=0.0
                 update_motivation_center_display()
+        # M10: muster countdown in simulation time (see the field comment).
+        if enemy_muster_pending:
+                enemy_muster_timer-=delta
+                if enemy_muster_timer<=0.0:
+                        enemy_muster_pending=false
+                        launch_enemy_wave()
         if enemy_attack_active:
                 monitor_enemy_attack()
         if not wall_build_batch.is_empty():
@@ -5268,8 +5387,16 @@ func begin_enemy_attack() -> void:
         var muster=grid_to_screen(Vector2i(26,28))
         for i in range(squad.size()): squad[i].move_to(muster+Vector2((i%3)*22,(i/3)*20))
         if tower!=null and is_instance_valid(tower):tower.move_to(muster)
-        await get_tree().create_timer(3.0).timeout
+        # M10: sim-time muster countdown instead of a real-time await, so the
+        # wave no longer advances while the game is paused (or jumps with
+        # time_scale).
+        enemy_wave_tower=tower
+        enemy_muster_pending=true
+        enemy_muster_timer=3.0
+
+func launch_enemy_wave() -> void:
         if not is_inside_tree() or not enemy_attack_active: return
+        var tower:Node2D=enemy_wave_tower if is_instance_valid(enemy_wave_tower) else null
         var target_structure:Node2D=EnemyAIScript.pick_attack_target(self)
         enemy_wave_target=target_structure
         if target_structure!=null:
@@ -5456,7 +5583,23 @@ func find_path_basic(start_pos:Vector2,end_pos:Vector2,mover:Node2D)->PackedVect
                                 costs[next]=new_cost
                                 scores[next]=new_cost+float(next.distance_to(finish))
                                 if not open.has(next):open.append(next)
-        if not came_from.has(finish):return PackedVector2Array([end_pos])
+        if not came_from.has(finish):
+                # H3: keep the straight-line fallback on A* failure. A prior
+                # attempt to return the "reachable frontier" instead starved
+                # the whole worker economy: approach rings squeezed between two
+                # buildings (e.g. the Barracks slot 96px from the Town Center)
+                # have NO passable grid cells, so A* always fails there. The
+                # direct line lets workers physically squeeze through the
+                # soft-collision gap and complete construction; a frontier
+                # point before the gap meant they never arrived and the
+                # Barracks never finished (seed 1337: 0 recruits, soak FAIL).
+                # The truly-stuck pocket cases (carriers grinding a walled
+                # storage forever) are handled structurally in unit.gd instead:
+                # the march watchdog drops the walk after 8s and the storage
+                # cooldown keeps the worker idle long enough for the sanity
+                # monitor's moving-streak counter to reset - no more endless
+                # violations - and the AI re-tasks the worker afterwards.
+                return PackedVector2Array([end_pos])
         var cells:Array[Vector2i]=[]
         var cell=finish
         while cell!=start:
