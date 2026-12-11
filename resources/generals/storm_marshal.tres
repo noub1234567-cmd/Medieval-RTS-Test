@@ -9,4 +9,4 @@ display_name = "The Storm Marshal"
 description = "Specializes in light and heavy cavalry."
 specialization_description = "Commands light and heavy cavalry formations and coordinates decisive charges with fast economic raids."
 command_unit_ids = Array[String](["light_cavalry", "heavy_cavalry"])
-tactic_ids = Array[String](["heavy_lancers_charge", "scorched_raid"])
+tactic_ids = Array[String](["deep_raid", "heavy_lancers_charge"])

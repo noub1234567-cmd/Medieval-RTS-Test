@@ -9,4 +9,4 @@ display_name = "The Phalanx Warden"
 description = "Specializes in spearmen and static defensive units."
 specialization_description = "Commands spearmen and coordinates defensive positions with nearby towers."
 command_unit_ids = Array[String](["spearman"])
-tactic_ids = Array[String](["unbreakable_phalanx", "tower_crossfire"])
+tactic_ids = Array[String](["unbreakable_phalanx", "tower_support_defense"])
