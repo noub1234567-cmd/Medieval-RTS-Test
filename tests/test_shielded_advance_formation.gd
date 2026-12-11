@@ -59,9 +59,12 @@ func _run_tests() -> void:
 	_check(not Formation.shield_row_is_forward(ranged_units, shield_units, forward, 20.0), "reject reversed formation order")
 	var unordered_units:Array=Formation.sort_units_for_row([shield_b,shield_a],forward)
 	_check(unordered_units[0]==shield_a and unordered_units[1]==shield_b, "sort soldiers into stable lateral slot order")
-	shield_b.position.y+=18.0
+	# M7: spacing tolerance widened 12 -> 20px so normal body-separation drift
+	# no longer kills the tactic in crowded fields; genuine scatter (>=24px)
+	# is still rejected.
+	shield_b.position.y+=24.0
 	_check(not Formation.row_is_organized(shield_units,destinations,forward), "reject a scattered shield rank")
-	shield_b.position.y-=18.0
+	shield_b.position.y-=24.0
 	shield_a.formation_group_id=7
 	shield_b.formation_group_id=7
 	ranged_a.formation_group_id=8
