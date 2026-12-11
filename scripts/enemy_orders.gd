@@ -25,6 +25,14 @@ const PHALANX_GROUP_RADIUS := 300.0
 const RETREAT_GROUP_RADIUS := 360.0
 const VOLLEY_MIN_RANGE := 300.0
 const VOLLEY_MAX_RANGE := 950.0
+# Volley Focus sustains fire: after the first synchronized volley the formation
+# keeps shooting every enemy within weapon range until the range is clear. It
+# dissolves early only when fewer than 6 soldiers remain (the formation
+# minimum). The idle window releases the formation once nothing is shootable,
+# and the hard cap is a safety net against pathological immortal targets.
+const VOLLEY_SUSTAIN_IDLE_SECONDS := 4.0
+const VOLLEY_SUSTAIN_MAX_SECONDS := 90.0
+const VOLLEY_SUSTAIN_EFFECT_REFRESH := 7.0
 const ADVANCE_STAGING_DISTANCE := 320.0
 const ADVANCE_TIMEOUT := 30.0
 # Lateral distance of the cavalry wings from the target.
@@ -206,6 +214,10 @@ func _retreat_step(game: Node) -> void:
         for unit in game.units:
                 if not is_instance_valid(unit) or int(unit.get("team")) != TEAM or int(unit.get("health")) <= 0:
                         continue
+                # A unit inside an active Volley Focus formation belongs to that
+                # order until it finishes or dissolves; a retreat must not steal it.
+                if bool(unit.get("volley_focus_managed")):
+                        continue
                 if FightingRetreatScript.is_archer(unit):
                         archers.append(unit)
                 elif FightingRetreatScript.is_shield(unit):
@@ -328,7 +340,19 @@ func _process_volley(game: Node, delta: float) -> void:
         volley["elapsed"] = float(volley["elapsed"]) + delta
         if str(volley["phase"]) == "fired":
                 if float(volley["elapsed"]) >= 0.8:
-                        _finish_volley(false)
+                        # One synchronized volley is only the opening shot: the
+                        # formation now sustains fire until the range is clear.
+                        volley["phase"] = "sustained"
+                        volley["elapsed"] = 0.0
+                        volley["sustain_idle"] = 0.0
+                        volley["effects_refresh"] = 0.0
+                        # Full roster of the formation: dead participants are
+                        # pruned from participants while firing, but they must
+                        # still be released when the formation ends.
+                        volley["roster"] = (volley["participants"] as Array).duplicate()
+                return
+        if str(volley["phase"]) == "sustained":
+                _process_volley_sustained(game, delta)
                 return
         if float(volley["elapsed"]) > 35.0:
                 _finish_volley(true)
@@ -372,8 +396,91 @@ func _process_volley(game: Node, delta: float) -> void:
         volley["elapsed"] = 0.0
 
 
+# Sustained fire: keep the formation in its firing positions and keep shooting
+# every enemy within weapon range until the range is clear. Dead participants
+# are pruned instead of cancelling the order; the formation dissolves the
+# moment fewer than 6 soldiers remain (the Volley Focus requirement). While it
+# holds, the H5 effect window (+10% range, +25% damage vs unarmored) is kept
+# open so every sustained arrow carries the same bonus as the first volley.
+func _process_volley_sustained(game: Node, delta: float) -> void:
+        var participants: Array = volley["participants"]
+        var alive: Array = []
+        for unit in participants:
+                if is_instance_valid(unit) and int(unit.get("health")) > 0 and bool(unit.get("volley_focus_managed")):
+                        alive.append(unit)
+        if alive.size() != participants.size():
+                volley["participants"] = alive
+        if alive.size() < VolleyFocusFormationScript.MINIMUM_UNITS:
+                _finish_volley(false)
+                return
+        volley["sustain_idle"] = float(volley.get("sustain_idle", 0.0)) + delta
+        volley["effects_refresh"] = float(volley.get("effects_refresh", 0.0)) + delta
+        if float(volley["effects_refresh"]) >= VOLLEY_SUSTAIN_EFFECT_REFRESH:
+                volley["effects_refresh"] = 0.0
+                game.start_volley_focus_combat_effects(TEAM, alive)
+        if float(volley["elapsed"]) >= VOLLEY_SUSTAIN_MAX_SECONDS:
+                _finish_volley(false)
+                return
+        var fired_any := false
+        for unit in alive:
+                if float(unit.get("attack_timer")) > 0.0:
+                        continue
+                var target: Node2D = _find_sustained_volley_target(game, unit)
+                if target == null:
+                        continue
+                var projectile: Node2D = Node2D.new()
+                projectile.set_script(ProjectileScript)
+                projectile.set("target", target)
+                # M2: sustained projectiles carry the tactical damage multiplier
+                # at launch exactly like the synchronized opening volley.
+                projectile.set("damage", roundi(float(unit.get_damage_for_target(target)) * float(game.get_tactical_attack_damage_multiplier(unit, target))))
+                projectile.set("attacker_team", unit.team)
+                projectile.set("attacker", unit)
+                projectile.set("speed", 420.0)
+                projectile.position = unit.position + Vector2(0, -6)
+                game.add_child(projectile)
+                unit.attack_timer = unit.attack_cooldown
+                fired_any = true
+        if fired_any:
+                volley["sustain_idle"] = 0.0
+        if float(volley["sustain_idle"]) >= VOLLEY_SUSTAIN_IDLE_SECONDS:
+                _finish_volley(false)
+
+
+# Nearest living enemy within the unit's weapon range; enemies inside the
+# bombardment circle are preferred so the focus stays on the selected area.
+func _find_sustained_volley_target(game: Node, unit: Node2D) -> Node2D:
+        var radius: float = float(volley.get("radius", 0.0))
+        var center: Vector2 = volley.get("center", Vector2.ZERO)
+        var best_inside: Node2D = null
+        var best_inside_distance := INF
+        var best_any: Node2D = null
+        var best_any_distance := INF
+        for source in [game.units, game.buildings]:
+                for candidate in source:
+                        if not is_instance_valid(candidate) or int(candidate.get("team")) != FOE or int(candidate.get("health")) <= 0:
+                                continue
+                        if source == game.buildings and candidate.has_method("is_terrain_work") and candidate.is_terrain_work():
+                                continue
+                        var distance: float = unit.position.distance_to(candidate.position)
+                        if distance > float(unit.effective_attack_range()):
+                                continue
+                        if distance < best_any_distance:
+                                best_any_distance = distance
+                                best_any = candidate
+                        if radius > 0.0 and candidate.position.distance_to(center) <= radius and distance < best_inside_distance:
+                                best_inside_distance = distance
+                                best_inside = candidate
+        if best_inside != null:
+                return best_inside
+        return best_any
+
+
 func _finish_volley(cancelled: bool) -> void:
-        for unit in volley.get("participants", []):
+        # Release every soldier that ever joined the formation, including
+        # participants pruned as dead during sustained fire.
+        var release_list: Array = volley.get("roster", volley.get("participants", []))
+        for unit in release_list:
                 if not is_instance_valid(unit):
                         continue
                 unit.volley_focus_managed = false

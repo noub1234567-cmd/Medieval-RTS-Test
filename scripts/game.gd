@@ -134,6 +134,14 @@ const VOLLEY_FOCUS_RADIUS:=220.0
 const PINCER_AREA_RADIUS:=220.0
 const VOLLEY_FOCUS_MIN_UNITS:=6
 const VOLLEY_FOCUS_RING_MARGIN:=42.0
+# Volley Focus sustains fire: after the first synchronized volley the formation
+# keeps shooting every enemy within weapon range until the range is clear. It
+# dissolves early only when fewer than 6 soldiers remain (the formation
+# minimum). The idle window releases the formation once nothing is shootable,
+# and the hard cap is a safety net against pathological immortal targets.
+const VOLLEY_SUSTAIN_IDLE_SECONDS:=4.0
+const VOLLEY_SUSTAIN_MAX_SECONDS:=90.0
+const VOLLEY_SUSTAIN_EFFECT_REFRESH:=7.0
 var pending_pincer_flank:Dictionary={}
 var active_pincer_flank:Dictionary={}
 var pincer_flank_monitor = PincerFlankMonitorScript.new()
@@ -1285,7 +1293,21 @@ func process_pending_volley_focus(delta:float)->void:
         var destinations:Dictionary=pending_volley_focus.get("destinations",{})
         if str(pending_volley_focus.get("phase","moving"))=="fired":
                 pending_volley_focus["elapsed"]=float(pending_volley_focus.get("elapsed",0.0))+delta
-                if float(pending_volley_focus["elapsed"])>=0.8:finish_volley_focus()
+                if float(pending_volley_focus["elapsed"])>=0.8:
+                        # One synchronized volley is only the opening shot: the
+                        # formation now sustains fire until the range is clear.
+                        pending_volley_focus["phase"]="sustained"
+                        pending_volley_focus["elapsed"]=0.0
+                        pending_volley_focus["sustain_idle"]=0.0
+                        pending_volley_focus["effects_refresh"]=0.0
+                        # Full roster of the formation: dead participants are
+                        # pruned from participants while firing, but they must
+                        # still be released when the formation ends.
+                        pending_volley_focus["roster"]=(pending_volley_focus["participants"] as Array).duplicate()
+                        if is_instance_valid(help_label):help_label.text="Volley Focus: sustaining fire until the area is cleared."
+                return
+        if str(pending_volley_focus.get("phase","moving"))=="sustained":
+                process_sustained_volley_focus(delta)
                 return
         pending_volley_focus["elapsed"]=float(pending_volley_focus.get("elapsed",0.0))+delta
         if float(pending_volley_focus["elapsed"])>35.0:
@@ -1328,6 +1350,75 @@ func process_pending_volley_focus(delta:float)->void:
         pending_volley_focus["phase"]="fired"
         pending_volley_focus["elapsed"]=0.0
         help_label.text="Volley Focus: %d arrows launched simultaneously." % participants.size()
+
+# Sustained fire: keep the formation in its firing positions and keep shooting
+# every enemy within weapon range until the range is clear. Dead participants
+# are pruned instead of cancelling the order; the formation dissolves the
+# moment fewer than 6 soldiers remain (the Volley Focus requirement). While it
+# holds, the H5 effect window (+10% range, +25% damage vs unarmored) is kept
+# open so every sustained arrow carries the same bonus as the first volley.
+func process_sustained_volley_focus(delta:float)->void:
+        var participants:Array=pending_volley_focus.get("participants",[])
+        var alive:Array=[]
+        for unit in participants:
+                if is_instance_valid(unit) and unit.health>0 and unit.volley_focus_managed:alive.append(unit)
+        if alive.size()!=participants.size():pending_volley_focus["participants"]=alive
+        if alive.size()<VOLLEY_FOCUS_MIN_UNITS:
+                finish_volley_focus("Volley Focus dissolved: fewer than %d ranged units remain." % VOLLEY_FOCUS_MIN_UNITS)
+                return
+        pending_volley_focus["elapsed"]=float(pending_volley_focus.get("elapsed",0.0))+delta
+        pending_volley_focus["sustain_idle"]=float(pending_volley_focus.get("sustain_idle",0.0))+delta
+        pending_volley_focus["effects_refresh"]=float(pending_volley_focus.get("effects_refresh",0.0))+delta
+        if float(pending_volley_focus["effects_refresh"])>=VOLLEY_SUSTAIN_EFFECT_REFRESH:
+                pending_volley_focus["effects_refresh"]=0.0
+                start_volley_focus_combat_effects(0,alive)
+        if float(pending_volley_focus["elapsed"])>=VOLLEY_SUSTAIN_MAX_SECONDS:
+                finish_volley_focus("Volley Focus: sustained fire ended after %d seconds." % int(VOLLEY_SUSTAIN_MAX_SECONDS))
+                return
+        var fired_any:=false
+        for unit in alive:
+                if unit.attack_timer>0.0:continue
+                var target:Node2D=find_sustained_volley_target(unit)
+                if target==null:continue
+                var projectile:Node2D=Node2D.new()
+                projectile.set_script(ProjectileScript)
+                projectile.set("target",target)
+                # M2: sustained projectiles carry the tactical damage multiplier
+                # at launch exactly like the synchronized opening volley.
+                projectile.set("damage",roundi(float(unit.get_damage_for_target(target))*float(get_tactical_attack_damage_multiplier(unit,target))))
+                projectile.set("attacker_team",unit.team)
+                projectile.set("attacker",unit)
+                projectile.set("speed",420.0)
+                projectile.position=unit.position+Vector2(0,-6)
+                add_child(projectile)
+                unit.attack_timer=unit.attack_cooldown
+                fired_any=true
+        if fired_any:pending_volley_focus["sustain_idle"]=0.0
+        if float(pending_volley_focus["sustain_idle"])>=VOLLEY_SUSTAIN_IDLE_SECONDS:
+                finish_volley_focus("Volley Focus complete: no enemy is left inside firing range.")
+
+# Nearest living enemy within the unit's weapon range; enemies inside the
+# bombardment circle are preferred so the focus stays on the selected area.
+func find_sustained_volley_target(unit:Node2D)->Node2D:
+        var best_inside:Node2D=null
+        var best_inside_distance:=INF
+        var best_any:Node2D=null
+        var best_any_distance:=INF
+        for source in [units,enemy_buildings]:
+                for candidate in source:
+                        if not is_instance_valid(candidate) or candidate.health<=0:continue
+                        if candidate.team==unit.team:continue
+                        if source==enemy_buildings and candidate.has_method("is_terrain_work") and candidate.is_terrain_work():continue
+                        var distance:float=unit.position.distance_to(candidate.position)
+                        if distance>unit.effective_attack_range():continue
+                        if distance<best_any_distance:
+                                best_any_distance=distance
+                                best_any=candidate
+                        if candidate.position.distance_to(volley_focus_center)<=VOLLEY_FOCUS_RADIUS and distance<best_inside_distance:
+                                best_inside_distance=distance
+                                best_inside=candidate
+        if best_inside!=null:return best_inside
+        return best_any
 
 # H5: Volley Focus used to be pure theater - the ring, the slots and the
 # synchronized volley - while the two combat effects promised by its definition
@@ -1375,9 +1466,11 @@ func cancel_volley_focus(message:String="Volley Focus cancelled.") -> void:
         refresh_volley_focus_button()
         if is_instance_valid(help_label):help_label.text=message
 
-func finish_volley_focus()->void:
-        var participants:Array=pending_volley_focus.get("participants",[])
-        for unit in participants:
+func finish_volley_focus(message:String="")->void:
+        # Release every soldier that ever joined the formation, including
+        # participants pruned as dead during sustained fire.
+        var release_list:Array=pending_volley_focus.get("roster",pending_volley_focus.get("participants",[]))
+        for unit in release_list:
                 if is_instance_valid(unit):
                         unit.volley_focus_managed=false
                         unit.formation_group_id=-1
@@ -1385,6 +1478,7 @@ func finish_volley_focus()->void:
         # Keep the selected bombardment radius visible after the synchronized volley.
         update_volley_focus_overlay()
         refresh_volley_focus_button()
+        if message!="" and is_instance_valid(help_label):help_label.text=message
 
 func update_volley_focus_overlay()->void:
         if not is_instance_valid(volley_focus_overlay):return
