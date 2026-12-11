@@ -67,5 +67,50 @@ func _initialize()->void:
         game.recruit_soldier()
         var recruit:Node2D=game.units[game.units.size()-1]
         if recruit.destination.distance_to(rally)>80.0:return fail("new units walk to the rally point (%s vs %s)" % [str(recruit.destination),str(rally)])
+        # Volley Focus sustains fire: after the synchronized opening shot the
+        # formation keeps shooting until every enemy inside weapon range is
+        # wiped out, then releases the archers.
+        var volley_archers:Array=[]
+        for i in range(6):
+                var a:Node2D=make(game,0,game.ARCHER_DATA,base+Vector2(float(i%3)*30.0,60.0+float(i/3)*30.0))
+                game.selected.append(a)
+                volley_archers.append(a)
+        var volley_targets:Array=[]
+        for i in range(2):
+                var s:Node2D=make(game,1,game.SPEARMAN_DATA,base+Vector2(-140.0-float(i)*20.0,60.0))
+                s.speed=0.0
+                s.attack_damage=0
+                s.max_health=30
+                s.health=30
+                volley_targets.append(s)
+        game.issue_volley_focus(volley_targets[0].position)
+        if game.pending_volley_focus.is_empty():return fail("player Volley Focus accepts six selected archers")
+        var volley_fired:=false
+        for step in range(80):
+                await create_timer(0.5).timeout
+                if str(game.pending_volley_focus.get("phase",""))=="fired":
+                        volley_fired=true
+                        break
+        if not volley_fired:return fail("the player volley should fire a synchronized opening shot")
+        var volley_sustained:=false
+        for step in range(10):
+                await create_timer(0.5).timeout
+                if str(game.pending_volley_focus.get("phase",""))=="sustained":
+                        volley_sustained=true
+                        break
+        if not volley_sustained:return fail("the player volley should sustain fire after the opening shot")
+        for a in volley_archers:
+                if not is_instance_valid(a) or not bool(a.volley_focus_managed):return fail("player archers stay managed while fire is sustained")
+        var volley_cleared:=false
+        for step in range(40):
+                await create_timer(0.5).timeout
+                if game.pending_volley_focus.is_empty():
+                        volley_cleared=true
+                        break
+        if not volley_cleared:return fail("the player formation should keep firing until the range is clear")
+        for s in volley_targets:
+                if is_instance_valid(s) and float(s.health)>0.0:return fail("sustained player fire wipes out every enemy inside range")
+        for a in volley_archers:
+                if not is_instance_valid(a) or bool(a.volley_focus_managed):return fail("player archers are released once the range is clear")
         print("Command tests: PASS")
         quit(0)
