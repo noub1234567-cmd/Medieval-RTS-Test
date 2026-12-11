@@ -65,6 +65,8 @@ func run_match(index: int, seed_value: int, max_sim_seconds: float) -> Dictionar
         seed(seed_value)
         var game: Node = load("res://scenes/main.tscn").instantiate()
         root.add_child(game)
+        # Phase 13: the seed also drives the map layout + enemy archetype.
+        game.match_seed = seed_value
         await process_frame
         await process_frame
         game.enemy_enabled = true
@@ -96,6 +98,11 @@ func run_match(index: int, seed_value: int, max_sim_seconds: float) -> Dictionar
                 if sim_time >= next_bot:
                         bot.step(game, BOT_EVERY)
                         next_bot += BOT_EVERY
+                if game.match_over:
+                        # Phase 13 (A1): the Town Center fell - the match ended
+                        # inside the game itself with a recorded result.
+                        result = "victory via Town Center destruction" if game.match_result == "victory" else "defeat via Town Center destruction"
+                        break
                 if not alive_side(game, PLAYER_TEAM):
                         result = "enemy wins (player eliminated)"
                         break

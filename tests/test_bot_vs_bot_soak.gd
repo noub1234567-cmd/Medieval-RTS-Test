@@ -55,6 +55,8 @@ func _initialize() -> void:
         seed(SEED_VALUE)
         var game: Node = load("res://scenes/main.tscn").instantiate()
         root.add_child(game)
+        # Phase 13: the seed also drives the map layout + enemy archetype.
+        game.match_seed = SEED_VALUE
         await process_frame
         game.enemy_enabled = true
         game.player_auto_attack = true
@@ -103,6 +105,11 @@ func _initialize() -> void:
                         break
                 if not alive_side(game, ENEMY_TEAM):
                         result = "player bot wins (enemy eliminated)"
+                        break
+                if game.match_over:
+                        # Phase 13 (A1): a Town Center fell; treat it as the
+                        # match's natural end (an OBSERVATION, not a failure).
+                        result = "ended: " + str(game.match_result)
                         break
                 if sim_time >= MAX_SIM_SECONDS:
                         result = "time limit reached"
