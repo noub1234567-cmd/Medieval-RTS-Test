@@ -567,8 +567,12 @@ func _process(delta:float)->void:
                                         nearest=structure_distance
                                         target=enemy_structure
         if target!=null:
-                var projectile := Node2D.new()
-                projectile.set_script(ProjectileScript)
+                var projectile: Node2D = null
+                if parent!=null and parent.has_method("acquire_projectile"):
+                        projectile=parent.call("acquire_projectile")
+                if projectile==null:
+                        projectile=Node2D.new()
+                        projectile.set_script(ProjectileScript)
                 projectile.target=target
                 projectile.damage=attack_damage
                 projectile.attacker_team=team
@@ -604,8 +608,12 @@ func process_enemy_tower(delta:float)->void:
                                         nearest=structure_distance
                                         target=player_structure
         if target==null:return
-        var projectile:=Node2D.new()
-        projectile.set_script(ProjectileScript)
+        var projectile: Node2D = null
+        if parent!=null and parent.has_method("acquire_projectile"):
+                projectile=parent.call("acquire_projectile")
+        if projectile==null:
+                projectile=Node2D.new()
+                projectile.set_script(ProjectileScript)
         projectile.target=target
         projectile.damage=attack_damage
         projectile.attacker_team=team
@@ -665,8 +673,12 @@ func process_wall_defense(delta:float,parent:Node)->void:
                                 nearest=d
                                 target=u
         if target==null:return
-        var projectile:=Node2D.new()
-        projectile.set_script(ProjectileScript)
+        var projectile: Node2D = null
+        if parent!=null and parent.has_method("acquire_projectile"):
+                projectile=parent.call("acquire_projectile")
+        if projectile==null:
+                projectile=Node2D.new()
+                projectile.set_script(ProjectileScript)
         projectile.target=target
         projectile.damage=int(weapon["damage"])
         projectile.attacker_team=team
@@ -748,8 +760,12 @@ func process_keep_stone_attack(delta:float,parent:Node)->void:
                                         stone_target_distance=unit_distance
                                         stone_target=enemy_soldier
         if stone_target==null:return
-        var stone_projectile:=Node2D.new()
-        stone_projectile.set_script(ProjectileScript)
+        var stone_projectile: Node2D = null
+        if parent!=null and parent.has_method("acquire_projectile"):
+                stone_projectile=parent.call("acquire_projectile")
+        if stone_projectile==null:
+                stone_projectile=Node2D.new()
+                stone_projectile.set_script(ProjectileScript)
         stone_projectile.target=stone_target
         stone_projectile.attacker_team=team
         stone_projectile.damage=180 if stone_target in hostile_buildings else 80

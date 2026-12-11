@@ -11,6 +11,38 @@ const DIFFICULTIES:={
         "Hard":{"cooldown":0.75,"squad":2,"walls":true,"traps":4,"workers":9}
 }
 const DIFFICULTY_ORDER:=["Easy","Normal","Hard"]
+# B4 (phase 13): enemy archetypes. A deterministic hash of the match seed picks
+# one, giving every match a different enemy personality while tests (seed 0)
+# always resolve to "balanced" - their expected build order and counts are
+# byte-for-byte unchanged. Archetypes deliberately do NOT touch next_building:
+# the build order defines the tested walls/traps counts, so personalities vary
+# only HOW the enemy fights (wave cadence, squad size, troop mix, smith path).
+const ARCHETYPE_LIST:=["balanced","aggressive","economic","fortress"]
+const ARCHETYPES:={
+        "balanced":{"cooldown_mult":1.0,"squad_bonus":0,"workers_bonus":0,"smith":"auto"},
+        "aggressive":{"cooldown_mult":0.85,"squad_bonus":1,"workers_bonus":0,"smith":"attack"},
+        "economic":{"cooldown_mult":1.15,"squad_bonus":-1,"workers_bonus":2,"smith":"attack"},
+        "fortress":{"cooldown_mult":1.0,"squad_bonus":0,"workers_bonus":0,"smith":"defense"}
+}
+# Roster weight multipliers per archetype (troop mix personality).
+const ARCHETYPE_WEIGHTS:={
+        "aggressive":{"light_cavalry":1.3,"heavy_cavalry":1.3,"spearman":1.2,"heavy_infantry":1.2},
+        "economic":{"spearman":1.1},
+        "fortress":{"archer":1.3,"crossbowman":1.3}
+}
+
+# Stable FNV-1a over the decimal seed string - no RNG consumption, identical on
+# every machine, so the same seed always yields the same personality.
+static func fnv1a(text:String)->int:
+        var hash_value:=2166136261
+        for i in range(text.length()):
+                hash_value=(hash_value^text.unicode_at(i))*16777619
+        return hash_value & 0x7fffffff
+
+static func archetype_for_seed(seed_value:int)->String:
+        if seed_value<=0:return "balanced"
+        return ARCHETYPE_LIST[fnv1a(str(seed_value))%ARCHETYPE_LIST.size()]
+
 const MAX_WORKERS:=16
 const MAX_HOUSES:=6
 # An L-shaped wall facing the player's side with two wide gaps so the AI's own army can still leave.
@@ -171,6 +203,7 @@ func next_building(game:Node,level:int,blocked:Dictionary={}) -> String:
 
 func target_worker_count(game:Node)->int:
         var base:int=int(DIFFICULTIES[game.enemy_difficulty]["workers"])
+        base+=int(ARCHETYPES.get(str(game.enemy_archetype),{}).get("workers_bonus",0))
         return mini(MAX_WORKERS,base+game.enemy_attack_level/2)
 
 # --- Economy: workers build unfinished sites first, then gather where the stock is thinnest. ---
@@ -221,8 +254,13 @@ func economy_step(game:Node)->void:
 func blacksmith_step(game:Node)->void:
         if game.enemy_blacksmith_level()<1:return
         if game.enemy_blacksmith_path=="":
-                # Hard players (and larger armies) favour defence; otherwise attack.
-                game.enemy_blacksmith_path="defense" if game.enemy_difficulty=="Hard" else "attack"
+                # B4: the archetype picks the permanent smith path ("auto" keeps
+                # the original rule - Hard favours defence, otherwise attack).
+                var smith_choice:String=str(ARCHETYPES.get(str(game.enemy_archetype),{}).get("smith","auto"))
+                if smith_choice=="auto":
+                        game.enemy_blacksmith_path="defense" if game.enemy_difficulty=="Hard" else "attack"
+                else:
+                        game.enemy_blacksmith_path=smith_choice
         for group in ["barracks","archery","stable"]:
                 if game.purchase_enemy_blacksmith_upgrade(group+"_"+game.enemy_blacksmith_path):return
 
@@ -286,7 +324,9 @@ func choose_recruit(game:Node,level:int)->Array:
                 # The medic needs a Level 2 Healing Center, exactly like the player's requirement.
                 if data.unit_id=="medic" and healing_center_level(game)<2:continue
                 # Keep the army balanced: favour the type that is furthest below its weight.
-                var score:=float(owned)/float(entry[2])
+                # B4: the archetype personality shifts the mix weights.
+                var archetype_weight:=float(ARCHETYPE_WEIGHTS.get(str(game.enemy_archetype),{}).get(str(data.unit_id),1.0))
+                var score:=float(owned)/maxf(0.1,float(entry[2])*archetype_weight)
                 # Scarce special units (scout, medic, siege tower) train before the growing
                 # army fills the population cap — without this they would almost never appear.
                 if int(entry[4])<=3:score-=0.5
@@ -314,6 +354,8 @@ func recruit(game:Node,level:int)->Node2D:
         soldier.set_team(1)
         soldier.position=game.find_spawn_position(producer.position)
         game.units.append(soldier)
+        # A1 stats (phase 13): the result screen counts enemy recruits too.
+        game.stat_enemy_recruits+=1
         var smith_group:String=str(game.BLACKSMITH_GROUP_BY_UNIT.get(data.unit_id,""))
         if smith_group!="":game.apply_blacksmith_bonuses(soldier,smith_group)
         return soldier
@@ -382,11 +424,13 @@ func strategy_step(game:Node)->void:
                 recruited+=1
 
 # Squad size scales with the threat level; the target is the player's building closest to the enemy base.
-static func squad_size_for(level:int,difficulty:String="Normal")->int:
-        return clampi(3+level*2+int(DIFFICULTIES[difficulty]["squad"]),2,MAX_SQUAD+2)
+static func squad_size_for(level:int,difficulty:String="Normal",archetype:String="balanced")->int:
+        var archetype_bonus:int=int(ARCHETYPES.get(archetype,{}).get("squad_bonus",0))
+        return clampi(3+level*2+int(DIFFICULTIES[difficulty]["squad"])+archetype_bonus,2,MAX_SQUAD+2)
 
-static func attack_cooldown_for(level:int,difficulty:String="Normal")->float:
-        return maxf(15.0,(42.0-float(level)*4.0)*float(DIFFICULTIES[difficulty]["cooldown"]))
+static func attack_cooldown_for(level:int,difficulty:String="Normal",archetype:String="balanced")->float:
+        var archetype_mult:=float(ARCHETYPES.get(archetype,{}).get("cooldown_mult",1.0))
+        return maxf(15.0,(42.0-float(level)*4.0)*float(DIFFICULTIES[difficulty]["cooldown"])*archetype_mult)
 
 static func pick_attack_target(game:Node)->Node2D:
         var base:Vector2=game.grid_to_screen(BASE_CELL)

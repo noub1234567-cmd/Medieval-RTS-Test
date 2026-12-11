@@ -84,6 +84,8 @@ var volley_focus_managed:=false
 # range, +25% damage vs unarmored for participating ranged units, definition
 # "volley_focus" immediate_effects). Opened at volley fire time.
 var volley_focus_effect_timer:=0.0
+# B1 (phase 13): general rally ability window (set by game.activate_general_rally).
+var rally_timer:=0.0
 var transported_units:Array[Node2D]=[]
 var siege_visual:Polygon2D=null
 
@@ -1000,6 +1002,7 @@ func _process(delta:float)->void:
         shelter_cooldown=max(0.0,shelter_cooldown-delta)
         storage_cooldown=max(0.0,storage_cooldown-delta)
         volley_focus_effect_timer=maxf(0.0,volley_focus_effect_timer-delta)
+        rally_timer=maxf(0.0,rally_timer-delta)
         var parent_for_enemy=get_parent()
         var enemy_active=parent_for_enemy!=null and parent_for_enemy.get("enemy_enabled")
         # H2: the enemy auto-acquire branch needs the same guards the player
@@ -1104,8 +1107,14 @@ func _process(delta:float)->void:
                                 move_along_route(delta,parent,target)
                         elif attack_timer<=0.0:
                                 if soldier_data!=null and soldier_data.attack_type=="ranged":
-                                        var projectile:Node2D=Node2D.new()
-                                        projectile.set_script(ProjectileScript)
+                                        var spawn_parent:=get_parent()
+                                        var projectile:Node2D=null
+                                        # D2 (phase 13): acquire from the game's projectile pool when available.
+                                        if spawn_parent!=null and spawn_parent.has_method("acquire_projectile"):
+                                                projectile=spawn_parent.call("acquire_projectile")
+                                        if projectile==null:
+                                                projectile=Node2D.new()
+                                                projectile.set_script(ProjectileScript)
                                         projectile.set("target",target)
                                         # M2: tactical damage multipliers (ambush first strike,
                                         # lancer charge, pincer) were applied on the melee path
@@ -1126,6 +1135,8 @@ func _process(delta:float)->void:
                                         var projectile_parent=get_parent()
                                         if projectile_parent!=null:projectile_parent.add_child(projectile)
                                         else:target.take_damage(projectile_damage)
+                                        if projectile_parent!=null and projectile_parent.has_method("play_audio"):
+                                                projectile_parent.call("play_audio","arrow")
                                 else:
                                         var melee_damage:=get_damage_for_target(target)
                                         var tactical_parent:=get_parent()
@@ -1133,6 +1144,8 @@ func _process(delta:float)->void:
                                                 melee_damage=roundi(float(melee_damage)*float(tactical_parent.call("get_tactical_attack_damage_multiplier",self,target)))
                                         if tactical_parent!=null and tactical_parent.has_method("notify_tactical_attack_hit"):
                                                 tactical_parent.call("notify_tactical_attack_hit",self,target)
+                                        if tactical_parent!=null and tactical_parent.has_method("play_audio"):
+                                                tactical_parent.call("play_audio","sword")
                                         target.take_damage(melee_damage)
                                 attack_timer=attack_cooldown
                                 if is_instance_valid(target) and target.health>0 and target.has_method("attack_target") and target.team!=team:target.attack_target(self,false)
@@ -1246,7 +1259,7 @@ func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
         if steer.length()>0.01:
                 move_direction=(move_direction+steer*0.5).normalized()
         var distance_before_move:=position.distance_to(waypoint)
-        var step_length:=minf((minf(speed,speed_cap) if speed_cap>0.0 else speed)*terrain_speed_multiplier*(slow_factor if slow_timer>0.0 else 1.0)*delta,direction.length())
+        var step_length:=minf((minf(speed,speed_cap) if speed_cap>0.0 else speed)*terrain_speed_multiplier*(slow_factor if slow_timer>0.0 else 1.0)*(1.15 if rally_timer>0.0 else 1.0)*delta,direction.length())
         position+=move_direction*step_length
         push_out_of_obstacles(parent,move_direction,step_length)
         if position.distance_to(waypoint)<distance_before_move-0.5:

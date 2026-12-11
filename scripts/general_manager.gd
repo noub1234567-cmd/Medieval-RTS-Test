@@ -14,77 +14,84 @@ var _states: Dictionary = {}
 
 
 func register_general(data: Resource) -> bool:
-	if not data is GeneralDataScript:
-		return false
-	if not data.is_valid_definition():
-		return false
-	var general_id: String = data.general_id
-	if _definitions.has(general_id):
-		return false
-	_definitions[general_id] = data
-	_states[general_id] = STATE_AVAILABLE
-	return true
+        if not data is GeneralDataScript:
+                return false
+        if not data.is_valid_definition():
+                return false
+        var general_id: String = data.general_id
+        if _definitions.has(general_id):
+                return false
+        _definitions[general_id] = data
+        _states[general_id] = STATE_AVAILABLE
+        return true
 
 
 func get_general(general_id: String) -> Resource:
-	if not _definitions.has(general_id):
-		return null
-	return _definitions[general_id]
+        if not _definitions.has(general_id):
+                return null
+        return _definitions[general_id]
 
 
 func get_general_state(general_id: String) -> String:
-	return str(_states.get(general_id, ""))
+        return str(_states.get(general_id, ""))
 
 
 func recruit_general(general_id: String) -> bool:
-	if not _definitions.has(general_id):
-		return false
-	if get_general_state(general_id) != STATE_AVAILABLE:
-		return false
-	_states[general_id] = STATE_RECRUITED
-	return true
+        if not _definitions.has(general_id):
+                return false
+        if get_general_state(general_id) != STATE_AVAILABLE:
+                return false
+        _states[general_id] = STATE_RECRUITED
+        return true
 
 
 # Death is terminal for this general ID within the current manager session.
 func mark_general_dead(general_id: String) -> bool:
-	if not _definitions.has(general_id):
-		return false
-	if get_general_state(general_id) != STATE_RECRUITED:
-		return false
-	_states[general_id] = STATE_DEAD
-	return true
+        if not _definitions.has(general_id):
+                return false
+        if get_general_state(general_id) != STATE_RECRUITED:
+                return false
+        _states[general_id] = STATE_DEAD
+        return true
 
 
 func is_recruited(general_id: String) -> bool:
-	return get_general_state(general_id) == STATE_RECRUITED
+        return get_general_state(general_id) == STATE_RECRUITED
 
 
 func get_available_general_ids() -> Array[String]:
-	var result: Array[String] = []
-	for general_id in _definitions:
-		if get_general_state(str(general_id)) == STATE_AVAILABLE:
-			result.append(str(general_id))
-	return result
+        var result: Array[String] = []
+        for general_id in _definitions:
+                if get_general_state(str(general_id)) == STATE_AVAILABLE:
+                        result.append(str(general_id))
+        return result
 
 
 func get_recruited_general_ids() -> Array[String]:
-	var result: Array[String] = []
-	for general_id in _definitions:
-		if get_general_state(str(general_id)) == STATE_RECRUITED:
-			result.append(str(general_id))
-	return result
+        var result: Array[String] = []
+        for general_id in _definitions:
+                if get_general_state(str(general_id)) == STATE_RECRUITED:
+                        result.append(str(general_id))
+        return result
 
 
 func get_dead_general_ids() -> Array[String]:
-	var result: Array[String] = []
-	for general_id in _definitions:
-		if get_general_state(str(general_id)) == STATE_DEAD:
-			result.append(str(general_id))
-	return result
+        var result: Array[String] = []
+        for general_id in _definitions:
+                if get_general_state(str(general_id)) == STATE_DEAD:
+                        result.append(str(general_id))
+        return result
 
 
 func get_registered_general_ids() -> Array[String]:
-	var result: Array[String] = []
-	for general_id in _definitions:
-		result.append(str(general_id))
-	return result
+        var result: Array[String] = []
+        for general_id in _definitions:
+                result.append(str(general_id))
+        return result
+
+
+# Save/load support: rebuild the lifecycle states exactly as recorded in a
+# snapshot (register -> available, then mark each recorded general recruited).
+func reset_states() -> void:
+        for general_id in _states:
+                _states[general_id] = STATE_AVAILABLE

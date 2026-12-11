@@ -13,81 +13,90 @@ var timer:=0.0
 var dragging:=false
 
 func setup(game_node:Node)->void:
-	game=game_node
-	custom_minimum_size=MAP_SIZE
-	size=MAP_SIZE
-	mouse_filter=Control.MOUSE_FILTER_STOP
-	# The grid spans (cells-1)*half_tile on each axis of the projection.
-	var extent:float=(float(game.GRID.x)-1.0)*game.TILE_W*0.5
-	scale_factor=(MAP_SIZE.x*0.5)/extent
-	z_index=100
-	queue_redraw()
+        game=game_node
+        custom_minimum_size=MAP_SIZE
+        size=MAP_SIZE
+        mouse_filter=Control.MOUSE_FILTER_STOP
+        # The grid spans (cells-1)*half_tile on each axis of the projection.
+        var extent:float=(float(game.GRID.x)-1.0)*game.TILE_W*0.5
+        scale_factor=(MAP_SIZE.x*0.5)/extent
+        z_index=100
+        queue_redraw()
 
 func world_to_minimap(world:Vector2)->Vector2:
-	return world*scale_factor+Vector2(MAP_SIZE.x*0.5,0.0)
+        return world*scale_factor+Vector2(MAP_SIZE.x*0.5,0.0)
 
 func minimap_to_world(point:Vector2)->Vector2:
-	return (point-Vector2(MAP_SIZE.x*0.5,0.0))/scale_factor
+        return (point-Vector2(MAP_SIZE.x*0.5,0.0))/scale_factor
 
 func center_camera_on(world:Vector2)->void:
-	var viewport_size:=get_viewport().get_visible_rect().size
-	game.camera_offset=viewport_size*0.5-world*game.zoom_level
-	game.update_view()
+        var viewport_size:=get_viewport().get_visible_rect().size
+        game.camera_offset=viewport_size*0.5-world*game.zoom_level
+        game.update_view()
 
 func _gui_input(event:InputEvent)->void:
-	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
-		dragging=event.pressed
-		if event.pressed:center_camera_on(minimap_to_world(event.position))
-		accept_event()
-	elif event is InputEventMouseMotion and dragging:
-		center_camera_on(minimap_to_world(event.position))
-		accept_event()
+        if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+                dragging=event.pressed
+                if event.pressed:center_camera_on(minimap_to_world(event.position))
+                accept_event()
+        elif event is InputEventMouseMotion and dragging:
+                center_camera_on(minimap_to_world(event.position))
+                accept_event()
 
 func _process(delta:float)->void:
-	timer-=delta
-	if timer>0.0:return
-	timer=REFRESH
-	queue_redraw()
+        timer-=delta
+        if timer>0.0:return
+        timer=REFRESH
+        queue_redraw()
 
 func _draw()->void:
-	if game==null:return
-	draw_rect(Rect2(Vector2.ZERO,MAP_SIZE),Color(0.04,0.05,0.07,0.9))
-	var diamond:=PackedVector2Array([
-		world_to_minimap(game.grid_to_screen(Vector2i(0,0))),
-		world_to_minimap(game.grid_to_screen(Vector2i(game.GRID.x-1,0))),
-		world_to_minimap(game.grid_to_screen(Vector2i(game.GRID.x-1,game.GRID.y-1))),
-		world_to_minimap(game.grid_to_screen(Vector2i(0,game.GRID.y-1)))])
-	draw_colored_polygon(diamond,TERRAIN_COLOR)
-	var fog=game.fog
-	if fog!=null and fog.enabled:
-		# Diamonds tile the projected grid exactly, so overlapping alpha never shows seams.
-		var half:=Vector2(game.TILE_W*0.5,game.TILE_H*0.5)*scale_factor
-		for y in game.GRID.y:
-			for x in game.GRID.x:
-				var value:int=fog.state[y*game.GRID.x+x]
-				if value==2:continue
-				var center:=world_to_minimap(game.grid_to_screen(Vector2i(x,y)))
-				draw_colored_polygon(PackedVector2Array([center+Vector2(0,-half.y),center+Vector2(half.x,0),center+Vector2(0,half.y),center+Vector2(-half.x,0)]),Color(0.03,0.03,0.05,0.95 if value==0 else 0.55))
-	for resource in game.resource_nodes:
-		if is_instance_valid(resource) and resource.amount>0 and (fog==null or fog.is_explored_at(resource.position)):
-			draw_rect(Rect2(world_to_minimap(resource.position)-Vector2(1,1),Vector2(2,2)),Color(0.8,0.7,0.25))
-	for structure in game.buildings:
-		if is_instance_valid(structure) and structure.health>0 and not structure.is_terrain_work():
-			draw_rect(Rect2(world_to_minimap(structure.position)-Vector2(2,2),Vector2(4,4)),PLAYER_COLOR)
-	for structure in game.enemy_buildings:
-		if is_instance_valid(structure) and structure.health>0 and structure.visible and not structure.is_trap():
-			draw_rect(Rect2(world_to_minimap(structure.position)-Vector2(2,2),Vector2(4,4)),ENEMY_COLOR)
-	for unit in game.units:
-		if not is_instance_valid(unit) or unit.health<=0:continue
-		if unit.team==0:
-			draw_rect(Rect2(world_to_minimap(unit.position)-Vector2(1,1),Vector2(2,2)),Color(0.5,1.0,0.5))
-		elif unit.visible:
-			draw_rect(Rect2(world_to_minimap(unit.position)-Vector2(1.5,1.5),Vector2(3,3)),ENEMY_COLOR)
-	# Camera rectangle.
-	var viewport_size:=get_viewport().get_visible_rect().size
-	var top_left:Vector2=(Vector2.ZERO-game.camera_offset)/game.zoom_level
-	var bottom_right:Vector2=(viewport_size-game.camera_offset)/game.zoom_level
-	var a:=world_to_minimap(top_left)
-	var b:=world_to_minimap(bottom_right)
-	draw_rect(Rect2(a,b-a),Color(1,1,1,0.9),false,1.0)
-	draw_rect(Rect2(Vector2.ZERO,MAP_SIZE),Color(0.75,0.65,0.4),false,2.0)
+        if game==null:return
+        draw_rect(Rect2(Vector2.ZERO,MAP_SIZE),Color(0.04,0.05,0.07,0.9))
+        var diamond:=PackedVector2Array([
+                world_to_minimap(game.grid_to_screen(Vector2i(0,0))),
+                world_to_minimap(game.grid_to_screen(Vector2i(game.GRID.x-1,0))),
+                world_to_minimap(game.grid_to_screen(Vector2i(game.GRID.x-1,game.GRID.y-1))),
+                world_to_minimap(game.grid_to_screen(Vector2i(0,game.GRID.y-1)))])
+        draw_colored_polygon(diamond,TERRAIN_COLOR)
+        var fog=game.fog
+        if fog!=null and fog.enabled:
+                # Diamonds tile the projected grid exactly, so overlapping alpha never shows seams.
+                var half:=Vector2(game.TILE_W*0.5,game.TILE_H*0.5)*scale_factor
+                for y in game.GRID.y:
+                        for x in game.GRID.x:
+                                var value:int=fog.state[y*game.GRID.x+x]
+                                if value==2:continue
+                                var center:=world_to_minimap(game.grid_to_screen(Vector2i(x,y)))
+                                draw_colored_polygon(PackedVector2Array([center+Vector2(0,-half.y),center+Vector2(half.x,0),center+Vector2(0,half.y),center+Vector2(-half.x,0)]),Color(0.03,0.03,0.05,0.95 if value==0 else 0.55))
+        for resource in game.resource_nodes:
+                if is_instance_valid(resource) and resource.amount>0 and (fog==null or fog.is_explored_at(resource.position)):
+                        draw_rect(Rect2(world_to_minimap(resource.position)-Vector2(1,1),Vector2(2,2)),Color(0.8,0.7,0.25))
+        for structure in game.buildings:
+                if is_instance_valid(structure) and structure.health>0 and not structure.is_terrain_work():
+                        draw_rect(Rect2(world_to_minimap(structure.position)-Vector2(2,2),Vector2(4,4)),PLAYER_COLOR)
+        for structure in game.enemy_buildings:
+                if is_instance_valid(structure) and structure.health>0 and structure.visible and not structure.is_trap():
+                        draw_rect(Rect2(world_to_minimap(structure.position)-Vector2(2,2),Vector2(4,4)),ENEMY_COLOR)
+        for unit in game.units:
+                if not is_instance_valid(unit) or unit.health<=0:continue
+                if unit.team==0:
+                        draw_rect(Rect2(world_to_minimap(unit.position)-Vector2(1,1),Vector2(2,2)),Color(0.5,1.0,0.5))
+                elif unit.visible:
+                        draw_rect(Rect2(world_to_minimap(unit.position)-Vector2(1.5,1.5),Vector2(3,3)),ENEMY_COLOR)
+        # Camera rectangle.
+        var viewport_size:=get_viewport().get_visible_rect().size
+        var top_left:Vector2=(Vector2.ZERO-game.camera_offset)/game.zoom_level
+        var bottom_right:Vector2=(viewport_size-game.camera_offset)/game.zoom_level
+        var a:=world_to_minimap(top_left)
+        var b:=world_to_minimap(bottom_right)
+        draw_rect(Rect2(a,b-a),Color(1,1,1,0.9),false,1.0)
+        # A5: alert pulses - the alert center records where something happened.
+        if game.alert_center!=null:
+                var sim_time:float=float(game.sim_time)
+                for pulse in game.alert_center.pulses:
+                        var remaining:float=float(pulse["until"])-sim_time
+                        if remaining<=0.0:continue
+                        var radius:=5.0+3.0*sin(sim_time*10.0)
+                        var center:=world_to_minimap(pulse["pos"])
+                        draw_arc(center,radius,0.0,TAU,16,Color(float(pulse["color"].r),float(pulse["color"].g),float(pulse["color"].b),minf(1.0,remaining)),1.5)
+        draw_rect(Rect2(Vector2.ZERO,MAP_SIZE),Color(0.75,0.65,0.4),false,2.0)

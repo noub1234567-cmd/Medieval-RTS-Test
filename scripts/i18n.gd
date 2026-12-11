@@ -1,0 +1,127 @@
+extends RefCounted
+class_name I18N
+
+# C4 (phase 13): minimal translation layer. The interface strings that phase 13
+# adds (menus, alerts, result screen, selection panel, settings) are registered
+# here with English + Arabic; every caller reads I18N.t() so a single toggle
+# switches the language at runtime. Strings that existed before phase 13 stay
+# as-is for now - migrating them is a mechanical follow-up that must not be
+# mixed with gameplay work.
+
+const LANGUAGES := ["en", "ar"]
+
+static var lang := "en"
+
+const STRINGS := {
+        # main HUD / status
+        "hud_title": {"en": "MEDIEVAL RTS", "ar": "المملكة الوسطى RTS"},
+        "pause": {"en": "Pause", "ar": "إيقاف"},
+        "resume": {"en": "Resume", "ar": "استئناف"},
+        "restart": {"en": "Restart", "ar": "إعادة"},
+        "menu": {"en": "Menu", "ar": "القائمة"},
+        "settings": {"en": "Settings", "ar": "الإعدادات"},
+        "worker_btn": {"en": "Worker (50 Food)", "ar": "عامل (50 غذاء)"},
+        "scout_btn": {"en": "Scout (40 Food)", "ar": "كشّاف (40 غذاء)"},
+        "select_idle": {"en": "Select Idle Units", "ar": "اختيار الوحدات الخاملة"},
+        "economy_cat": {"en": "Economy & Population", "ar": "الاقتصاد والسكان"},
+        "military_cat": {"en": "Military & War", "ar": "الجيش والحرب"},
+        "science_cat": {"en": "Science & Technology", "ar": "العلوم والتقنية"},
+        "enemy_on": {"en": "Enemy: ON", "ar": "العدو: مفعّل"},
+        "enemy_off": {"en": "Enemy: OFF", "ar": "العدو: متوقف"},
+        "difficulty": {"en": "Difficulty", "ar": "الصعوبة"},
+        "auto_attack_on": {"en": "Auto-Attack: ON", "ar": "الهجوم الذاتي: مفعّل"},
+        "auto_attack_off": {"en": "Auto-Attack: OFF", "ar": "الهجوم الذاتي: متوقف"},
+        "fog_on": {"en": "Fog: ON", "ar": "الضباب: مفعّل"},
+        "fog_off": {"en": "Fog: OFF", "ar": "الضباب: متوقف"},
+        "cancel_build": {"en": "Cancel Build (60%)", "ar": "إلغاء البناء (60%)"},
+        "demolish": {"en": "Demolish (15%)", "ar": "هدم (15%)"},
+        "upgrade_tc": {"en": "Upgrade Town Center (L2)", "ar": "ترقية المركز (م2)"},
+        "upgrade_building": {"en": "Upgrade Building (L2)", "ar": "ترقية المبنى (م2)"},
+        "recall_workers": {"en": "Recall Workers", "ar": "استدعاء العمال"},
+        "add_units_off": {"en": "Add Units: OFF", "ar": "إضافة وحدات: لا"},
+        "add_units_on": {"en": "Add Units: ON", "ar": "إضافة وحدات: نعم"},
+        "hold_position": {"en": "Hold Position", "ar": "ثبّت الموقع"},
+        "shield_wall": {"en": "Activate Shield Wall", "ar": "جدار الدروع"},
+        "lang_toggle": {"en": "Lang: EN", "ar": "اللغة: عربي"},
+        "help_start": {"en": "Tap unit, then tap destination. Drag empty map to pan. Ctrl+1..9 control groups; double-click selects the type; Shift adds to selection.", "ar": "انقر وحدة ثم انقر الوجهة. اسحب الأرض لتحريك الكاميرا. Ctrl+1..9 مجموعات تحكم؛ النقر المزدوج يختار النوع؛ Shift يضيف للتحديد."},
+        # start menu (A3)
+        "start_title": {"en": "MEDIEVAL RTS", "ar": "المملكة الوسطى RTS"},
+        "start_sub": {"en": "Build, muster, conquer. Choose your battle:", "ar": "ابنِ، جمّع، اقتحم. اختر معركتك:"},
+        "start_difficulty": {"en": "Enemy difficulty", "ar": "صعوبة العدو"},
+        "start_seed": {"en": "Map seed (empty = classic map)", "ar": "بذرة الخريطة (فارغ = الخريطة الكلاسيكية)"},
+        "start_daynight": {"en": "Day/night cycle", "ar": "دورة الليل والنهار"},
+        "start_btn": {"en": "START BATTLE", "ar": "ابدأ المعركة"},
+        # settings (A3)
+        "set_volume": {"en": "Master volume", "ar": "الصوت العام"},
+        "set_speed": {"en": "Game speed", "ar": "سرعة اللعبة"},
+        "set_fog": {"en": "Fog of war", "ar": "ضباب الحرب"},
+        "set_daynight": {"en": "Day/night cycle", "ar": "دورة الليل والنهار"},
+        "set_close": {"en": "Close", "ar": "إغلاق"},
+        # alerts (A5)
+        "alert_under_attack": {"en": "Your city is under attack!", "ar": "مدينتك تحت الهجوم!"},
+        "alert_wave": {"en": "An enemy army is marching!", "ar": "جيش العدو خرج من قاعدته!"},
+        "alert_built": {"en": "Construction complete: %s", "ar": "اكتمل البناء: %s"},
+        "alert_upgraded": {"en": "Upgrade complete: %s", "ar": "اكتملت الترقية: %s"},
+        "alert_storage_full": {"en": "Storage full - build a Warehouse", "ar": "المخازن ممتلئة - ابنِ مستودعاً"},
+        "alert_no_room": {"en": "Not enough room for new units (population)", "ar": "لا سكان كافون للوحدات الجديدة"},
+        "alert_general_down": {"en": "A general has fallen!", "ar": "سقط أحد الجنرالات!"},
+        "alert_rally": {"en": "Rally cry! Nearby troops empowered for %ds", "ar": "صيحة القيادة! تعززت القوات القريبة لمدة %d ثانية"},
+        "alert_day": {"en": "Night falls - vision shrinks, ambushes thrive", "ar": "حلّ الليل - تقل الرؤية ويزدهر الكمين"},
+        "alert_day2": {"en": "Dawn breaks - vision restored", "ar": "طلع الفجر - عادت الرؤية"},
+        # result screen (A1)
+        "result_victory": {"en": "VICTORY", "ar": "النصر"},
+        "result_defeat": {"en": "DEFEAT", "ar": "الهزيمة"},
+        "result_time": {"en": "Battle time", "ar": "زمن المعركة"},
+        "result_recruits": {"en": "Soldiers recruited", "ar": "الجنود المجندة"},
+        "result_built": {"en": "Buildings erected", "ar": "المباني المنشأة"},
+        "result_losses": {"en": "Units lost", "ar": "الوحدات المفقودة"},
+        "result_waves": {"en": "Enemy waves", "ar": "موجات العدو"},
+        "result_enemy_losses": {"en": "Enemy units lost", "ar": "خسائر العدو"},
+        "result_restart": {"en": "RESTART", "ar": "إعادة المعركة"},
+        "result_end": {"en": "The Town Center has fallen.", "ar": "سقط مركز المدينة."},
+        # selection panel (C3)
+        "sel_none": {"en": "Nothing selected", "ar": "لا شيء محدد"},
+        "sel_units": {"en": "%d unit(s) selected", "ar": "%d وحدة محددة"},
+        "sel_building": {"en": "%s (HP %d/%d)", "ar": "%s (صحة %d/%d)"},
+        "sel_upgrading": {"en": "Upgrading...", "ar": "قيد الترقية..."},
+        "sel_building_site": {"en": "Under construction (%d%%)", "ar": "قيد البناء (%d%%)"},
+        "sel_carrying": {"en": "Carrying %d %s", "ar": "يحمل %d %s"},
+        "sel_general": {"en": "General", "ar": "جنرال"},
+        "btn_rally": {"en": "Rally! (%ds)", "ar": "صيحة القيادة! (%d ث)"},
+        "btn_cancel_upgrade": {"en": "Cancel upgrade", "ar": "إلغاء الترقية"},
+        "btn_unload": {"en": "Unload cargo", "ar": "إفراغ الحمل"},
+        # formation indicators (C2)
+        "tactic_progress": {"en": "%s %d/%d", "ar": "%s %d/%d"},
+        # tech tree (B2)
+        "tech_title": {"en": "Technology overview", "ar": "نظرة التقنيات"},
+        "tech_available": {"en": "Available", "ar": "متاح"},
+        "tech_locked": {"en": "Locked (needs Town Center L2)", "ar": "مقفل (يحتاج مركزاً بمستوى 2)"},
+        "tech_close": {"en": "Close", "ar": "إغلاق"},
+        "tech_hint": {"en": "Select a building and use its action window to buy upgrades.", "ar": "حدد مبنى واستخدم نافذة إجراءاته لشراء الترقيات."},
+        # resource names
+        "res_wood": {"en": "wood", "ar": "خشب"},
+        "res_food": {"en": "food", "ar": "غذاء"},
+        "res_gold": {"en": "gold", "ar": "ذهب"},
+        "res_stone": {"en": "stone", "ar": "حجر"},
+        # save/load (A4)
+        "btn_save": {"en": "Save", "ar": "حفظ"},
+        "btn_load": {"en": "Load", "ar": "تحميل"},
+        "msg_saved": {"en": "Battle saved.", "ar": "حُفظت المعركة."},
+        "msg_loaded": {"en": "Battle loaded - orders cleared, state restored.", "ar": "حُمّلت المعركة - مُسحت الأوامر واستعيدت الحالة."},
+        "msg_no_save": {"en": "No saved battle found.", "ar": "لا توجد معركة محفوظة."},
+        "msg_replay": {"en": "Replaying last battle seed %d", "ar": "إعادة آخر معركة ببذرة %d"},
+}
+
+static func t(key: String) -> String:
+        var entry: Variant = STRINGS.get(key, null)
+        if entry == null:
+                return key
+        var dict: Dictionary = entry
+        return str(dict.get(lang, dict.get("en", key)))
+
+static func tf(key: String, args: Array) -> String:
+        return t(key) % args
+
+static func toggle_language() -> String:
+        lang = "ar" if lang == "en" else "en"
+        return lang

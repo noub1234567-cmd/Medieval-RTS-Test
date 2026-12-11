@@ -16,32 +16,42 @@ var arc_start:Vector2=Vector2.ZERO
 var splash_radius:float=0.0
 var splash_factor:float=0.5
 
-func _ready()->void:
+# D2 (phase 13): launch-time initialization lives in _enter_tree so a POOLED
+# projectile (added back to the tree many times) re-derives arc_start and the
+# arc duration on every flight, exactly like a fresh instance did through
+# _ready. The trail/arrow children are built once per node lifetime.
+func _enter_tree()->void:
         arc_start=position
         source_position=position
         if arc_height>0.0 and is_instance_valid(target):
                 arc_duration=maxf(arc_start.distance_to(target.position)/maxf(speed,1.0),0.05)
         z_index=30
-        trail=Line2D.new()
-        trail.points=PackedVector2Array([Vector2(-12,0),Vector2(0,0)])
-        trail.width=3.0
-        trail.default_color=Color(1.0,0.82,0.25,1.0)
-        add_child(trail)
-        arrow=Polygon2D.new()
-        arrow.polygon=PackedVector2Array([Vector2(0,0),Vector2(-8,-4),Vector2(-8,4)])
-        arrow.color=Color(1.0,0.92,0.55,1.0)
-        add_child(arrow)
+        trail=get_node_or_null("Trail") as Line2D
+        if trail==null:
+                trail=Line2D.new()
+                trail.name="Trail"
+                trail.points=PackedVector2Array([Vector2(-12,0),Vector2(0,0)])
+                trail.width=3.0
+                trail.default_color=Color(1.0,0.82,0.25,1.0)
+                add_child(trail)
+        arrow=get_node_or_null("ArrowTip") as Polygon2D
+        if arrow==null:
+                arrow=Polygon2D.new()
+                arrow.name="ArrowTip"
+                arrow.polygon=PackedVector2Array([Vector2(0,0),Vector2(-8,-4),Vector2(-8,4)])
+                arrow.color=Color(1.0,0.92,0.55,1.0)
+                add_child(arrow)
 
 func _process(delta:float)->void:
         if not is_instance_valid(target) or target.health<=0:
-                queue_free()
+                recycle()
                 return
         if arc_height<=0.0:
                 var interception_direction:Vector2=(target.position-position).normalized()
                 var interception_step:=minf(speed*delta,position.distance_to(target.position))
                 var next_position:=position+interception_direction*interception_step
                 if find_shield_interceptor(position,next_position,target)!=null:
-                        queue_free()
+                        recycle()
                         return
         if arc_height>0.0:
                 arc_progress=minf(arc_progress+delta/maxf(arc_duration,0.05),1.0)
@@ -51,23 +61,36 @@ func _process(delta:float)->void:
                 rotation=direction.angle()
                 if arc_progress>=1.0:
                         apply_hit()
-                        queue_free()
+                        recycle()
                 return
         var offset=target.position-position
         if offset.length()<=speed*delta+8.0:
                 position=target.position
                 apply_hit()
-                queue_free()
+                recycle()
                 return
         direction=offset.normalized()
         position+=direction*speed*delta
         rotation=direction.angle()
+
+# D2 (phase 13): pooled projectiles return to the game's free list instead of
+# being freed and re-instantiated every shot. A projectile spawned without a
+# pooling parent (tests, headless probes) still frees itself as before.
+func recycle()->void:
+        var parent:=get_parent()
+        if parent!=null and parent.has_method("recycle_projectile"):
+                parent.call("recycle_projectile",self)
+        else:
+                queue_free()
 
 func apply_hit()->void:
         if not is_instance_valid(target):
                 return
         var impact_point:=target.position
         var hit_parent:=get_parent()
+        # A2: impact sound, centrally throttled by the audio manager.
+        if hit_parent!=null and hit_parent.has_method("play_audio"):
+                hit_parent.call("play_audio","impact")
         # M2: the tactical-hit notification used to be gated on attacker_team==0,
         # so enemy projectiles never resolved lancer charges, pincer hits or the
         # enemy bait window. Every handler below is team-aware (enemy_orders.on_hit

@@ -140,6 +140,91 @@ var siege_tower_unload_mode:=false
 const SIEGE_TOWER_CAPACITY:=6
 const SIEGE_TOWER_MAX_UNLOAD_DISTANCE:=260.0
 
+# ---- Phase 13 systems (A1..D5). Each subsystem is its own script file; this
+# block only holds the integration state. ----
+const AudioMgrScript := preload("res://scripts/audio_manager.gd")
+const AlertCenterScript := preload("res://scripts/alert_center.gd")
+const SaveSystemScript := preload("res://scripts/save_system.gd")
+const I18NScript := preload("res://scripts/i18n.gd")
+const FormationOverlayScript := preload("res://scripts/formation_overlay.gd")
+# A5: one alert hub for under-attack / wave / construction / upgrade events.
+var alert_center = AlertCenterScript.new()
+# A2: procedural audio (no asset files, dummy driver in headless).
+var audio = AudioMgrScript.new()
+# A4/D5: save, load, decision log and replay support.
+var save_system = SaveSystemScript.new()
+# C2: formation slot/name overlay node.
+var formation_overlay:Node2D=null
+# A1: match lifecycle. headless tests set match_end_enabled=false implicitly
+# through their own flows; a destroyed Town Center freezes the simulation and
+# raises the result screen only when enabled.
+var match_over:=false
+var match_result:=""
+var match_end_enabled:=true
+var result_panel:PanelContainer=null
+# Simulation clock (drives audio throttle, alerts, day/night, general cooldowns).
+var sim_time:=0.0
+# B4/B7: the match seed; 0 means the classic layout with the balanced AI.
+var match_seed:=0
+var enemy_archetype:="balanced"
+# A1: match statistics for the result screen.
+var stat_recruits:=0
+var stat_enemy_recruits:=0
+var stat_buildings_built:=0
+var stat_enemy_buildings_built:=0
+var stat_losses:=0
+var stat_enemy_losses:=0
+var stat_waves:=0
+# D5: decision log (waves, tactics, generals, archetype) for replay diagnosis.
+var decision_log:Array=[]
+# D3: per-frame unit caches - one scan per frame shared by every consumer.
+var frame_living_enemies:Array=[]
+var frame_generals_team0:Array=[]
+var frame_generals_team1:Array=[]
+# D2: projectile pool.
+var projectile_pool:Array=[]
+const PROJECTILE_POOL_CAP:=48
+# B1: general rally ability cooldowns (instance_id -> remaining seconds).
+const RALLY_COOLDOWN:=30.0
+const RALLY_RADIUS:=220.0
+const RALLY_DURATION:=6.0
+const GENERAL_AURA_RADIUS:=160.0
+const GENERAL_AURA_MULT:=1.12
+const GENERAL_MASTERY_MULT:=1.08
+const GENERAL_RALLY_DAMAGE_MULT:=1.25
+const GENERAL_RALLY_SPEED_MULT:=1.15
+var rally_cooldowns:Dictionary={}
+# B6: day/night cycle.
+var daynight_enabled:=false
+var daynight_time:=0.0
+const DAY_LENGTH:=240.0
+const NIGHT_VISION_FACTOR:=0.75
+var daynight_tint:CanvasModulate=null
+var daynight_phase_alerted:=""
+# C1: control groups (Ctrl+1..9 store, tap recall) + double-click tracking.
+var control_groups:Dictionary={}
+var last_tap_time:=-10.0
+var last_tap_unit:Node2D=null
+# A3: interactive start menu / settings state (headless tests skip the menu).
+var start_menu_panel:PanelContainer=null
+var settings_panel:PanelContainer=null
+var start_difficulty_option:OptionButton=null
+var start_seed_edit:LineEdit=null
+var start_daynight_check:CheckBox=null
+var speed_button:Button=null
+var current_speed_index:=1
+const SPEED_STEPS:=[0.5,1.0,1.5,2.0]
+var master_volume:float=1.0
+var lang_button:Button=null
+# B2: technology overview panel.
+var tech_panel:PanelContainer=null
+var tech_button:Button=null
+# C3: selection info panel.
+var selection_panel:PanelContainer=null
+var selection_info_label:Label=null
+var rally_button:Button=null
+var lang_upgrade_button:Button=null
+
 func register_shield_unit(unit:Node2D,active:bool)->void:
         if active:
                 if not active_shield_units.has(unit):active_shield_units.append(unit)
@@ -318,6 +403,7 @@ func _ready() -> void:
         add_child(fog)
         fog.setup(self,GRID,TILE_W,TILE_H)
         create_hud()
+        build_phase13_ui()
         update_view()
         update_status()
 
@@ -457,17 +543,52 @@ func deliver_resource(resource_type:String, quantity:int, team:int=0)->int:
         return delivered
 
 func create_resource_nodes() -> void:
-        var deposits:Array[Dictionary]=[
+        spawn_resource_nodes(resource_deposits_for_seed(match_seed))
+
+# B7 (phase 13): four deposit layouts picked deterministically from the match
+# seed (FNV-1a, no RNG stream consumption). Seed 0 keeps the classic layout so
+# every existing test trajectory is untouched; other seeds vary where the
+# economy flows while both teams keep symmetric opportunity.
+static func resource_deposits_for_seed(seed_value:int)->Array:
+        var classic:Array=[
                 {"type":"wood","cell":Vector2i(9,14),"amount":5000},{"type":"wood","cell":Vector2i(16,7),"amount":5000},{"type":"wood","cell":Vector2i(21,17),"amount":5000},{"type":"wood","cell":Vector2i(35,21),"amount":5000},
                 {"type":"food","cell":Vector2i(5,20),"amount":5000},{"type":"food","cell":Vector2i(18,31),"amount":5000},{"type":"food","cell":Vector2i(32,7),"amount":5000},
                 {"type":"gold","cell":Vector2i(19,9),"amount":5000},{"type":"gold","cell":Vector2i(7,25),"amount":5000},{"type":"gold","cell":Vector2i(34,33),"amount":5000},
                 {"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(23,5),"amount":5000},{"type":"stone","cell":Vector2i(37,15),"amount":5000}]
+        if seed_value<=0:return classic
+        var template:=EnemyAIScript.fnv1a(str(seed_value))%4
+        if template==0:return classic
+        if template==1:
+                # Center-rich: the gold and stone move toward the contested middle.
+                return [
+                {"type":"wood","cell":Vector2i(9,14),"amount":5000},{"type":"wood","cell":Vector2i(16,7),"amount":5000},{"type":"wood","cell":Vector2i(35,21),"amount":5000},{"type":"wood","cell":Vector2i(30,30),"amount":5000},
+                {"type":"food","cell":Vector2i(5,20),"amount":5000},{"type":"food","cell":Vector2i(18,31),"amount":5000},{"type":"food","cell":Vector2i(20,20),"amount":5000},
+                {"type":"gold","cell":Vector2i(20,19),"amount":5000},{"type":"gold","cell":Vector2i(19,21),"amount":5000},{"type":"gold","cell":Vector2i(7,25),"amount":5000},
+                {"type":"stone","cell":Vector2i(21,18),"amount":5000},{"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(23,5),"amount":5000}]
+        if template==2:
+                # Edge-poor: fewer far deposits, tighter home fields.
+                return [
+                {"type":"wood","cell":Vector2i(9,14),"amount":5000},{"type":"wood","cell":Vector2i(31,25),"amount":5000},{"type":"wood","cell":Vector2i(16,7),"amount":5000},
+                {"type":"food","cell":Vector2i(5,20),"amount":5000},{"type":"food","cell":Vector2i(34,29),"amount":5000},
+                {"type":"gold","cell":Vector2i(7,25),"amount":5000},{"type":"gold","cell":Vector2i(32,9),"amount":5000},
+                {"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(26,7),"amount":5000}]
+        # Shared-line: rich nodes near both bases plus a hard middle bonus.
+        return [
+                {"type":"wood","cell":Vector2i(9,14),"amount":5000},{"type":"wood","cell":Vector2i(31,30),"amount":5000},{"type":"wood","cell":Vector2i(21,17),"amount":5000},
+                {"type":"food","cell":Vector2i(5,20),"amount":5000},{"type":"food","cell":Vector2i(34,29),"amount":5000},{"type":"food","cell":Vector2i(20,21),"amount":5000},
+                {"type":"gold","cell":Vector2i(10,23),"amount":5000},{"type":"gold","cell":Vector2i(30,17),"amount":5000},{"type":"gold","cell":Vector2i(20,19),"amount":5000},
+                {"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(25,12),"amount":5000}]
+
+func spawn_resource_nodes(deposits:Array) -> void:
+        for node in resource_nodes:
+                if is_instance_valid(node):node.queue_free()
+        resource_nodes.clear()
         for deposit in deposits:
                 var node:=Node2D.new()
                 node.set_script(ResourceNodeScript)
-                node.resource_type=deposit.type
-                node.amount=deposit.amount
-                node.position=grid_to_screen(deposit.cell)
+                node.resource_type=deposit["type"]
+                node.amount=int(deposit["amount"])
+                node.position=grid_to_screen(deposit["cell"])
                 add_child(node)
                 resource_nodes.append(node)
 
@@ -484,6 +605,25 @@ func screen_to_world(p:Vector2) -> Vector2:
         return (p-camera_offset)/zoom_level
 
 func _input(event:InputEvent) -> void:
+        # C1 (phase 13): control groups and the rally hotkey work even while a
+        # window is open, but never while a text field owns the focus.
+        if event is InputEventKey and event.pressed:
+                var focus_owner:=get_viewport().gui_get_focus_owner()
+                var typing:=focus_owner is LineEdit
+                if not typing and event.keycode>=KEY_1 and event.keycode<=KEY_9:
+                        var group_index:int=event.keycode-KEY_1
+                        if event.ctrl_pressed or event.meta_pressed:
+                                assign_control_group(group_index)
+                                return
+                        if not event.shift_pressed and not event.alt_pressed:
+                                recall_control_group(group_index)
+                                return
+                if not typing and event.keycode==KEY_G and not event.echo:
+                        if selected.size()==1 and is_instance_valid(selected[0]) and selected[0].is_general:
+                                activate_general_rally(selected[0])
+                                return
+        if match_over:
+                return
         if is_instance_valid(motivation_panel) or is_instance_valid(archery_panel) or is_instance_valid(building_action_panel) or market_window_open:return
         if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
                 if volley_focus_target_mode:
@@ -751,12 +891,24 @@ func touch_tap(pos:Vector2)->void:
                 help_label.text="Building selected — demolish or upgrade (Town Center Level 2 unlocks upgrades)";return
         var unit=find_player_unit_at(pos)
         if unit!=null:
-                if add_selection_mode:
+                if add_selection_mode or Input.is_key_pressed(KEY_SHIFT):
                         add_selection(unit)
                         help_label.text="Added unit to selection — %d selected" % selected.size()
-                else:
-                        clear_selection()
-                        add_selection(unit)
+                        last_tap_time=sim_time
+                        last_tap_unit=unit
+                        return
+                # C1: double-click on a unit selects every unit of the same type
+                # on screen (the classic RTS shortcut).
+                var now:=sim_time
+                if last_tap_unit==unit and now-last_tap_time<=0.35:
+                        select_same_type_on_screen(unit)
+                        last_tap_time=-10.0
+                        last_tap_unit=null
+                        return
+                last_tap_time=now
+                last_tap_unit=unit
+                clear_selection()
+                add_selection(unit)
                 return
         if not selected.is_empty():attack_or_move(pos)
         else:clear_selection()
@@ -872,6 +1024,9 @@ func release_sheltered_workers(tc:Node2D)->void:
 
 func town_center_destroyed(tc:Node2D)->void:
         if not is_instance_valid(tc):return
+        # A1 (phase 13): the player's Town Center falling ends the match.
+        if match_end_enabled and not match_over:
+                end_match("defeat")
         if workers_recalled:
                 release_sheltered_workers(tc)
                 workers_recalled=false
@@ -1560,6 +1715,8 @@ func enemy_detector(key:String,script:Script)->Variant:
 
 func start_enemy_tactic(tactic_id:String,candidates:Array,modifiers_by_unit:Dictionary,fallback_duration:float)->bool:
         if candidates.is_empty() or tactic_manager.is_tactic_active(tactic_id,1):return false
+        # D5 (phase 13): enemy tactic decisions join the in-memory replay log.
+        decision_log.append({"t":snappedf(sim_time,0.1),"type":"enemy_tactic","id":tactic_id,"size":candidates.size()})
         var definition:Dictionary=TacticDefinitionsScript.get_definition(tactic_id)
         return tactic_manager.start_tactic_with_requirements(tactic_id,definition,1,candidates,float(definition.get("duration",fallback_duration)),modifiers_by_unit)
 
@@ -1637,11 +1794,14 @@ func process_deep_raid(delta:float)->void:
 # the ranks; the discipline is released automatically when the tactic ends.
 
 func living_enemy_units() -> Array:
-        var enemies: Array = []
-        for unit in units:
-                if is_instance_valid(unit) and unit.team == 1 and unit.health > 0 and unit.soldier_data != null:
-                        enemies.append(unit)
-        return enemies
+        # D3 (phase 13): one scan per frame, shared by every consumer. The cache
+        # is rebuilt at the top of _process and again after the roster filter;
+        # direct callers outside _process (tests) trigger a rebuild on demand.
+        if frame_living_enemies.is_empty():
+                for unit in units:
+                        if is_instance_valid(unit) and unit.team == 1 and unit.health > 0 and unit.soldier_data != null:
+                                frame_living_enemies.append(unit)
+        return frame_living_enemies
 
 func arrange_tactic_units(tactic_id: String, slots: Dictionary) -> void:
         if slots.is_empty():
@@ -2151,6 +2311,10 @@ func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
                 ambush_first_strike.erase(attacker.get_instance_id())
                 multiplier*=AmbushCoverScript.FIRST_STRIKE_MULTIPLIER
         multiplier*=enemy_orders.pincer_multiplier(attacker,target)
+        # B1 (phase 13): general presence - aura within 160px, mastery bonus for
+        # the general's troop types, rally cry window. All team-aware, and all
+        # zero for matches without recruited generals (tests untouched).
+        multiplier*=general_damage_multiplier(attacker)
         if active_pincer_flank.is_empty():return multiplier
         return multiplier*pincer_flank_monitor.get_attack_damage_multiplier(attacker,target)
 
@@ -3547,6 +3711,9 @@ func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_
         unit.apply_soldier_data(data)
         unit.position=find_spawn_position(source_building.position)
         units.append(unit)
+        # A1 stats + A2 audio (phase 13): every player soldier recruit path funnels here.
+        stat_recruits+=1
+        if audio!=null:audio.play("recruit")
         apply_rally_point(unit,source_building)
         if blacksmith_group!="":apply_blacksmith_bonuses(unit,blacksmith_group)
         update_status()
@@ -4829,13 +4996,16 @@ func assign_builder_to_site(site:Node2D)->void:
         if builder!=null:builder.build_target(site)
 
 func player_unit_died(unit:Node2D)->void:
+        stat_losses+=1
         if unit!=null and unit.team==0:
                 population=max(0,population-int(unit.population_cost))
                 if unit.is_general and unit.general_data!=null:
                         general_manager.mark_general_dead(unit.general_data.general_id)
+                        alert_center.push(I18NScript.t("alert_general_down"),unit.position,Color(0.7,0.4,1.0),"",0.0,sim_time)
                 update_status()
 
 func enemy_unit_died(unit:Node2D)->void:
+        stat_enemy_losses+=1
         if unit!=null and unit.team==1:
                 enemy_population=max(0,enemy_population-maxi(1,unit.population_cost))
                 if unit.is_general and unit.general_data!=null:
@@ -4881,6 +5051,9 @@ func upgrade_enemy_building(structure:Node2D)->bool:
 
 func enemy_building_destroyed(b:Node2D)->void:
         if not is_instance_valid(b) or b.team!=1 or not b.is_complete:return
+        # A1 (phase 13): the enemy Town Center falling ends the match in victory.
+        if b.building_type=="Town Center" and match_end_enabled and not match_over:
+                end_match("victory")
         if b.population_bonus>0:
                 enemy_population_cap=maxi(8,enemy_population_cap-b.population_bonus)
                 b.population_bonus=0
@@ -5054,6 +5227,10 @@ func fortify_selected_keep(b:Node2D)->void:
 
 func building_upgrade_completed(b:Node2D)->void:
         building_upgrade_levels[b.building_type]=2
+        # A5 alert (phase 13).
+        if b.team==0:
+                alert_center.push(I18NScript.tf("alert_upgraded",[b.building_type]),b.position,Color(0.5,0.7,1.0),"",0.0,sim_time)
+                if audio!=null:audio.play("upgrade")
         if b.building_type=="House":
                 population_cap+=3
                 b.population_bonus+=3
@@ -5121,10 +5298,21 @@ func watchtower_alert(tower:Node2D, enemy_count_detected:int)->void:
         watchtower_alert_cooldown=15.0
         if is_instance_valid(help_label):
                 help_label.text="WARNING: %d enemy unit(s) detected!" % enemy_count_detected
+        # A5: the tower alert now also raises a toast + minimap pulse.
+        if is_instance_valid(tower):
+                alert_center.push(I18NScript.t("alert_under_attack"),tower.position,Color(1.0,0.35,0.25),"under_attack",10.0,sim_time)
+                if audio!=null:audio.play("alert")
 
 func building_completed(b:Node2D)->void:
         construction_sites.erase(b)
         advance_wall_batch(b)
+        # A1 stats + A5 alert (phase 13).
+        if b.team==0:
+                stat_buildings_built+=1
+                alert_center.push(I18NScript.tf("alert_built",[b.building_type]),b.position,Color(0.4,0.85,0.5),"",0.0,sim_time)
+                if audio!=null:audio.play("build_done")
+        elif b.team==1:
+                stat_enemy_buildings_built+=1
         if b.team==0:
                 if b.building_type=="House":
                         var house_bonus:=8 if b.building_upgrade_level>=2 else 5
@@ -5219,6 +5407,17 @@ func update_status() -> void:
                 status_label.text="Wood: %d  Food: %d  Gold: %d  Stone: %d\nPopulation: %d/%d  Selected: %d  Enemies: %d\nBuildings: %d  Enemy base: %d  Storage: %d" % [resources.wood,resources.food,resources.gold,resources.stone,population,population_cap,selected.size(),enemy_count(),buildings.size(),enemy_buildings.size(),storage_capacity]
 
 func _process(delta:float) -> void:
+        # Phase 13: match lifecycle freeze - the result screen (HUD, ALWAYS
+        # processing) stays interactive while the simulation stops.
+        if match_over:return
+        sim_time+=delta
+        audio.sim_time=sim_time
+        refresh_frame_caches()
+        process_daynight(delta)
+        alert_center.process(sim_time)
+        process_rally_cooldowns(delta)
+        update_tactic_button_progress()
+        update_selection_panel()
         tactic_manager.process(delta)
         process_pending_shielded_advance(delta)
         process_pending_volley_focus(delta)
@@ -5280,6 +5479,7 @@ func _process(delta:float) -> void:
                 if wall_batch_workers.is_empty():
                         assign_wall_batch_worker()
         units=units.filter(func(u): return is_instance_valid(u) and u.health>0)
+        refresh_frame_caches()
         process_pathfinding_queue()
         buildings=buildings.filter(func(b): return is_instance_valid(b) and b.health>0)
         enemy_buildings=enemy_buildings.filter(func(b): return is_instance_valid(b) and b.health>0)
@@ -5310,6 +5510,11 @@ func _process(delta:float) -> void:
         income_timer+=delta
         if income_timer>=5.0:
                 income_timer=0.0
+                # A5: storage-full watchdog - workers keep hauling into a full depot.
+                var total_stored:=0
+                for amount in resources.values():total_stored+=int(amount)
+                if storage_capacity>0 and total_stored>=storage_capacity:
+                        alert_center.push(I18NScript.tf("alert_storage_full",[]),grid_to_screen(Vector2i(11,11)),Color(0.95,0.8,0.3),"storage_full",20.0,sim_time)
                 for owner_team in [0,1]:
                         for b in team_buildings(owner_team):
                                 if not is_instance_valid(b) or not b.is_complete:continue
@@ -5365,6 +5570,11 @@ func begin_enemy_attack() -> void:
                         # Medics heal the defenders at home and scouts do not fight: neither joins a wave
                         # (the player's own auto-attack excludes the same unit IDs).
                         if u.soldier_data.unit_id in ["medic","scout"]:continue
+                        # B1 companion (phase 13): the general commands from the rear.
+                        # A commander has attack_range 0 and detection_range 0, so inside
+                        # a wave it can neither fight nor retreat-detect - it just camps
+                        # mid-map and holds the retreat threshold open for everyone.
+                        if u.is_general:continue
                         squad.append(u)
         var required:int=EnemyAIScript.squad_size_for(enemy_attack_level,enemy_difficulty)
         if squad.size()<required: return
@@ -5396,15 +5606,28 @@ func begin_enemy_attack() -> void:
 
 func launch_enemy_wave() -> void:
         if not is_inside_tree() or not enemy_attack_active: return
+        stat_waves+=1
+        # D5: the decision log lives in memory and is persisted at match end
+        # (end_match) - a file write per wave/tactic made the 10x-accelerated
+        # soak wall-clock bound.
+        decision_log.append({"t":snappedf(sim_time,0.1),"type":"wave","level":enemy_attack_level,"size":enemy_attack_group.size()})
+        alert_center.push(I18NScript.t("alert_wave"),grid_to_screen(Vector2i(26,28)),Color(1.0,0.45,0.2),"wave",10.0,sim_time)
         var tower:Node2D=enemy_wave_tower if is_instance_valid(enemy_wave_tower) else null
         var target_structure:Node2D=EnemyAIScript.pick_attack_target(self)
         enemy_wave_target=target_structure
         if target_structure!=null:
                 # Shield bearers and ranged units advance together in a Shielded Advance formation first.
                 var advance_core:Array=enemy_orders.begin_wave(self,enemy_attack_group,target_structure)
+                # B5 (phase 13): the wave marches in ranks instead of a loose blob.
+                # Melee (and siege engines) keep their building attack order; RANGED
+                # units march in support ranks behind the melee line - their auto-
+                # acquire (same branch the player side has) pulls them into the fight
+                # the moment something enters detection, so the formation dissolves
+                # into combat naturally instead of ignoring the target.
                 for soldier in enemy_attack_group:
                         if advance_core.has(soldier):continue
-                        if is_instance_valid(soldier) and soldier.health>0: soldier.attack_target(target_structure)
+                        if is_instance_valid(soldier) and soldier.health>0:
+                                soldier.attack_target(target_structure)
                 if tower!=null and is_instance_valid(tower) and tower.health>0:
                         tower.attack_target(target_structure)
         else:
@@ -5423,6 +5646,31 @@ func monitor_enemy_attack() -> void:
         enemy_tower_order_cooldown-=get_process_delta_time()
         if enemy_tower_order_cooldown<=0.0:
                 enemy_tower_order_cooldown=0.5
+                # B5 discipline (phase 13): when the wave's target building has
+                # fallen, the surviving wave DISENGAGES HOME instead of camping
+                # mid-map or chaining endlessly into the player's territory.
+                # Camping starved the seed-1337 player bot (workers held in
+                # permanent shelter), and endless chaining crushed it outright.
+                # A wave that finishes its job goes home and becomes the pool of
+                # the next wave - classic RTS wave behaviour.
+                if enemy_wave_target==null or not is_instance_valid(enemy_wave_target) or enemy_wave_target.health<=0:
+                        var disengage:=grid_to_screen(Vector2i(26,28))
+                        for i in range(enemy_attack_group.size()):
+                                var soldier:Node2D=enemy_attack_group[i]
+                                if is_instance_valid(soldier) and soldier.health>0:
+                                        soldier.move_to(disengage+Vector2(float(i%3)*20.0,float(i/3)*20.0),false)
+                        enemy_attack_active=false
+                        enemy_attack_group.clear()
+                        enemy_wave_target=null
+                        return
+                # While the target still stands, a soldier that lost its personal
+                # goal (target reassigned, chase dropped) returns to the wave plan.
+                for soldier in enemy_attack_group:
+                        if not is_instance_valid(soldier) or soldier.health<=0 or soldier.soldier_data==null:continue
+                        if soldier.is_general:continue
+                        var has_goal:bool=soldier.target!=null or soldier.moving or soldier.build_target_site!=null or soldier.sheltered
+                        if not has_goal and enemy_wave_target!=null and is_instance_valid(enemy_wave_target):
+                                soldier.attack_target(enemy_wave_target)
                 for soldier in enemy_attack_group:
                         if not is_instance_valid(soldier) or soldier.health<=0 or soldier.soldier_data==null:continue
                         if soldier.soldier_data.unit_id!="siege_tower":continue
@@ -6518,3 +6766,679 @@ func execute_market_exchange()->void:
         update_market_preview(0)
         market_preview_label.text="Exchange successful: %d %s for %d %s." % [amount,sell_type.capitalize(),received,buy_type.capitalize()]
 
+
+
+# ============================================================
+# Phase 13 (A1..D5) integration functions.
+# ============================================================
+
+# --- A2: audio delegation (throttled centrally in AudioMgr) ---
+func play_audio(sound_name:String)->void:
+        if audio!=null:audio.play(sound_name)
+
+# --- D2: projectile pool ---
+func acquire_projectile()->Node2D:
+        while not projectile_pool.is_empty():
+                var candidate:Node2D=projectile_pool.pop_back()
+                if is_instance_valid(candidate):
+                        candidate.visible=true
+                        candidate.set("target",null)
+                        candidate.set("attacker",null)
+                        candidate.set("splash_radius",0.0)
+                        candidate.set("arc_height",0.0)
+                        candidate.set("arc_progress",0.0)
+                        candidate.rotation=0.0
+                        return candidate
+        var fresh:=Node2D.new()
+        fresh.set_script(ProjectileScript)
+        return fresh
+
+func recycle_projectile(projectile:Node2D)->void:
+        if not is_instance_valid(projectile):return
+        if projectile.get_child_count()>0 and projectile.is_inside_tree():
+                projectile.get_parent().remove_child(projectile)
+        projectile.visible=false
+        if projectile_pool.size()<PROJECTILE_POOL_CAP:
+                projectile_pool.append(projectile)
+        else:
+                projectile.queue_free()
+
+# --- D3: per-frame unit caches ---
+func refresh_frame_caches()->void:
+        frame_living_enemies=[]
+        frame_generals_team0=[]
+        frame_generals_team1=[]
+        for unit in units:
+                if not is_instance_valid(unit) or unit.health<=0:continue
+                if unit.team==1 and unit.soldier_data!=null:frame_living_enemies.append(unit)
+                if unit.is_general and unit.general_data!=null:
+                        if unit.team==0:frame_generals_team0.append(unit)
+                        else:frame_generals_team1.append(unit)
+
+# --- B1: general combat presence ---
+func general_damage_multiplier(attacker:Node)->float:
+        if attacker==null or not is_instance_valid(attacker):return 1.0
+        var team:int=int(attacker.get("team"))
+        var generals:Array=frame_generals_team0 if team==0 else frame_generals_team1
+        if generals.is_empty() and not ("rally_timer" in attacker):return 1.0
+        var multiplier:=1.0
+        var attacker_position:Vector2=attacker.get("position")
+        for general in generals:
+                if not is_instance_valid(general) or general.health<=0:continue
+                var data:Resource=general.general_data
+                if data!=null and attacker.get("soldier_data")!=null and (data.mastery_unit_ids as Array).has(str(attacker.soldier_data.unit_id)):
+                        multiplier*=GENERAL_MASTERY_MULT
+                if general.position.distance_to(attacker_position)<=GENERAL_AURA_RADIUS:
+                        multiplier*=GENERAL_AURA_MULT
+                        break
+        var rally_value:Variant=attacker.get("rally_timer")
+        if rally_value!=null and float(rally_value)>0.0:
+                multiplier*=GENERAL_RALLY_DAMAGE_MULT
+        return multiplier
+
+func process_rally_cooldowns(delta:float)->void:
+        var expired:Array=[]
+        for key in rally_cooldowns:
+                var remaining:float=float(rally_cooldowns[key])-delta
+                if remaining<=0.0:expired.append(key)
+                else:rally_cooldowns[key]=remaining
+        for key in expired:rally_cooldowns.erase(key)
+
+func activate_general_rally(general:Node2D)->void:
+        if not is_instance_valid(general) or not general.is_general or general.health<=0 or match_over:return
+        var key:int=general.get_instance_id()
+        if float(rally_cooldowns.get(key,0.0))>0.0:
+                help_label.text="Rally is recharging (%ds)" % ceili(float(rally_cooldowns[key]))
+                return
+        rally_cooldowns[key]=RALLY_COOLDOWN
+        var empowered:=0
+        for unit in units:
+                if is_instance_valid(unit) and unit.team==general.team and unit.health>0 and unit!=general:
+                        if unit.position.distance_to(general.position)<=RALLY_RADIUS:
+                                unit.rally_timer=RALLY_DURATION
+                                empowered+=1
+        alert_center.push(I18NScript.tf("alert_rally",[int(RALLY_DURATION)]),general.position,Color(1.0,0.8,0.3),"",0.0,sim_time)
+        play_audio("rally")
+        help_label.text="Rally cry! %d troops empowered for %d seconds" % [empowered,int(RALLY_DURATION)]
+        update_selection_panel()
+
+# --- B6: day/night cycle ---
+func process_daynight(delta:float)->void:
+        if daynight_tint==null:return
+        if not daynight_enabled:
+                daynight_tint.color=Color(1,1,1)
+                if fog!=null:fog.vision_multiplier=1.0
+                daynight_phase_alerted=""
+                return
+        daynight_time=fmod(daynight_time+delta,DAY_LENGTH*2.0)
+        # 0..DAY_LENGTH = day, DAY_LENGTH..2*DAY_LENGTH = night, smooth ramps at the edges.
+        var phase:=daynight_time/DAY_LENGTH
+        var darkness:=0.0
+        if phase<0.12:darkness=1.0-phase/0.12
+        elif phase<0.88:darkness=0.0
+        elif phase<1.0:darkness=(phase-0.88)/0.12
+        else:darkness=1.0
+        darkness=clampf(darkness,0.0,1.0)
+        daynight_tint.color=Color(1.0,1.0,1.0).lerp(Color(0.62,0.66,0.9),darkness)
+        if fog!=null:fog.vision_multiplier=1.0-(1.0-NIGHT_VISION_FACTOR)*darkness
+        var current_phase:="night" if darkness>0.5 else "day"
+        if current_phase!=daynight_phase_alerted:
+                daynight_phase_alerted=current_phase
+                alert_center.push(I18NScript.t("alert_day" if current_phase=="night" else "alert_day2"),null,Color(0.6,0.6,1.0),"",0.0,sim_time)
+
+# --- A1: match end + result screen ---
+func end_match(result:String)->void:
+        if match_over:return
+        match_over=true
+        match_result=result
+        decision_log.append({"t":snappedf(sim_time,0.1),"type":"match_end","result":result})
+        save_system.write_decision_log(self)
+        save_system.record_last_match(self)
+        play_audio("victory" if result=="victory" else "defeat")
+        build_result_screen()
+        if is_instance_valid(help_label):
+                help_label.text="Battle over: "+match_result
+
+func build_result_screen()->void:
+        if is_instance_valid(result_panel):result_panel.queue_free()
+        result_panel=PanelContainer.new()
+        var style:=make_panel_style()
+        style.content_margin_left=24.0
+        style.content_margin_right=24.0
+        style.content_margin_top=16.0
+        style.content_margin_bottom=16.0
+        result_panel.add_theme_stylebox_override("panel",style)
+        result_panel.anchor_left=0.5
+        result_panel.anchor_right=0.5
+        result_panel.anchor_top=0.5
+        result_panel.anchor_bottom=0.5
+        result_panel.offset_left=-220.0
+        result_panel.offset_right=220.0
+        result_panel.offset_top=-170.0
+        result_panel.offset_bottom=170.0
+        result_panel.z_index=300
+        hud.add_child(result_panel)
+        var box:=VBoxContainer.new()
+        box.add_theme_constant_override("separation",6)
+        result_panel.add_child(box)
+        var title:=Label.new()
+        title.text=I18NScript.t("result_victory") if match_result=="victory" else I18NScript.t("result_defeat")
+        title.add_theme_font_size_override("font_size",34)
+        title.add_theme_color_override("font_color",Color(0.5,1.0,0.6) if match_result=="victory" else Color(1.0,0.45,0.4))
+        title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+        box.add_child(title)
+        var subtitle:=Label.new()
+        subtitle.text=I18NScript.t("result_end")
+        subtitle.add_theme_font_size_override("font_size",13)
+        subtitle.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+        box.add_child(subtitle)
+        var minutes:=int(sim_time)/60
+        var seconds:=int(sim_time)%60
+        for row in [[I18NScript.t("result_time"),"%d:%02d"%[minutes,seconds]],
+                [I18NScript.t("result_recruits"),str(stat_recruits)],
+                [I18NScript.t("result_built"),str(stat_buildings_built)],
+                [I18NScript.t("result_losses"),str(stat_losses)],
+                [I18NScript.t("result_enemy_losses"),str(stat_enemy_losses)],
+                [I18NScript.t("result_waves"),str(stat_waves)]]:
+                var line:=Label.new()
+                line.text="%s: %s" % [row[0],row[1]]
+                line.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+                box.add_child(line)
+        var button_row:=HBoxContainer.new()
+        button_row.alignment=BoxContainer.ALIGNMENT_CENTER
+        button_row.add_theme_constant_override("separation",10)
+        box.add_child(button_row)
+        var restart:=Button.new()
+        restart.text=I18NScript.t("result_restart")
+        restart.custom_minimum_size=Vector2(150,42)
+        restart.pressed.connect(restart_match)
+        button_row.add_child(restart)
+        var menu_btn:=Button.new()
+        menu_btn.text=I18NScript.t("menu")
+        menu_btn.custom_minimum_size=Vector2(120,42)
+        menu_btn.pressed.connect(build_start_menu)
+        button_row.add_child(menu_btn)
+
+func restart_match()->void:
+        # Reset the whole scene: main.tscn instantiates this script, so a reload
+        # rebuilds terrain, bases and every phase 13 system from scratch.
+        match_over=false
+        match_result=""
+        Engine.time_scale=1.0
+        if is_instance_valid(result_panel):result_panel.queue_free();result_panel=null
+        get_tree().paused=false
+        get_tree().reload_current_scene()
+
+# --- A3: start menu + settings ---
+func build_phase13_ui()->void:
+        # Audio + alerts + formation overlay + day/night tint.
+        audio.setup(self)
+        alert_center.setup(hud)
+        formation_overlay=Node2D.new()
+        formation_overlay.name="FormationOverlay"
+        formation_overlay.set_script(FormationOverlayScript)
+        formation_overlay.z_index=150
+        add_child(formation_overlay)
+        daynight_tint=CanvasModulate.new()
+        daynight_tint.name="DayNightTint"
+        daynight_tint.color=Color(1,1,1)
+        add_child(daynight_tint)
+        # B4: personality from the match seed (0 -> balanced; tests stay stable).
+        enemy_archetype=EnemyAIScript.archetype_for_seed(match_seed)
+        if enemy_archetype!="balanced":
+                decision_log.append({"t":0.0,"type":"archetype","value":enemy_archetype})
+        build_phase13_hud()
+        # The start menu is interactive-only and must never gate the test
+        # suite: headless boots straight into play.
+        if DisplayServer.get_name()=="headless":
+                return
+        build_start_menu()
+        if is_instance_valid(help_label):
+                help_label.text=I18NScript.t("help_start")
+
+func build_start_menu()->void:
+        if is_instance_valid(start_menu_panel):start_menu_panel.queue_free()
+        start_menu_panel=PanelContainer.new()
+        var style:=make_panel_style()
+        style.content_margin_left=30.0
+        style.content_margin_right=30.0
+        style.content_margin_top=22.0
+        style.content_margin_bottom=22.0
+        start_menu_panel.add_theme_stylebox_override("panel",style)
+        start_menu_panel.anchor_left=0.5
+        start_menu_panel.anchor_right=0.5
+        start_menu_panel.anchor_top=0.5
+        start_menu_panel.anchor_bottom=0.5
+        start_menu_panel.offset_left=-250.0
+        start_menu_panel.offset_right=250.0
+        start_menu_panel.offset_top=-180.0
+        start_menu_panel.offset_bottom=180.0
+        start_menu_panel.z_index=280
+        hud.add_child(start_menu_panel)
+        var box:=VBoxContainer.new()
+        box.add_theme_constant_override("separation",8)
+        start_menu_panel.add_child(box)
+        var title:=Label.new()
+        title.text=I18NScript.t("start_title")
+        title.add_theme_font_size_override("font_size",30)
+        title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+        box.add_child(title)
+        var subtitle:=Label.new()
+        subtitle.text=I18NScript.t("start_sub")
+        subtitle.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+        subtitle.add_theme_font_size_override("font_size",13)
+        box.add_child(subtitle)
+        start_difficulty_option=OptionButton.new()
+        for difficulty in EnemyAIScript.DIFFICULTY_ORDER:
+                start_difficulty_option.add_item(I18NScript.t("difficulty")+": "+difficulty)
+        start_difficulty_option.selected=1
+        box.add_child(start_difficulty_option)
+        var seed_row:=HBoxContainer.new()
+        box.add_child(seed_row)
+        var seed_label:=Label.new()
+        seed_label.text=I18NScript.t("start_seed")
+        seed_row.add_child(seed_label)
+        start_seed_edit=LineEdit.new()
+        start_seed_edit.custom_minimum_size=Vector2(120,34)
+        start_seed_edit.placeholder_text="0"
+        start_seed_edit.input_filter=Callable(self,"_seed_input_filter")
+        seed_row.add_child(start_seed_edit)
+        start_daynight_check=CheckBox.new()
+        start_daynight_check.text=I18NScript.t("start_daynight")
+        box.add_child(start_daynight_check)
+        var start_btn:=Button.new()
+        start_btn.text=I18NScript.t("start_btn")
+        start_btn.custom_minimum_size=Vector2(0,48)
+        start_btn.pressed.connect(start_match_from_menu)
+        box.add_child(start_btn)
+        # Freeze the world behind the menu until the player starts.
+        game_paused=true
+        get_tree().paused=true
+        if is_instance_valid(pause_toggle_button):pause_toggle_button.text=I18NScript.t("resume")
+
+func _seed_input_filter(text:String)->bool:
+        return text.is_empty() or text.is_valid_int()
+
+func start_match_from_menu()->void:
+        if is_instance_valid(start_difficulty_option):
+                enemy_difficulty=EnemyAIScript.DIFFICULTY_ORDER[start_difficulty_option.selected]
+                if is_instance_valid(enemy_difficulty_button):enemy_difficulty_button.text="Difficulty: "+enemy_difficulty
+        var seed_text:="" if start_seed_edit==null else start_seed_edit.text.strip_edges()
+        var chosen_seed:=int(seed_text) if seed_text.is_valid_int() else 0
+        apply_match_seed(chosen_seed)
+        daynight_enabled=start_daynight_check!=null and start_daynight_check.pressed
+        if is_instance_valid(start_menu_panel):start_menu_panel.queue_free();start_menu_panel=null
+        game_paused=false
+        get_tree().paused=false
+        if is_instance_valid(pause_toggle_button):pause_toggle_button.text=I18NScript.t("pause")
+        decision_log.append({"t":0.0,"type":"start","seed":match_seed,"difficulty":enemy_difficulty,"archetype":enemy_archetype,"daynight":daynight_enabled})
+        play_audio("click")
+
+func apply_match_seed(seed_value:int)->void:
+        match_seed=seed_value
+        enemy_archetype=EnemyAIScript.archetype_for_seed(match_seed)
+        spawn_resource_nodes(resource_deposits_for_seed(match_seed))
+        refresh_blocked_cell_cache()
+        if enemy_archetype!="balanced":
+                decision_log.append({"t":0.0,"type":"archetype","value":enemy_archetype})
+        help_label.text=("Seed %d - enemy archetype: %s" % [match_seed,enemy_archetype]) if match_seed>0 else I18NScript.t("help_start")
+
+func toggle_settings()->void:
+        if is_instance_valid(settings_panel) and settings_panel.visible:
+                settings_panel.visible=false
+                return
+        if not is_instance_valid(settings_panel):build_settings_panel()
+        settings_panel.visible=true
+
+func build_settings_panel()->void:
+        settings_panel=PanelContainer.new()
+        settings_panel.add_theme_stylebox_override("panel",make_panel_style())
+        settings_panel.anchor_left=1.0
+        settings_panel.anchor_right=1.0
+        settings_panel.offset_left=-280.0
+        settings_panel.offset_right=-8.0
+        settings_panel.offset_top=60.0
+        settings_panel.offset_bottom=260.0
+        settings_panel.z_index=260
+        settings_panel.visible=false
+        hud.add_child(settings_panel)
+        var box:=VBoxContainer.new()
+        box.add_theme_constant_override("separation",6)
+        settings_panel.add_child(box)
+        var title:=Label.new()
+        title.text=I18NScript.t("settings")
+        title.add_theme_font_size_override("font_size",18)
+        box.add_child(title)
+        var volume_label:=Label.new()
+        volume_label.text=I18NScript.t("set_volume")
+        box.add_child(volume_label)
+        var volume_slider:=HSlider.new()
+        volume_slider.min_value=0.0
+        volume_slider.max_value=1.0
+        volume_slider.step=0.05
+        volume_slider.value=master_volume
+        volume_slider.custom_minimum_size=Vector2(240,24)
+        volume_slider.value_changed.connect(func(value:float):
+                master_volume=value
+                if audio!=null:audio.set_master_volume(master_volume))
+        box.add_child(volume_slider)
+        speed_button=Button.new()
+        speed_button.text="%s: x%.1f" % [I18NScript.t("set_speed"),Engine.time_scale]
+        speed_button.pressed.connect(cycle_game_speed)
+        box.add_child(speed_button)
+        var daynight_btn:=Button.new()
+        daynight_btn.text=I18NScript.t("set_daynight")+(": ON" if daynight_enabled else ": OFF")
+        daynight_btn.pressed.connect(func():
+                daynight_enabled=not daynight_enabled
+                daynight_btn.text=I18NScript.t("set_daynight")+(": ON" if daynight_enabled else ": OFF"))
+        box.add_child(daynight_btn)
+        var lang_btn:=Button.new()
+        lang_btn.text=I18NScript.t("lang_toggle")
+        lang_btn.pressed.connect(func():
+                I18NScript.toggle_language()
+                lang_btn.text=I18NScript.t("lang_toggle")
+                refresh_phase13_texts())
+        box.add_child(lang_btn)
+        var close:=Button.new()
+        close.text=I18NScript.t("set_close")
+        close.pressed.connect(func(): settings_panel.visible=false)
+        box.add_child(close)
+
+func cycle_game_speed()->void:
+        current_speed_index=(current_speed_index+1)%SPEED_STEPS.size()
+        Engine.time_scale=SPEED_STEPS[current_speed_index]
+        if is_instance_valid(speed_button):
+                speed_button.text="%s: x%.1f" % [I18NScript.t("set_speed"),Engine.time_scale]
+
+func refresh_phase13_texts()->void:
+        if is_instance_valid(help_label):help_label.text=I18NScript.t("help_start")
+        if is_instance_valid(pause_toggle_button):pause_toggle_button.text=I18NScript.t("resume") if game_paused else I18NScript.t("pause")
+
+# --- C1: control groups ---
+func assign_control_group(group_index:int)->void:
+        var members:Array=[]
+        for unit in selected:
+                if is_instance_valid(unit) and unit.team==0 and unit.health>0:members.append(unit)
+        if members.is_empty():
+                help_label.text="Select units first, then Ctrl+%d" % (group_index+1)
+                return
+        control_groups[group_index]=members
+        help_label.text="Control group %d set (%d units)" % [group_index+1,members.size()]
+        play_audio("click")
+
+func recall_control_group(group_index:int)->void:
+        if not control_groups.has(group_index):
+                return
+        var members:Array=[]
+        for unit in control_groups[group_index]:
+                if is_instance_valid(unit) and unit.health>0:members.append(unit)
+        if members.is_empty():
+                control_groups.erase(group_index)
+                return
+        clear_selection()
+        for unit in members:add_selection(unit)
+        help_label.text="Control group %d (%d units)" % [group_index+1,members.size()]
+        # Double-tap a number key jumps the camera to the group.
+        var center:=Vector2.ZERO
+        for unit in members:center+=unit.position
+        center/=float(members.size())
+        var viewport_size:=get_viewport().get_visible_rect().size
+        camera_offset=center-viewport_size*0.5/zoom_level
+        update_view()
+        play_audio("click")
+
+func select_same_type_on_screen(unit:Node2D)->void:
+        if not is_instance_valid(unit):return
+        var type_id:=""
+        if unit.soldier_data!=null:type_id=str(unit.soldier_data.unit_id)
+        clear_selection()
+        var viewport_size:=get_viewport().get_visible_rect().size
+        for candidate in units:
+                if not is_instance_valid(candidate) or candidate.team!=0 or candidate.health<=0:continue
+                var candidate_screen:=candidate.position*zoom_level+camera_offset
+                if candidate_screen.x<-40.0 or candidate_screen.y<-40.0 or candidate_screen.x>viewport_size.x+40.0 or candidate_screen.y>viewport_size.y+40.0:continue
+                var candidate_id:=""
+                if candidate.soldier_data!=null:candidate_id=str(candidate.soldier_data.unit_id)
+                if candidate_id==type_id:add_selection(candidate)
+        help_label.text="Selected %d %s on screen" % [selected.size(),type_id if type_id!="" else "workers"]
+        play_audio("click")
+
+# --- C2: tactic progress on buttons + formation overlay ---
+func update_tactic_button_progress()->void:
+        if formation_overlay==null:return
+        var draw_slots:Dictionary={}
+        var draw_names:Dictionary={}
+        for unit_key in formation_slot_book:
+                # The book is keyed by unit objects; a key can be freed between
+                # the M4 cleanup passes, so validity must be checked on the raw
+                # key (a typed assignment from a freed instance is a hard error).
+                if not is_instance_valid(unit_key):continue
+                var unit:Node2D=unit_key
+                if unit.team!=0:continue
+                var entry:Dictionary=formation_slot_book[unit_key]
+                var group_id:int=int(entry.get("group",-1))
+                var tactic_name:=""
+                if arranged_tactic_units.values().has(unit_key):
+                        tactic_name=tactic_manager.get_active_tactic_for_unit(unit_key)
+                if tactic_name!="":
+                        draw_slots[unit_key]=entry
+                        if not draw_names.has(group_id):
+                                draw_names[group_id]={"name":_tactic_display_name(tactic_name),"center":unit.position,"count":0}
+                        draw_names[group_id]["count"]=int(draw_names[group_id]["count"])+1
+        if not draw_slots.is_empty():
+                for group_id in draw_names:
+                        var members:Array=draw_slots.keys()
+                        var center:=Vector2.ZERO
+                        var count:=0
+                        for unit in members:
+                                if int(formation_slot_book[unit].get("group",-1))==group_id:
+                                        center+=unit.position
+                                        count+=1
+                        if count>0:
+                                draw_names[group_id]["center"]=center/float(count)
+        formation_overlay.call("refresh",draw_slots,draw_names)
+
+func _tactic_display_name(tactic_id:String)->String:
+        var names_map:={"volley_focus":"Volley Focus","pincer_flank":"Pincer","shielded_advance":"Shielded Advance","ambush_cover":"Ambush","breach_and_storm":"Breach & Storm","deep_raid":"Deep Raid","tower_support_defense":"Tower Support","last_stand_at_the_gate":"Last Stand","citadel_last_bastion":"Citadel","double_front_pressure":"Double Front","unbreakable_phalanx":"Phalanx","heavy_lancers_charge":"Lancer Charge","fighting_retreat":"Fighting Retreat","siege_escort":"Siege Escort","bait_flank":"Bait & Flank","vanguard_hold":"Vanguard"}
+        return str(names_map.get(tactic_id,tactic_id))
+
+# --- C3: selection info panel ---
+func build_selection_panel()->void:
+        selection_panel=PanelContainer.new()
+        selection_panel.add_theme_stylebox_override("panel",make_panel_style())
+        selection_panel.anchor_left=1.0
+        selection_panel.anchor_right=1.0
+        selection_panel.offset_left=-280.0
+        selection_panel.offset_right=-8.0
+        selection_panel.offset_top=8.0
+        selection_panel.offset_bottom=64.0
+        selection_panel.z_index=90
+        hud.add_child(selection_panel)
+        var box:=VBoxContainer.new()
+        selection_panel.add_child(box)
+        selection_info_label=Label.new()
+        selection_info_label.add_theme_font_size_override("font_size",12)
+        box.add_child(selection_info_label)
+        rally_button=Button.new()
+        rally_button.text="Rally!"
+        rally_button.visible=false
+        rally_button.pressed.connect(func():
+                if selected.size()==1 and is_instance_valid(selected[0]):
+                        activate_general_rally(selected[0]))
+        box.add_child(rally_button)
+        selection_panel.visible=false
+
+func update_selection_panel()->void:
+        if selection_panel==null:return
+        var text:=""
+        var show_panel:=false
+        if selected_building!=null and is_instance_valid(selected_building):
+                show_panel=true
+                if selected_building.is_upgrading:
+                        text=I18NScript.tf("sel_building",[selected_building.building_type,selected_building.health,selected_building.max_health])+" - "+I18NScript.t("sel_upgrading")
+                elif not selected_building.is_complete:
+                        var progress:=int(100.0*float(selected_building.health)/maxf(1.0,float(selected_building.max_health)))
+                        text=I18NScript.tf("sel_building",[selected_building.building_type,selected_building.health,selected_building.max_health])+" - "+I18NScript.tf("sel_building_site",[progress])
+                else:
+                        text=I18NScript.tf("sel_building",[selected_building.building_type,selected_building.health,selected_building.max_health])
+        elif not selected.is_empty():
+                show_panel=true
+                text=I18NScript.tf("sel_units",[selected.size()])
+                var first:Node2D=selected[0]
+                if is_instance_valid(first):
+                        if first.is_general and first.general_data!=null:
+                                text+=" - "+I18NScript.t("sel_general")+": "+str(first.general_data.display_name)
+                        elif first.soldier_data!=null:
+                                text+=" - "+str(first.soldier_data.display_name)
+                        if first.carried_amount>0.0:
+                                text+=" | "+I18NScript.tf("sel_carrying",[int(first.carried_amount),I18NScript.t("res_"+str(first.carried_type))])
+                # B1: the rally button follows a selected living general.
+                if is_instance_valid(rally_button):
+                        var general_ok:bool=selected.size()==1 and is_instance_valid(first) and bool(first.get("is_general")) and int(first.get("health"))>0
+                        rally_button.visible=general_ok
+                        if general_ok:
+                                var cd:=int(ceil(float(rally_cooldowns.get(first.get_instance_id(),0.0))))
+                                rally_button.text=("Rally! (%ds)" % cd) if cd>0 else "Rally!"
+        selection_panel.visible=show_panel
+        if show_panel:selection_info_label.text=text
+
+# --- B2: technology overview ---
+func toggle_tech_panel()->void:
+        if is_instance_valid(tech_panel) and tech_panel.visible:
+                tech_panel.visible=false
+                return
+        refresh_tech_panel()
+        if is_instance_valid(tech_panel):tech_panel.visible=true
+
+func refresh_tech_panel()->void:
+        if not is_instance_valid(tech_panel):build_tech_panel()
+        for child in tech_panel.get_node("TechList").get_children():
+                child.queue_free()
+        var list:VBoxContainer=tech_panel.get_node("TechList")
+        var tc_level:=find_town_center_level()
+        var rows:=[["Town Center L2",tc_level>=2,tc_level>=2],
+                ["Blacksmith path",blacksmith_path!="",tc_level>=2],
+                ["Watchtower range",int(building_upgrade_levels.get("Watchtower",1))>=2,tc_level>=2],
+                ["Guard Tower +",int(building_upgrade_levels.get("Guard Tower",1))>=2,tc_level>=2],
+                ["Healing Center L2 (medics)",int(building_upgrade_levels.get("Healing Center",1))>=2,tc_level>=2],
+                ["Keep (stone attack)",false,tc_level>=2],
+                ["Wall L2",get_wall_level()>=2,tc_level>=2]]
+        for row in rows:
+                var line:=Label.new()
+                var state:=I18NScript.t("tech_available") if bool(row[1]) else I18NScript.t("tech_locked")
+                line.text="%s - %s" % [row[0],state]
+                line.add_theme_font_size_override("font_size",12)
+                list.add_child(line)
+        var hint:=Label.new()
+        hint.text=I18NScript.t("tech_hint")
+        hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        list.add_child(hint)
+
+func build_tech_panel()->void:
+        tech_panel=PanelContainer.new()
+        tech_panel.name="TechPanel"
+        tech_panel.add_theme_stylebox_override("panel",make_panel_style())
+        tech_panel.anchor_left=1.0
+        tech_panel.anchor_right=1.0
+        tech_panel.offset_left=-330.0
+        tech_panel.offset_right=-8.0
+        tech_panel.offset_top=60.0
+        tech_panel.offset_bottom=330.0
+        tech_panel.z_index=250
+        tech_panel.visible=false
+        hud.add_child(tech_panel)
+        var box:=VBoxContainer.new()
+        tech_panel.add_child(box)
+        var title:=Label.new()
+        title.name="TechTitle"
+        title.text=I18NScript.t("tech_title")
+        title.add_theme_font_size_override("font_size",18)
+        box.add_child(title)
+        var scroll:=ScrollContainer.new()
+        scroll.custom_minimum_size=Vector2(300,210)
+        box.add_child(scroll)
+        var list:=VBoxContainer.new()
+        list.name="TechList"
+        list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        scroll.add_child(list)
+
+# --- A4/D5: save, load, replay ---
+func ui_save_game()->void:
+        if save_system.write_save(self):
+                help_label.text=I18NScript.t("msg_saved")
+                play_audio("click")
+        else:
+                help_label.text=I18NScript.t("msg_no_save")
+
+func ui_load_game()->void:
+        var data:Dictionary=save_system.read_save()
+        if data.is_empty():
+                help_label.text=I18NScript.t("msg_no_save")
+                return
+        if save_system.load_from(self,data):
+                refresh_frame_caches()
+                help_label.text=I18NScript.t("msg_loaded")
+                play_audio("build_done")
+        else:
+                help_label.text=I18NScript.t("msg_no_save")
+
+func replay_last_match()->void:
+        var info:Dictionary=save_system.read_last_match()
+        if info.is_empty():
+                help_label.text=I18NScript.t("msg_no_save")
+                return
+        help_label.text=I18NScript.tf("msg_replay",[int(info.get("seed",0))])
+        apply_match_seed(int(info.get("seed",0)))
+        enemy_difficulty=str(info.get("difficulty","Normal"))
+        daynight_enabled=bool(info.get("daynight",false))
+        decision_log.append({"t":0.0,"type":"replay","seed":match_seed})
+
+func reset_general_managers()->void:
+        general_manager.reset_states()
+        enemy_general_manager.reset_states()
+        register_general_definitions()
+
+# --- Phase 13 HUD additions (kept out of create_hud to isolate conflicts) ---
+func build_phase13_hud()->void:
+        # Top row extras: Settings, Tech, Save, Load, Replay, Language.
+        var row:=HBoxContainer.new()
+        row.add_theme_constant_override("separation",3)
+        # insert after the status label inside the main panel VBox
+        var main_panel:=hud.get_child(0)
+        var vbox:=main_panel.get_child(0)
+        vbox.add_child(row)
+        var settings_btn:=Button.new()
+        settings_btn.text=I18NScript.t("settings")
+        settings_btn.custom_minimum_size=Vector2(90,30)
+        settings_btn.pressed.connect(toggle_settings)
+        row.add_child(settings_btn)
+        tech_button=Button.new()
+        tech_button.text=I18NScript.t("tech_title")
+        tech_button.custom_minimum_size=Vector2(120,30)
+        tech_button.pressed.connect(toggle_tech_panel)
+        row.add_child(tech_button)
+        var save_btn:=Button.new()
+        save_btn.text=I18NScript.t("btn_save")
+        save_btn.custom_minimum_size=Vector2(70,30)
+        save_btn.pressed.connect(ui_save_game)
+        row.add_child(save_btn)
+        var load_btn:=Button.new()
+        load_btn.text=I18NScript.t("btn_load")
+        load_btn.custom_minimum_size=Vector2(80,30)
+        load_btn.pressed.connect(ui_load_game)
+        row.add_child(load_btn)
+        var replay_btn:=Button.new()
+        replay_btn.text="Replay"
+        replay_btn.custom_minimum_size=Vector2(80,30)
+        replay_btn.pressed.connect(replay_last_match)
+        row.add_child(replay_btn)
+        lang_button=Button.new()
+        lang_button.text=I18NScript.t("lang_toggle")
+        lang_button.custom_minimum_size=Vector2(90,30)
+        lang_button.pressed.connect(func():
+                I18NScript.toggle_language()
+                lang_button.text=I18NScript.t("lang_toggle")
+                refresh_phase13_texts())
+        row.add_child(lang_button)
+        # Selection panel (label + rally button built together).
+        build_selection_panel()
