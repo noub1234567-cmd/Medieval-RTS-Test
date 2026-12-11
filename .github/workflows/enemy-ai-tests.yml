@@ -1,0 +1,73 @@
+name: Enemy AI Tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: enemy-ai-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  enemy-ai-tests:
+    name: Run Enemy AI test suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.3
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -O godot.zip
+          unzip -q godot.zip
+          sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+          godot --version
+
+      - name: Import project
+        run: godot --headless --editor --path . --quit
+
+      - name: Run six Enemy AI tests
+        shell: bash
+        run: |
+          set +e
+          failures=0
+          summary="$GITHUB_STEP_SUMMARY"
+
+          run_test() {
+            name="$1"
+            limit="$2"
+            shift 2
+            echo "::group::$name"
+            timeout --signal=TERM "${limit}" "$@"
+            result=$?
+            echo "::endgroup::"
+
+            if [ "$result" -eq 0 ]; then
+              echo "PASS: $name"
+              echo "| $name | PASS |" >> "$summary"
+            else
+              echo "FAIL: $name (exit code $result)"
+              echo "| $name | FAIL (exit code $result) |" >> "$summary"
+              failures=$((failures + 1))
+            fi
+          }
+
+          echo "## Enemy AI test results" >> "$summary"
+          echo "| Test | Result |" >> "$summary"
+          echo "|---|---|" >> "$summary"
+
+          run_test "test_enemy_orders.gd" 10m godot --headless --path . --script tests/test_enemy_orders.gd
+          run_test "test_enemy_orders_group.gd" 10m godot --headless --path . --script tests/test_enemy_orders_group.gd
+          run_test "test_enemy_parity.gd" 15m godot --headless --path . --script tests/test_enemy_parity.gd
+          run_test "test_enemy_tactics.gd" 15m godot --headless --path . --script tests/test_enemy_tactics.gd
+          run_test "test_bot_vs_bot_matrix.gd" 30m godot --headless --path . --fixed-fps 60 --script tests/test_bot_vs_bot_matrix.gd
+          run_test "test_debug_mode.gd" 10m godot --headless --path . --fixed-fps 60 --script tests/test_debug_mode.gd
+
+          echo "Failed tests: $failures"
+          if [ "$failures" -ne 0 ]; then
+            exit 1
+          fi
