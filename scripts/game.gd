@@ -56,6 +56,7 @@ const PincerAttackAreaScript := preload("res://scripts/pincer_attack_area.gd")
 const PincerAttackAreaOverlayScript := preload("res://scripts/pincer_attack_area_overlay.gd")
 const VolleyFocusFormationScript := preload("res://scripts/volley_focus_formation.gd")
 const VolleyFocusOverlayScript := preload("res://scripts/volley_focus_area_overlay.gd")
+const DefendZoneOverlayScript := preload("res://scripts/defend_zone_overlay.gd")
 const ProjectileScript := preload("res://scripts/projectile.gd")
 const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
 const FormationLayoutsScript := preload("res://scripts/formation_layouts.gd")
@@ -162,6 +163,23 @@ const VOLLEY_FOCUS_RING_MARGIN:=42.0
 const VOLLEY_SUSTAIN_IDLE_SECONDS:=4.0
 const VOLLEY_SUSTAIN_MAX_SECONDS:=90.0
 const VOLLEY_SUSTAIN_EFFECT_REFRESH:=7.0
+# Defend Position (player army command): a visible square zone on the ground;
+# the selected soldiers form a balanced square block inside it, engage enemies
+# that enter the zone automatically, fight only within its boundary and
+# reorganize into a fresh square after every fight. Reuses the shared
+# formation math (FormationLayoutsScript), the move_to_formation discipline
+# and the existing formation maintenance - no duplicate movement or combat
+# system, and the bot-vs-bot paths stay untouched (participants are player
+# units only, guarded by defend_zone_managed).
+const DEFEND_ZONE_HALF:=220.0
+const DEFEND_REGROUP_IDLE_SECONDS:=2.5
+const DEFEND_ZONE_ENGAGE_EXCLUDED:= ["medic","siege_tower","battering_ram","scout"]
+var defend_zone_button:Button=null
+var defend_zone_target_mode:=false
+var defend_zone_center:=Vector2.ZERO
+var defend_zone_visible:=false
+var defend_zone_overlay:Node2D=null
+var active_defend_zone:Dictionary={}
 var pending_pincer_flank:Dictionary={}
 var active_pincer_flank:Dictionary={}
 var pincer_flank_monitor = PincerFlankMonitorScript.new()
@@ -482,6 +500,11 @@ func _ready() -> void:
         volley_focus_overlay.set_script(VolleyFocusOverlayScript)
         volley_focus_overlay.z_index=200
         add_child(volley_focus_overlay)
+        defend_zone_overlay=Node2D.new()
+        defend_zone_overlay.name="DefendZoneOverlay"
+        defend_zone_overlay.set_script(DefendZoneOverlayScript)
+        defend_zone_overlay.z_index=90
+        add_child(defend_zone_overlay)
         fog=FogScript.new()
         fog.name="FogOfWar"
         add_child(fog)
@@ -964,6 +987,11 @@ func _input(event:InputEvent) -> void:
                         refresh_volley_focus_button()
                         help_label.text="Volley Focus target selection cancelled."
                         return
+                if defend_zone_target_mode:
+                        defend_zone_target_mode=false
+                        refresh_defend_zone_button()
+                        help_label.text="Defend Position placement cancelled."
+                        return
                 if pincer_area_target_mode:
                         pincer_area_target_mode=false
                         refresh_pincer_flank_button()
@@ -1095,6 +1123,9 @@ func find_resource_node_at(pos:Vector2)->Node2D:
 func touch_tap(pos:Vector2)->void:
         if volley_focus_target_mode:
                 issue_volley_focus(pos)
+                return
+        if defend_zone_target_mode:
+                issue_defend_zone(pos)
                 return
         if pincer_area_target_mode:
                 issue_pincer_area_attack(pos)
@@ -1273,7 +1304,7 @@ func overlay_update() -> void:
 # Box selection conflict guards (drag-selection phase). Targeting modes own
 # taps only: a drag must never wipe the selection the player is aiming with.
 func any_targeting_mode_active() -> bool:
-        return volley_focus_target_mode or pincer_area_target_mode or shielded_advance_target_mode or siege_tower_unload_mode or wall_preview_mode or placing_building or is_instance_valid(rally_setting_building)
+        return volley_focus_target_mode or defend_zone_target_mode or pincer_area_target_mode or shielded_advance_target_mode or siege_tower_unload_mode or wall_preview_mode or placing_building or is_instance_valid(rally_setting_building)
 
 # Single choke point for "this press belongs to the HUD, not the battlefield".
 func is_over_hud(screen_pos:Vector2) -> bool:
@@ -1445,6 +1476,7 @@ func clear_selection() -> void:
         refresh_shield_wall_button()
         refresh_shielded_advance_button()
         refresh_siege_tower_buttons()
+        refresh_defend_zone_button()
         if is_instance_valid(selected_building):
                 selected_building.set_range_visible(false)
         selected_building=null
@@ -1468,7 +1500,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
         if is_instance_valid(minimap) and minimap.get_global_rect().has_point(screen_pos):return true
-        for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,volley_focus_button,phalanx_button,fighting_retreat_button,siege_escort_button,hold_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button,drag_select_button]:
+        for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,volley_focus_button,phalanx_button,fighting_retreat_button,siege_escort_button,hold_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button,drag_select_button,defend_zone_button]:
                 if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
         return false
 
@@ -1526,6 +1558,7 @@ func add_selection(u:Node2D) -> void:
         refresh_shielded_advance_button()
         refresh_volley_focus_button()
         refresh_siege_tower_buttons()
+        refresh_defend_zone_button()
 
 func get_selected_volley_focus_units()->Array[Node2D]:
         return VolleyFocusFormationScript.collect_ranged_units(selected,0)
@@ -1830,6 +1863,209 @@ func update_volley_focus_overlay()->void:
         if not is_instance_valid(volley_focus_overlay):return
         if volley_focus_visible:volley_focus_overlay.call("show_area",volley_focus_center,VOLLEY_FOCUS_RADIUS)
         else:volley_focus_overlay.call("clear_area")
+
+
+# ------------------------------------------------------- Defend Position
+# The Defend Position army command. Button -> tap the map -> a square zone
+# (440x440) appears and stays visible while the command is active; the selected
+# combat units take balanced square slots inside it (FormationLayoutsScript),
+# engage every enemy that enters the zone automatically, may fight anywhere
+# INSIDE the zone but never chase past its boundary, and after each fight the
+# survivors reorganize into a fresh square that matches their new count.
+# Everything reuses the existing movement (move_to_formation discipline +
+# slot book + maintenance), the existing combat chain and the shared targeting
+# mode plumbing - there is no duplicate movement or combat system here.
+func defend_zone_rect()->Rect2:
+        return Rect2(defend_zone_center-Vector2(DEFEND_ZONE_HALF,DEFEND_ZONE_HALF),Vector2(DEFEND_ZONE_HALF*2.0,DEFEND_ZONE_HALF*2.0))
+
+func defend_zone_contains(pos:Vector2)->bool:
+        return not active_defend_zone.is_empty() and defend_zone_rect().has_point(pos)
+
+func refresh_defend_zone_button()->void:
+        if not is_instance_valid(defend_zone_button):return
+        defend_zone_button.visible=not selected_combat_units().is_empty() or defend_zone_target_mode or not active_defend_zone.is_empty()
+        if defend_zone_target_mode:defend_zone_button.text=I18NScript.t("defend_zone_tap")
+        elif not active_defend_zone.is_empty():defend_zone_button.text=I18NScript.t("defend_zone_active")
+        else:defend_zone_button.text=I18NScript.t("defend_zone_btn")
+
+func begin_defend_zone_targeting()->void:
+        if not active_defend_zone.is_empty():
+                cancel_defend_zone(I18NScript.t("defend_zone_cancelled"))
+                return
+        if any_targeting_mode_active():
+                help_label.text=I18NScript.t("defend_zone_mode_busy")
+                return
+        if selected_combat_units().is_empty():
+                help_label.text=I18NScript.t("defend_zone_need_units")
+                return
+        defend_zone_target_mode=true
+        refresh_defend_zone_button()
+        help_label.text=I18NScript.t("defend_zone_tap_msg")
+
+func defend_zone_send_to_slot(unit:Node2D,slot:Vector2,group_id:int)->void:
+        # defend_slot is refreshed BEFORE the march is issued so the system's
+        # own move_to_formation never reads as a manual order in the notify.
+        unit.defend_slot=slot
+        unit.move_to_formation(slot,group_id)
+
+func defend_zone_inset_clamp(p:Vector2)->Vector2:
+        var rect:=defend_zone_rect()
+        return Vector2(clampf(p.x,rect.position.x+12.0,rect.end.x-12.0),clampf(p.y,rect.position.y+12.0,rect.end.y-12.0))
+
+func issue_defend_zone(center:Vector2)->void:
+        defend_zone_target_mode=false
+        var participants:=selected_combat_units()
+        if participants.is_empty():
+                refresh_defend_zone_button()
+                help_label.text=I18NScript.t("defend_zone_need_units")
+                return
+        # Keep the square on the battlefield: clamp the center into the map's
+        # axis-aligned bounding box (the four grid corners).
+        var corners:=[grid_to_screen(Vector2i(0,0)),grid_to_screen(Vector2i(GRID.x-1,0)),grid_to_screen(Vector2i(0,GRID.y-1)),grid_to_screen(Vector2i(GRID.x-1,GRID.y-1))]
+        var min_corner:=corners[0]
+        var max_corner:=corners[0]
+        for corner in corners:
+                min_corner=min_corner.min(corner)
+                max_corner=max_corner.max(corner)
+        center=Vector2(clampf(center.x,min_corner.x+DEFEND_ZONE_HALF*0.5,max_corner.x-DEFEND_ZONE_HALF*0.5),clampf(center.y,min_corner.y+DEFEND_ZONE_HALF*0.5,max_corner.y-DEFEND_ZONE_HALF*0.5))
+        var slots:Dictionary=FormationLayoutsScript.square_defense_slots(participants,center,DEFEND_ZONE_HALF)
+        var group_id:=next_formation_group_id
+        next_formation_group_id+=1
+        for unit in participants:
+                if not slots.has(unit):continue
+                var slot:Vector2=defend_zone_inset_clamp(unit.get_free_destination(slots[unit]))
+                unit.target=null
+                unit.harvest_target_node=null
+                unit.storage_target=null
+                unit.build_target_site=null
+                unit.upgrade_target_building=null
+                unit.defend_zone_managed=true
+                unit.defend_zone_center=center
+                unit.defend_zone_half=DEFEND_ZONE_HALF
+                defend_zone_send_to_slot(unit,slot,group_id)
+        defend_zone_center=center
+        defend_zone_visible=true
+        active_defend_zone={"participants":participants.duplicate(),"roster":participants.duplicate(),"slots":{},"group_id":group_id,"settle_timer":0.0}
+        for unit in participants:
+                if is_instance_valid(unit):active_defend_zone["slots"][unit]=unit.defend_slot
+        update_defend_zone_overlay()
+        refresh_defend_zone_button()
+        help_label.text=I18NScript.tf("defend_zone_issued",[participants.size()])
+
+func notify_defend_zone_manual_order(unit:Node2D,destination:Vector2)->void:
+        if active_defend_zone.is_empty():return
+        if not is_instance_valid(unit):return
+        var participants:Array=active_defend_zone.get("participants",[])
+        if not participants.has(unit):return
+        # System marches (initial issue, drift maintenance, regroup) always aim
+        # exactly at the recorded slot; anything else is a player order.
+        if destination.distance_to(unit.defend_slot)<=2.0:return
+        cancel_defend_zone(I18NScript.t("defend_zone_cancelled_manual"))
+
+func cancel_defend_zone(message:String="")->void:
+        var release_list:Array=active_defend_zone.get("roster",active_defend_zone.get("participants",[]))
+        for unit in release_list:
+                if not is_instance_valid(unit):continue
+                unit.defend_zone_managed=false
+                unit.defend_slot=Vector2.ZERO
+                unit.defend_zone_center=Vector2.ZERO
+                unit.defend_zone_half=0.0
+                unit.formation_group_id=-1
+                formation_slot_book.erase(unit)
+        active_defend_zone.clear()
+        defend_zone_target_mode=false
+        defend_zone_visible=false
+        update_defend_zone_overlay()
+        refresh_defend_zone_button()
+        if message!="" and is_instance_valid(help_label):help_label.text=message
+
+func process_active_defend_zone(delta:float)->void:
+        if active_defend_zone.is_empty():return
+        var participants:Array=active_defend_zone.get("participants",[])
+        var alive:Array=[]
+        for unit in participants:
+                if is_instance_valid(unit) and unit.health>0 and unit.defend_zone_managed:alive.append(unit)
+        if alive.size()!=participants.size():active_defend_zone["participants"]=alive
+        if alive.is_empty():
+                cancel_defend_zone(I18NScript.t("defend_zone_all_dead"))
+                return
+        # A target that leaves the zone is dropped at once: defenders never
+        # chase past the boundary, they march back to their slot instead.
+        for unit in alive:
+                var current_target:Node2D=unit.target
+                if current_target!=null and is_instance_valid(current_target) and current_target.health>0 and not defend_zone_contains(current_target.position):
+                        unit.target=null
+                        if not unit.moving and not unit.path_pending:
+                                unit.destination=unit.defend_slot
+                                unit.moving=true
+                                unit.set_route(unit.defend_slot)
+        # Engagement allocator: every enemy inside the zone gets exactly one
+        # defender, the nearest idle one (stable roster order, no RNG).
+        var engaged:Dictionary={}
+        for unit in alive:
+                var fight_target:Node2D=unit.target
+                if fight_target!=null and is_instance_valid(fight_target) and fight_target.health>0:engaged[fight_target]=true
+        for enemy in units:
+                if not is_instance_valid(enemy) or enemy.team!=1 or enemy.health<=0 or enemy.sheltered:continue
+                if not defend_zone_contains(enemy.position):continue
+                if engaged.has(enemy):continue
+                var best:Node2D=null
+                var best_distance:=INF
+                for unit in alive:
+                        if unit.target!=null or unit.moving or unit.path_pending or unit.hold_position:continue
+                        if unit.soldier_data==null or unit.is_general:continue
+                        if unit.sheltered or unit.shelter_pending:continue
+                        if unit.soldier_data.unit_id in DEFEND_ZONE_ENGAGE_EXCLUDED:continue
+                        var distance:float=unit.position.distance_to(enemy.position)
+                        if distance<best_distance:
+                                best_distance=distance
+                                best=unit
+                if best!=null:
+                        best.defend_zone_engage(enemy)
+                        engaged[enemy]=true
+        # After combat: when no enemy remains inside the zone and every
+        # defender has settled, reorganize the survivors into a fresh square.
+        var enemies_inside:=false
+        for enemy in units:
+                if is_instance_valid(enemy) and enemy.team==1 and enemy.health>0 and not enemy.sheltered and defend_zone_contains(enemy.position):
+                        enemies_inside=true
+                        break
+        var all_idle:=not enemies_inside
+        if all_idle:
+                for unit in alive:
+                        if unit.target!=null or unit.moving or unit.path_pending:
+                                all_idle=false
+                                break
+        if not all_idle:
+                active_defend_zone["settle_timer"]=0.0
+        else:
+                active_defend_zone["settle_timer"]=float(active_defend_zone.get("settle_timer",0.0))+delta
+                if float(active_defend_zone["settle_timer"])>=DEFEND_REGROUP_IDLE_SECONDS:
+                        active_defend_zone["settle_timer"]=0.0
+                        reorganize_defend_zone_formation()
+
+func reorganize_defend_zone_formation()->void:
+        var alive:Array=active_defend_zone.get("participants",[])
+        var group_id:int=int(active_defend_zone.get("group_id",-1))
+        var slots:Dictionary=FormationLayoutsScript.square_defense_slots(alive,defend_zone_center,DEFEND_ZONE_HALF)
+        var moved:=0
+        var booked:Dictionary={}
+        for unit in alive:
+                if not is_instance_valid(unit) or unit.health<=0 or not slots.has(unit):continue
+                var slot:Vector2=defend_zone_inset_clamp(unit.get_free_destination(slots[unit]))
+                booked[unit]=slot
+                if unit.position.distance_to(slot)>4.0:
+                        defend_zone_send_to_slot(unit,slot,group_id)
+                        moved+=1
+                else:
+                        unit.defend_slot=slot
+        active_defend_zone["slots"]=booked
+        if moved>0 and is_instance_valid(help_label):help_label.text=I18NScript.t("defend_zone_regrouped")
+
+func update_defend_zone_overlay()->void:
+        if not is_instance_valid(defend_zone_overlay):return
+        if defend_zone_visible:defend_zone_overlay.call("show_square",defend_zone_center,DEFEND_ZONE_HALF)
+        else:defend_zone_overlay.call("clear_square")
 
 
 func get_selected_shielded_advance_units()->Dictionary:
@@ -3826,6 +4062,21 @@ func create_hud() -> void:
         hold_button.visible=false
         hold_button.pressed.connect(toggle_selected_hold)
         hud.add_child(hold_button)
+        defend_zone_button=Button.new()
+        defend_zone_button.text=I18NScript.t("defend_zone_btn")
+        defend_zone_button.custom_minimum_size=Vector2(176,44)
+        defend_zone_button.anchor_left=1.0
+        defend_zone_button.anchor_right=1.0
+        defend_zone_button.anchor_top=1.0
+        defend_zone_button.anchor_bottom=1.0
+        defend_zone_button.offset_left=-920.0
+        defend_zone_button.offset_right=-744.0
+        defend_zone_button.offset_top=-118.0
+        defend_zone_button.offset_bottom=-68.0
+        defend_zone_button.z_index=100
+        defend_zone_button.visible=false
+        defend_zone_button.pressed.connect(begin_defend_zone_targeting)
+        hud.add_child(defend_zone_button)
         fighting_retreat_button=Button.new()
         fighting_retreat_button.text="Fighting Retreat"
         fighting_retreat_button.custom_minimum_size=Vector2(176,44)
@@ -5993,6 +6244,7 @@ func _process(delta:float) -> void:
         general_leadership.process(delta)
         process_pending_shielded_advance(delta)
         process_pending_volley_focus(delta)
+        process_active_defend_zone(delta)
         process_pending_pincer_flank(delta)
         process_pincer_area_queue()
         process_breach_and_storm(delta)
@@ -6062,6 +6314,7 @@ func _process(delta:float) -> void:
         refresh_shield_wall_button()
         refresh_shielded_advance_button()
         refresh_volley_focus_button()
+        refresh_defend_zone_button()
         refresh_fighting_retreat_button()
         refresh_siege_escort_button()
         refresh_siege_tower_buttons()

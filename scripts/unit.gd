@@ -80,6 +80,15 @@ var population_cost:=1
 var planned_gate:Node2D=null
 var formation_group_id:int=-1
 var volley_focus_managed:=false
+# Defend Position (player army command): the unit holds a slot of the square
+# defensive zone, engages enemies that enter the zone automatically, may fight
+# them anywhere INSIDE the zone but never chases past its boundary. All zone
+# geometry lives on the unit as plain values so the checks stay deterministic
+# and independent of the camera (world space never moves with zoom or pan).
+var defend_zone_managed:=false
+var defend_slot:=Vector2.ZERO
+var defend_zone_center:=Vector2.ZERO
+var defend_zone_half:=0.0
 # E2 (phase 17): when a soldier is dispatched to capture a map landmark, the
 # landmark node reference is parked here; auto-acquire is suppressed while it
 # is set so idle-acquire never yanks the courier into a chase mid-march. The
@@ -442,6 +451,8 @@ func move_to(p:Vector2,snap_to_cell:bool=true)->void:
         var manual_order_parent=get_parent()
         if manual_order_parent!=null and manual_order_parent.has_method("notify_volley_focus_manual_order"):
                 manual_order_parent.notify_volley_focus_manual_order(self)
+        if manual_order_parent!=null and manual_order_parent.has_method("notify_defend_zone_manual_order"):
+                manual_order_parent.notify_defend_zone_manual_order(self,p)
         formation_group_id=-1
         formation_hold=false
         auto_engaged=false
@@ -658,6 +669,10 @@ func attack_target(enemy:Node2D,release_formation:=true)->void:
         var command_parent=get_parent()
         if command_parent!=null and command_parent.has_method("notify_volley_focus_manual_order"):
                 command_parent.notify_volley_focus_manual_order(self)
+        # Only an explicit (player) attack releases the zone: the defender's own
+        # in-zone engagements and enemy retaliations arrive with release_formation=false.
+        if release_formation and command_parent!=null and command_parent.has_method("notify_defend_zone_manual_order"):
+                command_parent.notify_defend_zone_manual_order(self,enemy.position if is_instance_valid(enemy) else position)
         if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
                 command_parent.notify_wall_batch_manual_order(self)
         clear_production_assignment()
@@ -701,7 +716,15 @@ func return_from_auto_engagement()->void:
 
 func auto_acquire_enemy()->void:
         var parent=get_parent()
-        if parent==null or parent.get("player_auto_attack")!=true:return
+        if parent==null:return
+        # Defend Position owns acquisition for its managed units: they engage
+        # enemies that are inside the square zone (regardless of the global
+        # auto-attack toggle - that is the whole point of the command) and drift
+        # back to their slot once the fight moves on or ends.
+        if defend_zone_managed and team==0 and defend_zone_half>0.0:
+                defend_zone_step(parent)
+                return
+        if parent.get("player_auto_attack")!=true:return
         if auto_engaged and target==null:
                 return_from_auto_engagement()
                 return
@@ -774,6 +797,69 @@ func acquire_player_target()->void:
                                         if d>100.0 and candidate.has_method("is_concealed") and candidate.call("is_concealed"):continue
                                         nearest=d;closest=candidate
         if closest!=null:attack_target(closest)
+
+# Defend Position geometry (world space): the square stays anchored to the
+# ground no matter where the camera pans or how far it zooms.
+func defend_zone_rect()->Rect2:
+        return Rect2(defend_zone_center-Vector2(defend_zone_half,defend_zone_half),Vector2(defend_zone_half*2.0,defend_zone_half*2.0))
+
+func defend_zone_contains(p:Vector2)->bool:
+        return defend_zone_half>0.0 and defend_zone_rect().has_point(p)
+
+# Start fighting an enemy that entered the zone. release_formation=false keeps
+# the game-side manual-order notify silent, and formation_hold is dropped so
+# the standard chase block is allowed to close the distance INSIDE the zone
+# (the zone clamp below keeps the pursuit from ever crossing the boundary).
+func defend_zone_engage(enemy:Node2D)->void:
+        if not is_instance_valid(enemy) or enemy.health<=0:return
+        formation_hold=false
+        attack_target(enemy,false)
+
+# Per-acquire defend logic: engage the nearest enemy inside the zone, otherwise
+# drift back to the assigned slot. hold_position units keep the Hold Position
+# rules (fight only within weapon reach) - the two commands coexist.
+func defend_zone_step(parent:Node)->void:
+        if hold_position:return
+        if target!=null or moving or path_pending:return
+        if parent==null or not ("units" in parent):return
+        var closest:Node2D=null
+        var nearest:=INF
+        for candidate in parent.units:
+                if not is_instance_valid(candidate) or candidate.team!=1 or candidate.health<=0 or candidate.sheltered:continue
+                if not defend_zone_contains(candidate.position):continue
+                var d:=position.distance_to(candidate.position)
+                if d<nearest:
+                        nearest=d
+                        closest=candidate
+        if closest!=null:
+                defend_zone_engage(closest)
+                return
+        if defend_zone_half>0.0 and position.distance_to(defend_slot)>10.0:
+                destination=defend_slot
+                moving=true
+                set_route(defend_slot)
+
+# Hard zone guarantee, applied after movement and collision resolution every
+# frame: a defender with a combat order or a settled slot can never stand
+# outside the square, and a target that leaves the zone is dropped at once
+# (no chasing past the boundary). Marches INTO the zone from far away are
+# exempt so issuing the order from across the map never teleports anyone.
+func defend_zone_enforce()->void:
+        if not defend_zone_managed or defend_zone_half<=0.0:return
+        if target!=null:
+                if not is_instance_valid(target) or target.health<=0 or not defend_zone_contains(target.position):
+                        target=null
+        var keep_inside:=target!=null or (not moving and not path_pending)
+        if not keep_inside:return
+        var rect:=defend_zone_rect()
+        if not rect.has_point(position):return
+        var inset:=3.0
+        var left:=rect.position.x+inset
+        var top:=rect.position.y+inset
+        var right:=rect.end.x-inset
+        var bottom:=rect.end.y-inset
+        if position.x<left or position.x>right or position.y<top or position.y>bottom:
+                position=Vector2(clampf(position.x,left,right),clampf(position.y,top,bottom))
 
 func take_damage(amount:int, damage_type:String="melee")->void:
         if sheltered or health<=0:return
@@ -1200,6 +1286,10 @@ func _process(delta:float)->void:
                 if parent!=null:move_along_route(delta,parent,storage_target)
         update_archer_walk_animation(delta)
         resolve_collisions(delta)
+        # Last operation of the frame: the zone guarantee runs after movement AND
+        # collision resolution, so the position a frame ends on is always inside
+        # the square (for units that are already inside it).
+        defend_zone_enforce()
 
 func process_field_healing(delta:float)->void:
         # H1-class fix: field healing was hardcoded to team 0 - enemy medics

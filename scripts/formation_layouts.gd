@@ -387,3 +387,47 @@ static func cavalry_move_rows(selected_units: Array, target: Vector2) -> Diction
 		if not second.is_empty():
 			merge_slots(slots, spread_row(second, target, forward, -ROW_DEPTH))
 	return slots
+
+# ------------------------------------------------- defend zone square layout
+# The Defend Position army command: every surviving defender gets one slot of a
+# neat, evenly spaced, square-like block centered on the defensive zone.
+#
+# Shape rule: cols = ceil(sqrt(n)) keeps the block as square as possible, so the
+# layout adapts to casualties without any caller-side tuning:
+#   16 units -> 4x4, 12 -> 4x3, 8 -> 3+3+2, 4 -> 2x2, 1 -> a single center slot.
+# Partial trailing rows are centered so the block stays symmetric, the spacing
+# shrinks automatically when a huge army would poke outside the square zone,
+# and the assignment order (sorted by position, then x) is fully deterministic:
+# no RNG, so the deterministic bot-vs-bot fingerprint can never drift.
+static func square_defense_slots(units: Array, center: Vector2, half: float) -> Dictionary:
+	var slots: Dictionary = {}
+	var list: Array = []
+	for unit in units:
+		if is_instance_valid(unit):
+			list.append(unit)
+	if list.is_empty():
+		return slots
+	var count := list.size()
+	var cols := maxi(1, ceili(sqrt(float(count))))
+	var rows := maxi(1, ceili(float(count) / float(cols)))
+	var margin := 30.0
+	var spacing := SLOT_SPACING
+	if cols > 1:
+		spacing = minf(spacing, 2.0 * maxf(1.0, half - margin) / float(cols - 1))
+	if rows > 1:
+		spacing = minf(spacing, 2.0 * maxf(1.0, half - margin) / float(rows - 1))
+	list.sort_custom(func(a, b):
+		if abs(float(a.position.y) - float(b.position.y)) > 0.001:
+			return float(a.position.y) < float(b.position.y)
+		return float(a.position.x) < float(b.position.x))
+	var index := 0
+	for row in range(rows):
+		var filled := mini(cols, count - index)
+		var y := center.y + (float(row) - float(rows - 1) / 2.0) * spacing
+		for col in range(filled):
+			var x := center.x + (float(col) - float(filled - 1) / 2.0) * spacing
+			slots[list[index]] = Vector2(x, y)
+			index += 1
+		if index >= count:
+			break
+	return slots
