@@ -76,6 +76,8 @@ jobs:
         run: godot --headless --path . --fixed-fps 60 --script tests/test_debug_mode.gd
       - name: Run test_deep_raid
         run: godot --headless --path . --script tests/test_deep_raid.gd
+      - name: Run test_defend_zone
+        run: godot --headless --path . --script tests/test_defend_zone.gd
       - name: Run test_determinism_verifier
         run: godot --headless --path . --script tests/test_determinism_verifier.gd
       - name: Run test_double_front_pressure
