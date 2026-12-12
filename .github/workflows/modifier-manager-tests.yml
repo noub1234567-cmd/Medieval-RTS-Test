@@ -80,6 +80,8 @@ jobs:
         run: godot --headless --path . --script tests/test_determinism_verifier.gd
       - name: Run test_double_front_pressure
         run: godot --headless --path . --script tests/test_double_front_pressure.gd
+      - name: Run test_drag_select_toggle
+        run: godot --headless --path . --script tests/test_drag_select_toggle.gd
       - name: Run test_economy_delta_audit
         run: godot --headless --path . --script tests/test_economy_delta_audit.gd
       - name: Run test_enemy_ai
