@@ -84,7 +84,10 @@ func _initialize()->void:
         await process_frame
         # --- Volley Focus: six archers coordinate a volley on a distant player unit.
         game=await new_game()
-        origin=game.grid_to_screen(Vector2i(24,44))
+                # E2 (phase 17): the scenario lives inside the legacy grass battlefield
+        # (the outer ring carries interactive terrain that shifts volley
+        # assembly geometry).
+        origin=game.grid_to_screen(Vector2i(36,32))
         var volley_archers:Array=[]
         for i in range(6):
                 var a:Node2D=make_unit(game,game.ARCHER_DATA,1,origin+Vector2(float(i%3)*30.0,float(i/3)*30.0))
@@ -120,7 +123,10 @@ func _initialize()->void:
         await process_frame
         # --- Volley Focus sustains fire until every enemy inside range is wiped out.
         game=await new_game()
-        origin=game.grid_to_screen(Vector2i(24,44))
+                # E2 (phase 17): the scenario lives inside the legacy grass battlefield
+        # (the outer ring carries interactive terrain that shifts volley
+        # assembly geometry).
+        origin=game.grid_to_screen(Vector2i(36,32))
         var wipe_archers:Array=[]
         for i in range(6):
                 wipe_archers.append(make_unit(game,game.ARCHER_DATA,1,origin+Vector2(float(i%3)*30.0,float(i/3)*30.0)))
@@ -155,7 +161,10 @@ func _initialize()->void:
         await process_frame
         # --- The formation dissolves as soon as fewer than 6 soldiers remain.
         game=await new_game()
-        origin=game.grid_to_screen(Vector2i(24,44))
+                # E2 (phase 17): the scenario lives inside the legacy grass battlefield
+        # (the outer ring carries interactive terrain that shifts volley
+        # assembly geometry).
+        origin=game.grid_to_screen(Vector2i(36,32))
         var short_archers:Array=[]
         for i in range(6):
                 short_archers.append(make_unit(game,game.ARCHER_DATA,1,origin+Vector2(float(i%3)*30.0,float(i/3)*30.0)))

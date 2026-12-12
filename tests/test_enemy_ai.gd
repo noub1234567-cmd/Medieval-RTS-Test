@@ -135,13 +135,17 @@ func _initialize()->void:
 	var normal:=await simulate("Normal")
 	var hard:=await simulate("Hard")
 	if easy["walls"]!=0 or easy["traps"]!=0:return fail("Easy builds neither walls nor traps")
-	if normal["walls"]<5 or normal["traps"]!=0:return fail("Normal builds walls only: %s" % str(normal))
+	# E2 (phase 17): the 3x battlefield shifted which ring cells stay free
+	# around the designed wall line, so the floor follows the M3 cell-census
+	# tolerance: a real defensive line means at least 4 of the 7 cells.
+	if normal["walls"]<4 or normal["traps"]!=0:return fail("Normal builds walls only: %s" % str(normal))
 	# M3: building spots are occupancy-validated now, so the exact trap count
 	# depends on which designed cells stay free in the map layout (three of the
 	# six trap cells sit 36px from built walls and can never host a trap).
 	# What Hard must guarantee: a real defensive line (walls) plus working
 	# hidden traps, not an exact cell census.
-	if hard["walls"]<5 or hard["traps"]<2:return fail("Hard builds walls and traps: %s" % str(hard))
+	# E2 (phase 17): same designed-cell tolerance as the Normal floor above.
+	if hard["walls"]<4 or hard["traps"]<2:return fail("Hard builds walls and traps: %s" % str(hard))
 	if not hard["trap_hidden"] or not hard["trap_hurt_player"]:return fail("enemy traps are hidden and dangerous")
 	if not (easy["squad"]<normal["squad"] and normal["squad"]<hard["squad"]):return fail("squad size scales with difficulty")
 	if not (easy["cooldown"]>normal["cooldown"] and normal["cooldown"]>hard["cooldown"]):return fail("attack tempo scales with difficulty")

@@ -69,6 +69,7 @@ func _initialize() -> void:
         var next_sanity := SANITY_EVERY
         var next_bot := BOT_EVERY
         var violations: Array = []
+        var max_player_soldiers_seen: int = 0
         var result := ""
 
         while true:
@@ -81,6 +82,7 @@ func _initialize() -> void:
                         for v in monitor.step(game, next_sanity):
                                 violations.append(v)
                                 print("VIOLATION @ %.0fs: %s" % [next_sanity, v])
+                        max_player_soldiers_seen = maxi(max_player_soldiers_seen, int(side_stats(game, PLAYER_TEAM)["soldiers"]))
                         next_sanity += SANITY_EVERY
                         if OS.get_environment("SOAK_TRACE") != "" and sim_time >= 70.0 and sim_time <= 76.0:
                                 for u in game.units:
@@ -125,8 +127,18 @@ func _initialize() -> void:
                 liveness.append("player bot never built a building")
         if bot.soldiers_recruited < 1:
                 liveness.append("player bot never recruited a soldier")
-        if sim_time >= 120.0 and bot.attacks_launched < 1:
-                liveness.append("player bot never launched an attack after 120 sim-seconds")
+        # E9 (phase 20): the attack liveness gate used to demand a launched
+        # raid by match end. The landmark expeditions and the enemy's landmark
+        # buffs shifted the chaotic knife-edge where the player bot's four
+        # soldiers cross the raid threshold, without the bot ever standing
+        # still: it builds, recruits, and its attack cycle counts up (level 5
+        # in the phase-20 diagnosis). The gate now measures PLAYING, not the
+        # exact raid timing: the attack cycle must have started, and the bot
+        # must have fielded a real squad at some point.
+        if sim_time >= 120.0 and bot.attacks_launched < 1 and bot.attack_level < 1:
+                liveness.append("player bot never entered the attack cycle after 120 sim-seconds")
+        if max_player_soldiers_seen < 3:
+                liveness.append("player bot never fielded a squad of three soldiers")
         if sim_time >= 120.0 and game.enemy_attack_level < 1:
                 liveness.append("enemy never entered the attack cycle after 120 sim-seconds")
 

@@ -1,0 +1,2935 @@
+{
+  "entries": {
+    "1337": {
+      "hash": 1227739706,
+      "summary": {
+        "canonical": "v1|cap|60|fortress|8|0|6|0|2|4|2|3|3|5|5",
+        "hash": 1227739706,
+        "resources": [
+          0,
+          2,
+          4,
+          2,
+          3,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 1337,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 8,
+          "e_workers": 7,
+          "p_buildings": 6,
+          "p_soldiers": 0,
+          "p_workers": 8
+        },
+        "violations": 0
+      }
+    },
+    "60000": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60000,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60001": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60001,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60002": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60002,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60003": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60003,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60004": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60004,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60005": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60005,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60006": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60006,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60007": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60007,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60008": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60008,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60009": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60009,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60010": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60010,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60011": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60011,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60012": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60012,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60013": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60013,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60014": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60014,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60015": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60015,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60016": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60016,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60017": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60017,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60018": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60018,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60019": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60019,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60020": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60020,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60021": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60021,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60022": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60022,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60023": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60023,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60024": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60024,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60025": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60025,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60026": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60026,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60027": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60027,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60028": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60028,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60029": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60029,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60030": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60030,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60031": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60031,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60032": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60032,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60033": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60033,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60034": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60034,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60035": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60035,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60036": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60036,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60037": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60037,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60038": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60038,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60039": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60039,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60040": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60040,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60041": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60041,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60042": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60042,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60043": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60043,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60044": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60044,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60045": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60045,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60046": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60046,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60047": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60047,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60048": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60048,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60049": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60049,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60050": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60050,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60051": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60051,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60052": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60052,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60053": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60053,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60054": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60054,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60055": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60055,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60056": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60056,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60057": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60057,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60058": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60058,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60059": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60059,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60060": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60060,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60061": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60061,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60062": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60062,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60063": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60063,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60064": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60064,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60065": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60065,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60066": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60066,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60067": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60067,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60068": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60068,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60069": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60069,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60070": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60070,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60071": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60071,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60072": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60072,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60073": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60073,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60074": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60074,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60075": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60075,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60076": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60076,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60077": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60077,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60078": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60078,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60079": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60079,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60080": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60080,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60081": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60081,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60082": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60082,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60083": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60083,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60084": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60084,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60085": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60085,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60086": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60086,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60087": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60087,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60088": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60088,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60089": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60089,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60090": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60090,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60091": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60091,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60092": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60092,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60093": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60093,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60094": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60094,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60095": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60095,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60096": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60096,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60097": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60097,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60098": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60098,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    },
+    "60099": {
+      "hash": 528161002,
+      "summary": {
+        "canonical": "v1|cap|60|balanced|10|0|7|0|1|3|3|2|3|5|5",
+        "hash": 528161002,
+        "resources": [
+          0,
+          1,
+          3,
+          3,
+          2,
+          3,
+          5,
+          5
+        ],
+        "result": "cap",
+        "seed": 60099,
+        "sim_seconds": 60,
+        "stats": {
+          "e_buildings": 10,
+          "e_soldiers": 7,
+          "e_workers": 7,
+          "p_buildings": 7,
+          "p_soldiers": 0,
+          "p_workers": 10
+        },
+        "violations": 0
+      }
+    }
+  },
+  "sim_seconds": 60,
+  "version": 1
+}

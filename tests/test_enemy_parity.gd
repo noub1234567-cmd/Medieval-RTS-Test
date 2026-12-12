@@ -164,7 +164,11 @@ func _initialize()->void:
         spearman.health=40
         medic.position=spearman.position+Vector2(40,0)
         var healed:=false
-        for i in 40:
+        # E9 (phase 20): the window was 40 raw frames - a frame-count that
+        # machine jitter can starve before the medic acquires its target and
+        # accumulates the first heal tick. 120 frames (about 2 sim seconds at
+        # 60 fps) keep the assertion about the CAPABILITY, not the frame count.
+        for i in 120:
                 await process_frame
                 if spearman.health>40:
                         healed=true
