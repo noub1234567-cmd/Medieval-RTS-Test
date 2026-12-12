@@ -258,6 +258,7 @@ var tech_button:Button=null
 var selection_panel:PanelContainer=null
 var selection_info_label:Label=null
 var rally_button:Button=null
+var idle_unit_menu:VBoxContainer=null
 var lang_upgrade_button:Button=null
 
 func register_shield_unit(unit:Node2D,active:bool)->void:
@@ -1404,7 +1405,7 @@ func is_point_on_preview(pos:Vector2)->bool:
         return is_instance_valid(building_ghost) and Rect2(building_ghost.position-Vector2(26,30),Vector2(52,60)).has_point(pos)
 
 func toggle_idle_unit_menu()->void:
-        var menu=hud.get_child(0).get_child(0).get_node_or_null("IdleUnitMenu")
+        var menu:VBoxContainer=idle_unit_menu
         if is_instance_valid(menu):
                 menu.visible=not menu.visible
 
@@ -1426,7 +1427,7 @@ func select_idle_units(unit_type:String)->void:
         update_status()
         var label_text="idle workers" if unit_type=="workers" else "idle soldiers" if unit_type=="all" else "idle "+unit_type
         help_label.text="Selected %d %s" % [selected.size(),label_text]
-        var menu=hud.get_child(0).get_child(0).get_node_or_null("IdleUnitMenu")
+        var menu:VBoxContainer=idle_unit_menu
         if is_instance_valid(menu):menu.visible=false
 
 func toggle_add_selection_mode()->void:
@@ -3525,7 +3526,7 @@ func create_hud() -> void:
         select_idle_button.custom_minimum_size=Vector2(140,36)
         select_idle_button.pressed.connect(toggle_idle_unit_menu)
         worker_row.add_child(select_idle_button)
-        var idle_unit_menu:=VBoxContainer.new()
+        idle_unit_menu=VBoxContainer.new()
         idle_unit_menu.name="IdleUnitMenu"
         idle_unit_menu.visible=false
         idle_unit_menu.add_theme_constant_override("separation",2)
@@ -3881,7 +3882,7 @@ func toggle_hud()->void:
         for child in hud.get_child(0).get_child(0).get_children():
                 if child is HBoxContainer and child!=hud.get_child(0).get_child(0).get_child(0):
                         child.visible=not hud_collapsed
-        var idle_menu=hud.get_child(0).get_child(0).get_node_or_null("IdleUnitMenu")
+        var idle_menu:VBoxContainer=idle_unit_menu
         if is_instance_valid(idle_menu) and hud_collapsed:
                 idle_menu.visible=false
         help_label.visible=not hud_collapsed
