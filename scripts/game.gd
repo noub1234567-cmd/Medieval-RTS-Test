@@ -1922,8 +1922,8 @@ func issue_defend_zone(center:Vector2)->void:
         # Keep the square on the battlefield: clamp the center into the map's
         # axis-aligned bounding box (the four grid corners).
         var corners:=[grid_to_screen(Vector2i(0,0)),grid_to_screen(Vector2i(GRID.x-1,0)),grid_to_screen(Vector2i(0,GRID.y-1)),grid_to_screen(Vector2i(GRID.x-1,GRID.y-1))]
-        var min_corner:=corners[0]
-        var max_corner:=corners[0]
+        var min_corner:Vector2=corners[0]
+        var max_corner:Vector2=corners[0]
         for corner in corners:
                 min_corner=min_corner.min(corner)
                 max_corner=max_corner.max(corner)
