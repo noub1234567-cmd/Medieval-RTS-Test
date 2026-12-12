@@ -121,6 +121,12 @@ func _initialize() -> void:
         far_unit = make(0, FAR_POS)
         await process_frame
 
+        # --- 0. the drag-select toggle defaults to OFF; box gestures below run with it ON ---
+        check(not game.drag_select_enabled, "drag select must default to OFF so empty-ground drags keep the camera behaviour")
+        check(is_instance_valid(game.drag_select_button) and game.drag_select_button.text == "Drag Select: OFF", "the HUD toggle must exist and read OFF")
+        game.toggle_drag_select()
+        check(game.drag_select_enabled and game.drag_select_button.text == "Drag Select: ON", "toggling must arm drag select and flip the HUD label")
+
         # --- 1. tap selection is preserved ---
         tap(CLUSTER[0])
         check(game.selected.size() == 1 and game.selected[0] == cluster[0], "tap on a unit must select exactly that unit")
@@ -253,6 +259,10 @@ func _initialize() -> void:
         touch_end.position = w2s(FAR_POS + Vector2(60, 60))
         game._input(touch_end)
         check(game.selected.size() == 1 and game.selected[0] == far_unit, "touch drag from a unit must box-select it")
+        # The pan half of the touch split is the OFF-mode gesture: switch the
+        # toggle off, assert the camera pan, then re-arm it for the mouse sections.
+        game.toggle_drag_select()
+        check(not game.drag_select_enabled, "pan assertions below require the OFF state")
         var pan_press := InputEventScreenTouch.new()
         pan_press.pressed = true
         pan_press.position = w2s(Vector2(1000, 1100))
@@ -268,6 +278,8 @@ func _initialize() -> void:
         pan_end.position = w2s(Vector2(1050, 1100))
         game._input(pan_end)
         check(game.selected.size() == 1 and game.selected[0] == far_unit, "releasing a pan must not change the selection")
+        game.toggle_drag_select()
+        check(game.drag_select_enabled, "box-selection sections after the touch pan block need the ON state again")
         game.camera_offset = Vector2(0, -640)
         game.clear_selection()
         # Hybrid-device guard: the touch session set ignore_emulated_mouse_for_touch,
