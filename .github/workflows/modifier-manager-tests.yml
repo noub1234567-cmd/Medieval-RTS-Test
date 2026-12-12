@@ -1,5 +1,5 @@
 # NOTE: the 'Generated test steps' block below is maintained by
-# scripts/generate_ci_workflow.py - every tests/test_*.gd on disk gets
+# tools/generate_ci_workflow.py - every tests/test_*.gd on disk gets
 # exactly one step, in alphabetical order. Slow engine-paced battles get
 # --fixed-fps 60; fixed-step harness tests drive their own time and do
 # not need it.
@@ -62,6 +62,8 @@ jobs:
         run: godot --headless --path . --fixed-fps 60 --script tests/test_bot_vs_bot_matrix.gd
       - name: Run test_bot_vs_bot_soak
         run: godot --headless --path . --fixed-fps 60 --script tests/test_bot_vs_bot_soak.gd
+      - name: Run test_box_selection
+        run: godot --headless --path . --script tests/test_box_selection.gd
       - name: Run test_breach_storm
         run: godot --headless --path . --script tests/test_breach_storm.gd
       - name: Run test_chaos_resilience
@@ -181,4 +183,5 @@ jobs:
 # 17 map/terrain/landmark suite, the phase 18 quality suite (determinism,
 # economy delta audit, chaos resilience, battle properties, behavioral
 # fingerprint), the phase 19 performance benchmark and Monte Carlo smoke,
-# and the phase 20 power-bar/battle-flow interface.
+# the phase 20 power-bar/battle-flow interface, and the drag box-selection
+# suite (tap preservation, targeting-mode guards, HUD zones, touch/pan split).
