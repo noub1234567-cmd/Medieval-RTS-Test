@@ -130,7 +130,7 @@ func clear_center_of_obstacles(center: Vector2) -> Vector2:
         # Deterministic: probe a fixed spiral of candidate centers until one is
         # free of trees/buildings so the formation spacing checks are stable.
         for offset in [Vector2.ZERO, Vector2(140, 0), Vector2(-140, 0), Vector2(0, 140), Vector2(0, -140), Vector2(140, 140), Vector2(-140, -140), Vector2(220, 0), Vector2(0, 220)]:
-                var candidate := center + offset
+                var candidate: Vector2 = center + offset
                 var clear := true
                 for tree_pos in game.tree_positions:
                         if candidate.distance_to(tree_pos) < game.DEFEND_ZONE_HALF + 90.0:
