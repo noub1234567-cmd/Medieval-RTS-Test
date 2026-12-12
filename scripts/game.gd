@@ -277,6 +277,15 @@ var touch_start_screen := Vector2.ZERO
 var touch_pan := false
 var touch_unit_start := false
 var box_add_mode := false
+# Drag-select toggle (HUD button): decides what a drag that STARTS on
+# empty map ground does. ON  -> draw the selection rectangle and pick the
+# player units inside it (mouse AND touch). OFF (default) -> pan the
+# camera, exactly the touch gesture that already exists today. A drag
+# starting ON one of the player's units always box-selects in both
+# states, and every targeting mode / HUD zone / placement flow keeps
+# owning its gestures, so the existing selection system is untouched.
+var drag_select_enabled := false
+var drag_select_button: Button = null
 var box_preview_units: Array[Node2D] = []
 var touch_dragging_preview:=false
 var preview_initialized:=false
@@ -1002,8 +1011,12 @@ func _input(event:InputEvent) -> void:
                                         touch_tap(screen_to_world(event.position))
                                 elif any_targeting_mode_active():
                                         pass
-                                else:
+                                elif touch_unit_start or drag_select_enabled:
                                         finish_selection(screen_to_world(event.position),box_add_mode)
+                                else:
+                                        # OFF empty-ground release: this drag was a camera pan,
+                                        # never a tap and never a selection change.
+                                        pass
                                 dragging=false
                                 touch_dragging_preview=false
                                 abort_box_drag()
@@ -1018,7 +1031,12 @@ func _input(event:InputEvent) -> void:
                 if placing_building and touch_dragging_preview:
                         placement_cursor_world=screen_to_world(event.position);update_building_ghost()
                 elif not placing_building and event.position.distance_to(touch_start_screen)>TOUCH_DRAG_THRESHOLD and not any_targeting_mode_active():
-                        drag_current=screen_to_world(event.position);overlay_update();update_box_preview()
+                        if touch_unit_start or drag_select_enabled:
+                                drag_current=screen_to_world(event.position);overlay_update();update_box_preview()
+                        else:
+                                # OFF empty-ground mouse drag pans exactly like the touch
+                                # gesture: same delta, same update_view, no overlay drawn.
+                                camera_offset+=event.relative;touch_pan=true;update_view()
         elif event is InputEventScreenTouch:
                 if event.pressed:
                         ignore_emulated_mouse_for_touch=true
@@ -1040,7 +1058,7 @@ func _input(event:InputEvent) -> void:
                                         placement_cursor_world=screen_to_world(event.position);update_building_ghost()
                         elif moved<=TOUCH_DRAG_THRESHOLD:
                                 touch_tap(screen_to_world(event.position))
-                        elif touch_unit_start and not any_targeting_mode_active():
+                        elif (touch_unit_start or drag_select_enabled) and not any_targeting_mode_active():
                                 finish_selection(screen_to_world(event.position),box_add_mode)
                         dragging=false;touch_dragging_preview=false
                         abort_box_drag();update_status()
@@ -1048,9 +1066,9 @@ func _input(event:InputEvent) -> void:
                 var moved=event.position.distance_to(touch_start_screen)
                 if placing_building and touch_dragging_preview:
                         placement_cursor_world=screen_to_world(event.position);update_building_ghost()
-                elif not placing_building and moved>TOUCH_DRAG_THRESHOLD and (not touch_unit_start or any_targeting_mode_active()):
+                elif not placing_building and moved>TOUCH_DRAG_THRESHOLD and (not touch_unit_start or any_targeting_mode_active()) and (not drag_select_enabled or any_targeting_mode_active()):
                         camera_offset+=event.relative;touch_pan=true;update_view()
-                elif not placing_building and moved>TOUCH_DRAG_THRESHOLD and touch_unit_start:
+                elif not placing_building and moved>TOUCH_DRAG_THRESHOLD and not any_targeting_mode_active() and (touch_unit_start or drag_select_enabled):
                         drag_current=screen_to_world(event.position);overlay_update();update_box_preview()
 
 func find_player_unit_at(pos:Vector2)->Node2D:
@@ -1450,7 +1468,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
         if is_instance_valid(minimap) and minimap.get_global_rect().has_point(screen_pos):return true
-        for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,volley_focus_button,phalanx_button,fighting_retreat_button,siege_escort_button,hold_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button]:
+        for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,volley_focus_button,phalanx_button,fighting_retreat_button,siege_escort_button,hold_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button,drag_select_button]:
                 if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
         return false
 
@@ -1489,6 +1507,16 @@ func toggle_add_selection_mode()->void:
                 add_selection_mode_button.text="Add Units: ON" if add_selection_mode else "Add Units: OFF"
         help_label.text="Add Units mode: tap soldiers one by one to combine them." if add_selection_mode else "Add Units mode disabled."
         refresh_shielded_advance_button()
+
+# HUD master switch for the drag box-selection gesture. OFF (default)
+# keeps the empty-ground drag as a camera pan; ON turns that same gesture
+# into a unit-selection rectangle for mouse and touch alike. Never
+# touches taps, unit-started drags, targeting modes or building placement.
+func toggle_drag_select()->void:
+        drag_select_enabled=not drag_select_enabled
+        if is_instance_valid(drag_select_button):
+                drag_select_button.text=I18NScript.t("drag_select_on") if drag_select_enabled else I18NScript.t("drag_select_off")
+        help_label.text=I18NScript.t("drag_select_enabled_msg") if drag_select_enabled else I18NScript.t("drag_select_disabled_msg")
 
 func add_selection(u:Node2D) -> void:
         if not selected.has(u):
@@ -3635,6 +3663,14 @@ func create_hud() -> void:
         fog_button.custom_minimum_size=Vector2(90,32)
         fog_button.pressed.connect(toggle_fog)
         enemy_row.add_child(fog_button)
+        var drag_select_row:=HBoxContainer.new()
+        drag_select_row.add_theme_constant_override("separation",3)
+        v.add_child(drag_select_row)
+        drag_select_button=Button.new()
+        drag_select_button.text=I18NScript.t("drag_select_off")
+        drag_select_button.custom_minimum_size=Vector2(170,32)
+        drag_select_button.pressed.connect(toggle_drag_select)
+        drag_select_row.add_child(drag_select_button)
         cancel_build_button=Button.new()
         cancel_build_button.text="Cancel Build (60%)"
         cancel_build_button.custom_minimum_size=Vector2(180,44)

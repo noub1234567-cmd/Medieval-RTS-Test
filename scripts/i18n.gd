@@ -33,6 +33,11 @@ const STRINGS := {
         "auto_attack_off": {"en": "Auto-Attack: OFF", "ar": "الهجوم الذاتي: متوقف"},
         "fog_on": {"en": "Fog: ON", "ar": "الضباب: مفعّل"},
         "fog_off": {"en": "Fog: OFF", "ar": "الضباب: متوقف"},
+        # drag-select toggle (HUD button)
+        "drag_select_on": {"en": "Drag Select: ON", "ar": "التحديد بالسحب: مفعّل"},
+        "drag_select_off": {"en": "Drag Select: OFF", "ar": "التحديد بالسحب: متوقف"},
+        "drag_select_enabled_msg": {"en": "Drag select ON: drag empty ground to box-select your units (mouse and touch).", "ar": "التحديد بالسحب مفعّل: اسحب فوق الأرض الفارغة لتحديد وحداتك بمستطيل (ماوس ولمس)."},
+        "drag_select_disabled_msg": {"en": "Drag select OFF: dragging empty ground pans the camera.", "ar": "التحديد بالسحب متوقف: سحب الأرض الفارغة يحرّك الكاميرا."},
         "cancel_build": {"en": "Cancel Build (60%)", "ar": "إلغاء البناء (60%)"},
         "demolish": {"en": "Demolish (15%)", "ar": "هدم (15%)"},
         "upgrade_tc": {"en": "Upgrade Town Center (L2)", "ar": "ترقية المركز (م2)"},
