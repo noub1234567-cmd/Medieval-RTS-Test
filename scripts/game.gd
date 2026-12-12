@@ -1223,20 +1223,23 @@ func touch_tap(pos:Vector2)->void:
                 help_label.text="Building selected — demolish or upgrade (Town Center Level 2 unlocks upgrades)";return
         var unit=find_player_unit_at(pos)
         if unit!=null:
-                if add_selection_mode or Input.is_key_pressed(KEY_SHIFT):
+                # Detect double-clicks before the Add Units single-click path. This lets
+                # the same-type shortcut add a whole group without clearing prior groups.
+                var now:=sim_time
+                var additive:=add_selection_mode or Input.is_key_pressed(KEY_SHIFT)
+                if last_tap_unit==unit and now-last_tap_time<=0.35:
+                        select_same_type_on_screen(unit,additive)
+                        last_tap_time=-10.0
+                        last_tap_unit=null
+                        return
+                if additive:
                         add_selection(unit)
                         help_label.text="Added unit to selection — %d selected" % selected.size()
-                        last_tap_time=sim_time
+                        last_tap_time=now
                         last_tap_unit=unit
                         return
                 # C1: double-click on a unit selects every unit of the same type
                 # on screen (the classic RTS shortcut).
-                var now:=sim_time
-                if last_tap_unit==unit and now-last_tap_time<=0.35:
-                        select_same_type_on_screen(unit)
-                        last_tap_time=-10.0
-                        last_tap_unit=null
-                        return
                 last_tap_time=now
                 last_tap_unit=unit
                 clear_selection()
@@ -7739,11 +7742,12 @@ func recall_control_group(group_index:int)->void:
         update_view()
         play_audio("click")
 
-func select_same_type_on_screen(unit:Node2D)->void:
+func select_same_type_on_screen(unit:Node2D,add_mode:=false)->void:
         if not is_instance_valid(unit):return
         var type_id:=""
         if unit.soldier_data!=null:type_id=str(unit.soldier_data.unit_id)
-        clear_selection()
+        if not add_mode:clear_selection()
+        var previous_count:=selected.size()
         var viewport_size:=get_viewport().get_visible_rect().size
         for candidate in units:
                 if not is_instance_valid(candidate) or candidate.team!=0 or candidate.health<=0:continue
@@ -7752,7 +7756,12 @@ func select_same_type_on_screen(unit:Node2D)->void:
                 var candidate_id:=""
                 if candidate.soldier_data!=null:candidate_id=str(candidate.soldier_data.unit_id)
                 if candidate_id==type_id:add_selection(candidate)
-        help_label.text="Selected %d %s on screen" % [selected.size(),type_id if type_id!="" else "workers"]
+        var added_count:=selected.size()-previous_count
+        if add_mode:
+                help_label.text="Added %d %s to selection — %d selected" % [added_count,type_id if type_id!="" else "workers",selected.size()]
+        else:
+                help_label.text="Selected %d %s on screen" % [selected.size(),type_id if type_id!="" else "workers"]
+        update_selection_panel()
         play_audio("click")
 
 # --- C2: tactic progress on buttons + formation overlay ---
