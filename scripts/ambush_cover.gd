@@ -37,23 +37,36 @@ static func near_forest(unit:Node,tree_positions:Array)->bool:
                 if unit.position.distance_to(tree_pos)<=TREE_PROXIMITY:return true
         return false
 
+# E8 (phase 19): bucket-accelerated forest proximity. The 128px tree buckets
+# (built once by the game) cover the 90px proximity radius with a 3x3
+# neighborhood, so a 1000-unit army stops paying unit-x-tree distance checks
+# every frame. Falls back to the plain list when no bucket index exists.
+func near_forest_indexed(unit:Node,tree_positions:Array,tree_bucket:Dictionary)->bool:
+        if tree_bucket.is_empty():return near_forest(unit,tree_positions)
+        var center:=Vector2i(int(floor(unit.position.x/128.0)),int(floor(unit.position.y/128.0)))
+        for ox in range(-1,2):
+                for oy in range(-1,2):
+                        for tree_pos in tree_bucket.get(center+Vector2i(ox,oy),[]):
+                                if unit.position.distance_to(tree_pos)<=TREE_PROXIMITY:return true
+        return false
+
 static func is_stationary(unit:Node)->bool:
         return not bool(unit.get("moving")) and not bool(unit.get("path_pending"))
 
 # Accumulate stationary time for every candidate ambusher; movement or leaving the
 # forest edge resets the setup.
-func update(all_units:Array,tree_positions:Array,delta:float)->void:
+func update(all_units:Array,tree_positions:Array,delta:float,tree_bucket:Dictionary={}) -> void:
         var seen:Dictionary={}
         for unit in all_units:
                 if not _is_ambusher(unit):continue
                 var id:int=unit.get_instance_id()
                 seen[id]=true
-                if not is_stationary(unit) or not near_forest(unit,tree_positions):
+                if not is_stationary(unit) or not near_forest_indexed(unit,tree_positions,tree_bucket):
                         _stationary.erase(id)
                         continue
                 _stationary[id]=float(_stationary.get(id,0.0))+delta
         for id in _stationary.keys():
-                if not seen.has(id):_stationary.erase(id)
+            if not seen.has(id):_stationary.erase(id)
 
 func is_hidden(unit:Node)->bool:
         return float(_stationary.get(unit.get_instance_id(),0.0))>=setup_time

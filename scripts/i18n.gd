@@ -65,6 +65,16 @@ const STRINGS := {
         "alert_storage_full": {"en": "Storage full - build a Warehouse", "ar": "المخازن ممتلئة - ابنِ مستودعاً"},
         "alert_no_room": {"en": "Not enough room for new units (population)", "ar": "لا سكان كافون للوحدات الجديدة"},
         "alert_general_down": {"en": "A general has fallen!", "ar": "سقط أحد الجنرالات!"},
+        # E2 (phase 17): landmark capture alerts
+        "alert_landmark_captured": {"en": "%s captured - its bonus is ours!", "ar": "تم الاستيلاء على %s - المكافأة أصبحت لنا!"},
+        "alert_landmark_lost": {"en": "We lost the %s to the enemy!", "ar": "فقدنا %s لصالح العدو!"},
+        # E9 (phase 20): battle-flow and power-bar alerts
+        "alert_wing_left": {"en": "The LEFT flank is collapsing - %s soldiers just fell there!", "ar": "الجناح الأيسر منهار - سقط %s جندي هناك للتو!"},
+        "alert_wing_right": {"en": "The RIGHT flank is collapsing - %s soldiers just fell there!", "ar": "الجناح الأيمن منهار - سقط %s جندي هناك للتو!"},
+        "alert_wing_center": {"en": "The CENTER is collapsing - %s soldiers just fell there!", "ar": "الوسط منهار - سقط %s جندي هناك للتو!"},
+        "alert_volley_sustaining": {"en": "Volley Focus: sustained fire is pouring into the target area.", "ar": "الرشقة المركزة: نيران مستمرة تتدفق على المنطقة المستهدفة."},
+        "alert_volley_complete": {"en": "Volley Focus complete: the area is cleared of enemies.", "ar": "اكتملت الرشقة المركزة: تمت إزالة الأعداء من المنطقة."},
+        "alert_volley_dissolved": {"en": "Volley Focus dissolved: fewer than 6 soldiers remain.", "ar": "تُركت الرشقة المركزة: بقي أقل من 6 جنود."},
         "alert_rally": {"en": "Rally cry! Nearby troops empowered for %ds", "ar": "صيحة القيادة! تعززت القوات القريبة لمدة %d ثانية"},
         # general leadership (phase 14)
         "alert_general_leads": {"en": "General %s now leads %s!", "ar": "الجنرال %s يقود %s الآن!"},

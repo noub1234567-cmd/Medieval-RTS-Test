@@ -1,10 +1,30 @@
 # Restored baseline: pre-placement-toggle behavior.
 extends Node2D
 
-const GRID := Vector2i(40, 40)
+const LandmarkScript := preload("res://scripts/landmark.gd")
+const GRID := Vector2i(120, 120)
+# E2 (phase 17): the battlefield grew to three times each axis (nine times the
+# area). Every system that places things by grid cell (bases, walls, traps,
+# deposits, formations) keeps its original coordinates - they all stay valid -
+# while the NEW outer ring carries the extra deposits, terrain features and
+# landmarks. Camera, minimap and fog all read GRID dynamically, so they scale
+# on their own.
+const LEGACY_MAP_GRID := Vector2i(40, 40)
 const TILE_W := 64.0
 const TILE_H := 32.0
 const UnitScene := preload("res://scenes/unit.tscn")
+# E1 (phase 18): unit.gd assigns deterministic gameplay identity from a
+# static spawn counter (obstacle-slide parity, scatter angles). The counter
+# must restart with every match, or the second match created in one process
+# runs with shifted identities and silently diverges from the first.
+const UnitGdScript := preload("res://scripts/unit.gd")
+# E9 (phase 20): live battle-flow interface - the army-balance bar and the
+# wing-collapse / volley-status alert layer on top of AlertCenter.
+const PowerBarScript := preload("res://scripts/power_bar.gd")
+const BattleFlowScript := preload("res://scripts/battle_flow_monitor.gd")
+var battle_flow:Variant=null
+var power_bar:Control=null
+var power_bar_clock:=0.0
 const EnemyAIScript := preload("res://scripts/enemy_ai.gd")
 const FogScript := preload("res://scripts/fog_of_war.gd")
 const MinimapScript := preload("res://scripts/minimap.gd")
@@ -314,7 +334,7 @@ var wall_build_batch:Array[Node2D]=[]
 var wall_batch_workers:Array[Node2D]=[]
 var wall_batch_index:=0
 var wall_batch_stall_tracking:Dictionary={}
-var wall_batch_released_until:Dictionary={}
+var wall_batch_released_until:Dictionary={} # sim-time seconds (E1, phase 18)
 var wall_batch_wait_notified:=false
 const WALL_BATCH_STALL_TIMEOUT:=4.0
 var wall_junction_overlays:Array[Node2D]=[]
@@ -328,6 +348,25 @@ var population_cap := 8
 var income_timer := 0.0
 var watchtower_alert_cooldown := 0.0
 var enemy_resources := {"wood": 500, "food": 500, "gold": 500, "stone": 500}
+
+# E3 (phase 18): economy ledger. When economy_audit_active is set (only the
+# delta-audit test flips it on), every resource mutation reports its net flow
+# through these two helpers. The audit identity is exact integer arithmetic:
+# stock_end - stock_start == ledger net for every (team, resource) pair. Any
+# mutation site that skips the ledger breaks the identity and the audit fails,
+# which is exactly how missed sites are meant to be discovered.
+var economy_audit_active := false
+var economy_ledger := {}
+
+func economy_ledger_spend(team_id:int, resource:String, amount:int) -> void:
+        if not economy_audit_active: return
+        var ledger_key := "%d|%s" % [team_id, resource]
+        economy_ledger[ledger_key] = int(economy_ledger.get(ledger_key, 0)) - int(amount)
+
+func economy_ledger_gain(team_id:int, resource:String, amount:int) -> void:
+        if not economy_audit_active: return
+        var ledger_key := "%d|%s" % [team_id, resource]
+        economy_ledger[ledger_key] = int(economy_ledger.get(ledger_key, 0)) + int(amount)
 var enemy_storage_capacity := 4000
 var enemy_worker_training_remaining := 0.0
 var enemy_buildings: Array[Node2D] = []
@@ -375,6 +414,20 @@ var pause_toggle_button: Button
 var game_paused := false
 var enemy_attack_losses := 0
 var tree_positions: Array[Vector2] = []
+# E2 (phase 17): neutral capturable landmarks (Shrines/Ruins) on the expanded
+# battlefield. See scripts/landmark.gd for the capture rules.
+var landmarks: Array = []
+# E8 (phase 19): spatial buckets that keep large battles affordable. The unit
+# bucket is rebuilt every frame (O(n)) so unit-vs-unit steering and the tree
+# collision loop touch only true neighbors instead of scanning every unit and
+# every tree. Neighbor sets are identical to the old full scans; only the
+# summation order changes.
+var unit_bucket:Dictionary={}
+var tree_bucket:Dictionary={}
+var tree_bucket_count:int=-1
+var building_bucket:Dictionary={}
+const SPATIAL_BUCKET_SIZE := 30.0
+const TREE_BUCKET_SIZE := 128.0
 var resource_nodes: Array[Node2D] = []
 var storage_points: Array[Node2D] = []
 var storage_capacity := 4000
@@ -382,6 +435,8 @@ const ResourceNodeScript := preload("res://scripts/resource_node.gd")
 var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "gold": 50}, "Generals Hall": {"wood": 220, "gold": 120, "stone": 100}, "University": {"wood": 250, "gold": 150, "stone": 150}, "Barracks": {"wood": 150, "gold": 80}, "Guard Tower": {"wood": 120, "gold": 60}, "Watchtower": {"wood": 100, "gold": 50}, "Wall": {"wood": 25, "gold": 5}, "Warehouse": {"wood": 180, "gold": 70}, "Lumber Mill": {"wood": 150, "gold": 50}, "Quarry": {"wood": 150, "gold": 50}, "Gold Mine": {"wood": 150, "gold": 50}, "Mill": {"wood": 150, "gold": 50}, "Market": {"wood": 120, "gold": 60}, "Motivation Center": {"wood": 150, "gold": 50}, "Archery Range": {"wood": 160, "gold": 90}, "Stable": {"wood": 180, "gold": 100}, "Siege Workshop": {"wood": 220, "gold": 100, "stone": 100}, "Blacksmith": {"wood": 180, "gold": 100, "stone": 80}, "Healing Center": {"wood": 180, "gold": 100, "stone": 80}, "Keep": {"wood": 300, "stone": 200, "gold": 150}, "Trench": {"wood": 20, "gold": 5}, "Bridge": {"wood": 40, "gold": 10}, "Spike Trap": {"wood": 30, "gold": 15}, "Pit Trap": {"wood": 40, "gold": 10}, "Archer Tower": {"wood": 130, "gold": 70}, "Cannon Tower": {"wood": 200, "gold": 140, "stone": 140}, "Beacon Tower": {"wood": 120, "gold": 60, "stone": 40}}
 
 func _ready() -> void:
+        UnitGdScript.spawn_counter=0
+        battle_flow=BattleFlowScript.new()
         register_general_definitions()
         setup_general_leadership()
         var overlay := OverlayScene.instantiate()
@@ -390,6 +445,7 @@ func _ready() -> void:
         build_terrain()
         add_map_details()
         create_resource_nodes()
+        spawn_landmarks()
         create_player_storage()
         for i in range(8):
                 var u: Node2D = UnitScene.instantiate()
@@ -515,6 +571,34 @@ func add_map_details() -> void:
                 tree.color = Color(0.12,0.32,0.16)
                 tree.z_index = 1
                 add_child(tree)
+        # E2 (phase 17): forest tiles across the expanded map get matching tree
+        # decorations. The roll is deterministic (same cells every run) and the
+        # total is capped so the 120x120 map never grows thousands of polygons.
+        var forest_tree_count:=0
+        for y in range(0,GRID.y,2):
+                for x in range(0,GRID.x,2):
+                        if forest_tree_count>=380:break
+                        if terrain_kind_for_cell(x,y)!="forest":continue
+                        if EnemyAIScript.fnv1a("tree|%d|%d"%[x,y])%100>=40:continue
+                        var forest_tree := Polygon2D.new()
+                        forest_tree.polygon = PackedVector2Array([Vector2(0,-22),Vector2(12,-6),Vector2(8,7),Vector2(0,12),Vector2(-8,7),Vector2(-12,-6)])
+                        forest_tree.position = grid_to_screen(Vector2i(x,y))+Vector2(0,-10)
+                        tree_positions.append(grid_to_screen(Vector2i(x,y)))
+                        forest_tree.color = Color(0.10,0.28,0.13)
+                        forest_tree.z_index = 1
+                        add_child(forest_tree)
+                        forest_tree_count+=1
+        build_tree_index()
+
+# E8 (phase 19): one-time bucket index over the decorative woodland so the
+# unit push-out loop never walks hundreds of trees per soldier per frame.
+func build_tree_index()->void:
+        tree_bucket.clear()
+        tree_bucket_count=tree_positions.size()
+        for tree_pos in tree_positions:
+                var key:=Vector2i(int(floor(tree_pos.x/TREE_BUCKET_SIZE)),int(floor(tree_pos.y/TREE_BUCKET_SIZE)))
+                if not tree_bucket.has(key):tree_bucket[key]=[]
+                tree_bucket[key].append(tree_pos)
 
 func create_player_storage() -> void:
         var depot:=Node2D.new()
@@ -588,7 +672,7 @@ func reduce_resources_to_capacity()->void:
         var removal_per_resource=int(floor(float(excess)/4.0))
         for resource_type in ["wood","food","gold","stone"]:
                 var removed=min(removal_per_resource,int(resources.get(resource_type,0)))
-                resources[resource_type]-=removed
+                resources[resource_type]-=removed;economy_ledger_spend(0,resource_type,int(removed))
 
 func deliver_resource(resource_type:String, quantity:int, team:int=0)->int:
         if team==1:
@@ -597,14 +681,14 @@ func deliver_resource(resource_type:String, quantity:int, team:int=0)->int:
                         enemy_total+=int(amount)
                 var enemy_room:int=maxi(0,enemy_storage_capacity-enemy_total)
                 var enemy_delivered:int=mini(enemy_room,maxi(0,quantity))
-                enemy_resources[resource_type]=int(enemy_resources.get(resource_type,0))+enemy_delivered
+                enemy_resources[resource_type]=int(enemy_resources.get(resource_type,0))+enemy_delivered;economy_ledger_gain(1,resource_type,int(enemy_delivered))
                 return enemy_delivered
         var total_resources:=0
         for amount in resources.values():
                 total_resources+=int(amount)
         var room=max(0,storage_capacity-total_resources)
         var delivered=min(room,max(0,quantity))
-        resources[resource_type]=resources.get(resource_type,0)+delivered
+        resources[resource_type]=resources.get(resource_type,0)+delivered;economy_ledger_gain(0,resource_type,int(delivered))
         update_status()
         return delivered
 
@@ -621,29 +705,127 @@ static func resource_deposits_for_seed(seed_value:int)->Array:
                 {"type":"food","cell":Vector2i(5,20),"amount":5000},{"type":"food","cell":Vector2i(18,31),"amount":5000},{"type":"food","cell":Vector2i(32,7),"amount":5000},
                 {"type":"gold","cell":Vector2i(19,9),"amount":5000},{"type":"gold","cell":Vector2i(7,25),"amount":5000},{"type":"gold","cell":Vector2i(34,33),"amount":5000},
                 {"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(23,5),"amount":5000},{"type":"stone","cell":Vector2i(37,15),"amount":5000}]
-        if seed_value<=0:return classic
+        if seed_value<=0:return classic+expanded_map_deposits()
         var template:=EnemyAIScript.fnv1a(str(seed_value))%4
-        if template==0:return classic
+        if template==0:return classic+expanded_map_deposits()
         if template==1:
                 # Center-rich: the gold and stone move toward the contested middle.
                 return [
                 {"type":"wood","cell":Vector2i(9,14),"amount":5000},{"type":"wood","cell":Vector2i(16,7),"amount":5000},{"type":"wood","cell":Vector2i(35,21),"amount":5000},{"type":"wood","cell":Vector2i(30,30),"amount":5000},
                 {"type":"food","cell":Vector2i(5,20),"amount":5000},{"type":"food","cell":Vector2i(18,31),"amount":5000},{"type":"food","cell":Vector2i(20,20),"amount":5000},
                 {"type":"gold","cell":Vector2i(20,19),"amount":5000},{"type":"gold","cell":Vector2i(19,21),"amount":5000},{"type":"gold","cell":Vector2i(7,25),"amount":5000},
-                {"type":"stone","cell":Vector2i(21,18),"amount":5000},{"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(23,5),"amount":5000}]
+                {"type":"stone","cell":Vector2i(21,18),"amount":5000},{"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(23,5),"amount":5000}]+expanded_map_deposits()
         if template==2:
                 # Edge-poor: fewer far deposits, tighter home fields.
                 return [
                 {"type":"wood","cell":Vector2i(9,14),"amount":5000},{"type":"wood","cell":Vector2i(31,25),"amount":5000},{"type":"wood","cell":Vector2i(16,7),"amount":5000},
                 {"type":"food","cell":Vector2i(5,20),"amount":5000},{"type":"food","cell":Vector2i(34,29),"amount":5000},
                 {"type":"gold","cell":Vector2i(7,25),"amount":5000},{"type":"gold","cell":Vector2i(32,9),"amount":5000},
-                {"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(26,7),"amount":5000}]
+                {"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(26,7),"amount":5000}]+expanded_map_deposits()
         # Shared-line: rich nodes near both bases plus a hard middle bonus.
         return [
                 {"type":"wood","cell":Vector2i(9,14),"amount":5000},{"type":"wood","cell":Vector2i(31,30),"amount":5000},{"type":"wood","cell":Vector2i(21,17),"amount":5000},
                 {"type":"food","cell":Vector2i(5,20),"amount":5000},{"type":"food","cell":Vector2i(34,29),"amount":5000},{"type":"food","cell":Vector2i(20,21),"amount":5000},
                 {"type":"gold","cell":Vector2i(10,23),"amount":5000},{"type":"gold","cell":Vector2i(30,17),"amount":5000},{"type":"gold","cell":Vector2i(20,19),"amount":5000},
-                {"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(25,12),"amount":5000}]
+                {"type":"stone","cell":Vector2i(14,27),"amount":5000},{"type":"stone","cell":Vector2i(25,12),"amount":5000}]+expanded_map_deposits()
+
+# E2 (phase 17): the nine-times-larger battlefield needs an outer economy so
+# expansion is a real strategic choice. Every added deposit is emitted as a
+# mirrored pair through the map's 180-degree point symmetry, so both teams
+# always see identical opportunity regardless of the seed template.
+static func expanded_map_deposits()->Array:
+        var half:Array=[
+                {"type":"wood","cell":Vector2i(55,25),"amount":6000},
+                {"type":"wood","cell":Vector2i(80,14),"amount":6000},
+                {"type":"wood","cell":Vector2i(105,40),"amount":6000},
+                {"type":"wood","cell":Vector2i(30,50),"amount":6000},
+                {"type":"food","cell":Vector2i(60,60),"amount":6000},
+                {"type":"food","cell":Vector2i(45,45),"amount":5000},
+                {"type":"gold","cell":Vector2i(70,50),"amount":6000},
+                {"type":"gold","cell":Vector2i(95,25),"amount":6000},
+                {"type":"stone","cell":Vector2i(50,80),"amount":6000},
+                {"type":"stone","cell":Vector2i(85,90),"amount":6000},
+        ]
+        var result:Array=[]
+        for deposit in half:
+                result.append(deposit)
+                var cell:Vector2i=deposit["cell"]
+                result.append({"type":deposit["type"],"cell":Vector2i(GRID.x-1-cell.x,GRID.y-1-cell.y),"amount":deposit["amount"]})
+        return result
+
+# E2 (phase 17): neutral capturable landmarks. Every layout entry is a
+# mirrored pair, so capture opportunities are identical for both teams. The
+# two Shrines grant +8% attack damage each while held; the four Ruins trickle
+# 1 gold every 6 seconds to their owner. All buffs flow through game-level
+# hooks (landmark_damage_multiplier / on_landmark_trickle) so they stay
+# deterministic and audit-friendly.
+const LANDMARK_LAYOUT:=[
+        {"kind":"Shrine","cell":Vector2i(45,75)},
+        {"kind":"Shrine","cell":Vector2i(74,44)},
+        {"kind":"Ruin","cell":Vector2i(60,15)},
+        {"kind":"Ruin","cell":Vector2i(59,104)},
+        {"kind":"Ruin","cell":Vector2i(15,60)},
+        {"kind":"Ruin","cell":Vector2i(104,59)},
+]
+
+func spawn_landmarks()->void:
+        for landmark in landmarks:
+                if is_instance_valid(landmark):landmark.queue_free()
+        landmarks.clear()
+        for entry in LANDMARK_LAYOUT:
+                var node:Node2D=Node2D.new()
+                node.set_script(LandmarkScript)
+                add_child(node)
+                node.call("setup",str(entry["kind"]),-1)
+                node.position=grid_to_screen(entry["cell"])
+                node.z_index=2
+                landmarks.append(node)
+
+func process_landmarks(delta:float)->void:
+        for landmark in landmarks:
+                if not is_instance_valid(landmark):continue
+                landmark.call("step_capture",delta,units,self)
+                landmark.call("step_trickle",delta,self)
+
+# Ownership flip callback from landmark.gd. Records the event, alerts the
+# player, and releases every courier whose capture mission just ended.
+func on_landmark_captured(landmark:Node2D,previous_team:int)->void:
+        var kind:String=str(landmark.get("landmark_kind"))
+        var team_id:int=int(landmark.get("team"))
+        decision_log.append({"t":snappedf(sim_time,0.1),"type":"landmark_captured","landmark":kind,"team":team_id,"previous":previous_team})
+        if team_id==0:
+                alert_center.push(I18NScript.tf("alert_landmark_captured",[kind]),landmark.position,Color(0.45,0.75,1.0),"landmark_%d"%landmark.get_instance_id(),10.0,sim_time)
+        elif previous_team==0:
+                alert_center.push(I18NScript.tf("alert_landmark_lost",[kind]),landmark.position,Color(1.0,0.5,0.35),"landmark_%d"%landmark.get_instance_id(),10.0,sim_time)
+        for unit in units:
+                if is_instance_valid(unit) and unit.get("landmark_capture_target")==landmark:
+                        unit.set("landmark_capture_target",null)
+
+# Ruin trickle: 1 gold every 6 seconds to the owning team.
+func on_landmark_trickle(landmark:Node2D)->void:
+        # E9 balance rule - one banner per monument class: only the FIRST Ruin
+        # a team holds trickles gold, so sweeping all four ruins cannot become
+        # an economy snowball (seed-1337 soak diagnosis).
+        var team_id:int=int(landmark.get("team"))
+        if team_id<0:return
+        for other in landmarks:
+                if is_instance_valid(other) and int(other.get("team"))==team_id and str(other.get("landmark_kind"))=="Ruin":
+                        if other.get_instance_id()!=landmark.get_instance_id():
+                                return
+        if team_id==0:
+                resources["gold"]=int(resources["gold"])+1;economy_ledger_gain(0,"gold",1)
+        elif team_id==1:
+                enemy_resources["gold"]=int(enemy_resources["gold"])+1;economy_ledger_gain(1,"gold",1)
+
+func landmark_damage_multiplier(team_id:int)->float:
+        # E9 balance rule - one banner per monument class: a team holding two
+        # Shrines still gains a single +8%, mirroring the Ruin trickle cap.
+        var multiplier:=1.0
+        for landmark in landmarks:
+                if is_instance_valid(landmark) and int(landmark.get("team"))==team_id and str(landmark.get("landmark_kind"))=="Shrine":
+                        multiplier*=1.08
+                        break
+        return multiplier
 
 func spawn_resource_nodes(deposits:Array) -> void:
         for node in resource_nodes:
@@ -659,10 +841,83 @@ func spawn_resource_nodes(deposits:Array) -> void:
                 resource_nodes.append(node)
 
 func tile_color(x:int,y:int) -> Color:
+        # E2 (phase 17): tile tinting follows the interactive terrain kinds -
+        # forest reads darker, mud reads brown, high ground reads rocky while
+        # plain grass keeps the original palette untouched.
+        var kind:=terrain_kind_for_cell(x,y)
         var v := float((x*17+y*31)%11)/100.0
+        if kind=="forest":return Color(0.13+v*0.5,0.30+v,0.16+v*0.5)
+        if kind=="mud":return Color(0.36+v*0.4,0.30+v*0.4,0.20+v*0.3)
+        if kind=="high_ground":return Color(0.42+v*0.3,0.44+v*0.3,0.38+v*0.3)
         if (x+y)%9==0:
                 return Color(0.28+v,0.39+v,0.2+v*0.5)
         return Color(0.23+v,0.42+v,0.22+v*0.5)
+
+# E2 (phase 17): interactive terrain. The battlefield is divided into 6x6
+# blocks; each block rolls one local flavor (forest / high ground / mud /
+# grass) from a stable FNV hash, and each tile inside rolls membership in that
+# flavor. Two guarantees are baked into the math:
+# 1. Determinism - the same (x,y) always resolves to the same kind on every
+#    machine and in every match, so replays and fingerprints stay stable.
+# 2. Fairness - kinds are computed once through the map's 180-degree point
+#    symmetry, so both teams always see mirrored terrain.
+const TERRAIN_BLOCK_SIZE := 6
+const TERRAIN_MUD_SPEED_FACTOR := 0.6
+const HOME_SAFE_CELLS := [Vector2i(11,11),Vector2i(28,28)]
+const HOME_SAFE_RADIUS := 9
+
+# E8 (phase 19): memoized terrain kinds. The map layout is static for the
+# whole process, so every (x,y) resolves exactly once; hot loops (steering,
+# acquisition, concealment) hit this dictionary instead of re-hashing.
+static var terrain_kind_cache:Dictionary={}
+
+static func terrain_kind_for_cell(x:int,y:int)->String:
+        var cache_key:=Vector2i(x,y)
+        if terrain_kind_cache.has(cache_key):return str(terrain_kind_cache[cache_key])
+        var grid_size:Vector2i=GRID
+        var mirror_x:int=grid_size.x-1-x
+        var mirror_y:int=grid_size.y-1-y
+        # Canonical half: compute the kind once and let the mirrored tile
+        # inherit it, so both bases fight over identical ground. (Vector2i has
+        # no < / > operators in Godot 4, so the lexicographic test is manual.)
+        if x>mirror_x or (x==mirror_x and y>mirror_y):
+                x=mirror_x
+                y=mirror_y
+        # E2 fix (phase 17, hardened in 19): the entire legacy 40x40 battlefield
+        # and its point-symmetric mirror stay plain grass. Every legacy test
+        # trajectory, wall/trap placement and formation drill plays out there,
+        # so the interactive terrain lives exclusively in the NEW outer ring -
+        # exactly where the expanded deposits and landmarks already are.
+        if x<LEGACY_MAP_GRID.x and y<LEGACY_MAP_GRID.y:return "grass"
+        var grid_size_mirror:Vector2i=GRID
+        if x>=grid_size_mirror.x-LEGACY_MAP_GRID.x and y>=grid_size_mirror.y-LEGACY_MAP_GRID.y:return "grass"
+        var block_roll:int=EnemyAIScript.fnv1a("%d|%d"%[int(x/TERRAIN_BLOCK_SIZE),int(y/TERRAIN_BLOCK_SIZE)])%100
+        var tile_roll:int=EnemyAIScript.fnv1a("%d,%d"%[x,y])%100
+        if block_roll<40:
+                var forest_kind:String="forest" if tile_roll<70 else "grass"
+                terrain_kind_cache[cache_key]=forest_kind
+                return forest_kind
+        if block_roll<65:
+                var high_kind:String="high_ground" if tile_roll<60 else "grass"
+                terrain_kind_cache[cache_key]=high_kind
+                return high_kind
+        if block_roll<80:
+                var mud_kind:String="mud" if tile_roll<50 else "grass"
+                terrain_kind_cache[cache_key]=mud_kind
+                return mud_kind
+        terrain_kind_cache[cache_key]="grass"
+        return "grass"
+
+func terrain_kind_at_pos(world_pos:Vector2)->String:
+        # Exact inverse of grid_to_screen: px=(cx-cy)*TILE_W/2, py=(cx+cy)*TILE_H/2.
+        var cx:float=world_pos.x/TILE_W+world_pos.y/TILE_H
+        var cy:float=world_pos.y/TILE_H-world_pos.x/TILE_W
+        var cell:=Vector2i(int(floor(cx)),int(floor(cy)))
+        if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return "grass"
+        return terrain_kind_for_cell(cell.x,cell.y)
+
+func terrain_speed_factor_at(world_pos:Vector2)->float:
+        return TERRAIN_MUD_SPEED_FACTOR if terrain_kind_at_pos(world_pos)=="mud" else 1.0
 
 func grid_to_screen(cell:Vector2i) -> Vector2:
         return Vector2((cell.x-cell.y)*TILE_W/2,(cell.x+cell.y)*TILE_H/2)
@@ -1305,6 +1560,7 @@ func process_pending_volley_focus(delta:float)->void:
                         # still be released when the formation ends.
                         pending_volley_focus["roster"]=(pending_volley_focus["participants"] as Array).duplicate()
                         if is_instance_valid(help_label):help_label.text="Volley Focus: sustaining fire until the area is cleared."
+                        alert_center.push(I18NScript.t("alert_volley_sustaining"),volley_focus_center,Color(1.0,0.86,0.25),"volley_sustain",12.0,sim_time)
                 return
         if str(pending_volley_focus.get("phase","moving"))=="sustained":
                 process_sustained_volley_focus(delta)
@@ -1470,6 +1726,14 @@ func finish_volley_focus(message:String="")->void:
         # Release every soldier that ever joined the formation, including
         # participants pruned as dead during sustained fire.
         var release_list:Array=pending_volley_focus.get("roster",pending_volley_focus.get("participants",[]))
+        # E9 (phase 20): the outcome becomes a live alert, not just a log line.
+        var alive_count:int=0
+        for unit in release_list:
+                if is_instance_valid(unit) and unit.health>0:alive_count+=1
+        if alive_count>0 and alive_count<VOLLEY_FOCUS_MIN_UNITS:
+                alert_center.push(I18NScript.t("alert_volley_dissolved"),Vector2.ZERO,Color(1.0,0.5,0.35),"volley_dissolved",12.0,sim_time)
+        elif not pending_volley_focus.is_empty():
+                alert_center.push(I18NScript.t("alert_volley_complete"),Vector2.ZERO,Color(0.5,1.0,0.6),"volley_complete",12.0,sim_time)
         for unit in release_list:
                 if is_instance_valid(unit):
                         unit.volley_focus_managed=false
@@ -1883,7 +2147,7 @@ func process_enemy_tactics(delta:float)->void:
         # leading Ambush Cover sets up 2s faster).
         var enemy_ambush_detector:Variant=enemy_detector("ambush",AmbushCoverScript)
         enemy_ambush_detector.setup_time=general_leadership.ambush_setup_time(1,AmbushCoverScript.SETUP_TIME)
-        enemy_ambush_detector.update(units,tree_positions,delta)
+        enemy_ambush_detector.update(units,tree_positions,delta,tree_bucket)
         # Siege breach detection tracks per-frame attackers, so it runs every frame.
         var breach=enemy_detector("breach",BreachStormScript)
         for breach_event in breach.update(buildings,units,delta):
@@ -2474,6 +2738,8 @@ func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
         # the general's troop types, rally cry window. All team-aware, and all
         # zero for matches without recruited generals (tests untouched).
         multiplier*=general_damage_multiplier(attacker)
+        # E2 (phase 17): Shrines held by the attacker's team add +8% each.
+        multiplier*=landmark_damage_multiplier(int(attacker.get("team")))
         # Phase 14: general leadership - the leading general's attack-time
         # general_bonus (flank/rear, armor piercing, vs unarmored, vs cavalry)
         # applies through one central, team-aware query.
@@ -3194,6 +3460,18 @@ func create_hud() -> void:
         hud=CanvasLayer.new()
         hud.process_mode=Node.PROCESS_MODE_ALWAYS
         add_child(hud)
+        # E9 (phase 20): the live army-balance bar sits top-center above the
+        # toast stack, refreshed every 0.5 simulated seconds by _process.
+        power_bar=PowerBarScript.new()
+        power_bar.name="PowerBar"
+        power_bar.setup()
+        power_bar.anchor_left=0.5
+        power_bar.anchor_right=0.5
+        power_bar.offset_left=-170.0
+        power_bar.offset_right=170.0
+        power_bar.offset_top=6.0
+        power_bar.offset_bottom=42.0
+        hud.add_child(power_bar)
         var panel:=PanelContainer.new()
         panel.position=Vector2(8,8)
         panel.add_theme_stylebox_override("panel",make_panel_style())
@@ -3651,7 +3929,7 @@ func start_worker_training()->void:
                 help_label.text="Town Center unavailable"
                 return
         worker_training_center=tc
-        resources.food-=50
+        resources.food-=50;economy_ledger_spend(0,"food",50)
         worker_training_remaining=WORKER_TRAINING_TIME
         if is_instance_valid(recruit_worker_button):
                 recruit_worker_button.disabled=true
@@ -3736,8 +4014,8 @@ func purchase_enemy_blacksmith_upgrade(key:String)->bool:
         var current_tier:int=int(enemy_blacksmith_upgrades.get(key,0))
         if smith_level<1 or current_tier>=2 or (current_tier==1 and smith_level<2):return false
         if int(enemy_resources.get("gold",0))<100 or int(enemy_resources.get("stone",0))<80:return false
-        enemy_resources["gold"]=int(enemy_resources["gold"])-100
-        enemy_resources["stone"]=int(enemy_resources["stone"])-80
+        enemy_resources["gold"]=int(enemy_resources["gold"])-100;economy_ledger_spend(1,"gold",100)
+        enemy_resources["stone"]=int(enemy_resources["stone"])-80;economy_ledger_spend(1,"stone",80)
         enemy_blacksmith_upgrades[key]=current_tier+1
         var group:String=key.trim_suffix("_attack").trim_suffix("_defense")
         for unit in units:
@@ -3763,8 +4041,8 @@ func activate_blacksmith_upgrade(key:String)->void:
         if resources.gold<cost_gold or resources.stone<cost_stone:
                 help_label.text="Upgrade requires 100 gold and 80 stone"
                 return
-        resources.gold-=cost_gold
-        resources.stone-=cost_stone
+        resources.gold-=cost_gold;economy_ledger_spend(0,"gold",cost_gold)
+        resources.stone-=cost_stone;economy_ledger_spend(0,"stone",cost_stone)
         blacksmith_upgrades[key]=current_tier+1
         var group=key.trim_suffix("_attack").trim_suffix("_defense")
         for unit in units:
@@ -3865,8 +4143,8 @@ func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_
         if resources.food<data.food_cost or resources.gold<data.gold_cost:
                 help_label.text="%s costs %d food and %d gold" % [label,data.food_cost,data.gold_cost]
                 return
-        resources.food-=data.food_cost
-        resources.gold-=data.gold_cost
+        resources.food-=data.food_cost;economy_ledger_spend(0,"food",int(data.food_cost))
+        resources.gold-=data.gold_cost;economy_ledger_spend(0,"gold",int(data.gold_cost))
         population+=data.population_cost
         var unit:Node2D=UnitScene.instantiate()
         add_child(unit)
@@ -4035,8 +4313,8 @@ func recruit_medic(center:Node2D)->void:
         if resources.food<MEDIC_DATA.food_cost or resources.gold<MEDIC_DATA.gold_cost:
                 help_label.text="Medic costs %d food and %d gold" % [MEDIC_DATA.food_cost,MEDIC_DATA.gold_cost]
                 return
-        resources.food-=MEDIC_DATA.food_cost
-        resources.gold-=MEDIC_DATA.gold_cost
+        resources.food-=MEDIC_DATA.food_cost;economy_ledger_spend(0,"food",int(MEDIC_DATA.food_cost))
+        resources.gold-=MEDIC_DATA.gold_cost;economy_ledger_spend(0,"gold",int(MEDIC_DATA.gold_cost))
         population+=MEDIC_DATA.population_cost
         var medic:Node2D=UnitScene.instantiate()
         add_child(medic)
@@ -4060,8 +4338,8 @@ func recruit_soldier() -> void:
         if resources.food<data.food_cost or resources.gold<data.gold_cost:
                 help_label.text="Recruitment costs %d food and %d gold" % [data.food_cost,data.gold_cost]
                 return
-        resources.food-=data.food_cost
-        resources.gold-=data.gold_cost
+        resources.food-=data.food_cost;economy_ledger_spend(0,"food",int(data.food_cost))
+        resources.gold-=data.gold_cost;economy_ledger_spend(0,"gold",int(data.gold_cost))
         population+=1
         var soldier:Node2D=UnitScene.instantiate()
         add_child(soldier)
@@ -4085,8 +4363,8 @@ func recruit_archer() -> void:
         if resources.food<ARCHER_DATA.food_cost or resources.gold<ARCHER_DATA.gold_cost:
                 help_label.text="Archer costs %d food and %d gold" % [ARCHER_DATA.food_cost,ARCHER_DATA.gold_cost]
                 return
-        resources.food-=ARCHER_DATA.food_cost
-        resources.gold-=ARCHER_DATA.gold_cost
+        resources.food-=ARCHER_DATA.food_cost;economy_ledger_spend(0,"food",int(ARCHER_DATA.food_cost))
+        resources.gold-=ARCHER_DATA.gold_cost;economy_ledger_spend(0,"gold",int(ARCHER_DATA.gold_cost))
         population+=ARCHER_DATA.population_cost
         var archer:Node2D=UnitScene.instantiate()
         add_child(archer)
@@ -4110,8 +4388,8 @@ func recruit_cavalry() -> void:
         if resources.food<CAVALRY_DATA.food_cost or resources.gold<CAVALRY_DATA.gold_cost:
                 help_label.text="Cavalry costs %d food and %d gold" % [CAVALRY_DATA.food_cost,CAVALRY_DATA.gold_cost]
                 return
-        resources.food-=CAVALRY_DATA.food_cost
-        resources.gold-=CAVALRY_DATA.gold_cost
+        resources.food-=CAVALRY_DATA.food_cost;economy_ledger_spend(0,"food",int(CAVALRY_DATA.food_cost))
+        resources.gold-=CAVALRY_DATA.gold_cost;economy_ledger_spend(0,"gold",int(CAVALRY_DATA.gold_cost))
         population+=CAVALRY_DATA.population_cost
         var cavalry:Node2D=UnitScene.instantiate()
         add_child(cavalry)
@@ -4141,8 +4419,8 @@ func recruit_heavy_infantry() -> void:
         if resources.food<HEAVY_INFANTRY_DATA.food_cost or resources.gold<HEAVY_INFANTRY_DATA.gold_cost:
                 help_label.text="Heavy Infantry costs %d food and %d gold" % [HEAVY_INFANTRY_DATA.food_cost,HEAVY_INFANTRY_DATA.gold_cost]
                 return
-        resources.food-=HEAVY_INFANTRY_DATA.food_cost
-        resources.gold-=HEAVY_INFANTRY_DATA.gold_cost
+        resources.food-=HEAVY_INFANTRY_DATA.food_cost;economy_ledger_spend(0,"food",int(HEAVY_INFANTRY_DATA.food_cost))
+        resources.gold-=HEAVY_INFANTRY_DATA.gold_cost;economy_ledger_spend(0,"gold",int(HEAVY_INFANTRY_DATA.gold_cost))
         population+=HEAVY_INFANTRY_DATA.population_cost
         var heavy_infantry:Node2D=UnitScene.instantiate()
         add_child(heavy_infantry)
@@ -4175,9 +4453,9 @@ func recruit_siege_unit(data:Resource,wood_cost:int,gold_cost:int,stone_cost:int
         if int(resources.get("wood",0))<wood_cost or int(resources.get("gold",0))<gold_cost or int(resources.get("stone",0))<stone_cost:
                 help_label.text="%s costs %d Wood, %d Gold and %d Stone" % [unit_name,wood_cost,gold_cost,stone_cost]
                 return
-        resources.wood-=wood_cost
-        resources.gold-=gold_cost
-        resources.stone-=stone_cost
+        resources.wood-=wood_cost;economy_ledger_spend(0,"wood",wood_cost)
+        resources.gold-=gold_cost;economy_ledger_spend(0,"gold",gold_cost)
+        resources.stone-=stone_cost;economy_ledger_spend(0,"stone",stone_cost)
         population+=data.population_cost
         var siege_unit:Node2D=UnitScene.instantiate()
         add_child(siege_unit)
@@ -4670,7 +4948,7 @@ func confirm_wall_preview()->void:
                         return
         # Deduct only after all positions and the full cost pass validation.
         for key in total_cost:
-                resources[key]-=int(total_cost[key])
+                resources[key]-=int(total_cost[key]);economy_ledger_spend(0,key,int(total_cost[key]))
         wall_build_batch.clear()
         wall_batch_workers.clear()
         wall_batch_index=0
@@ -4681,7 +4959,7 @@ func confirm_wall_preview()->void:
                 var site:=create_wall_construction_site(pos,angle)
                 if site==null:
                         # Defensive rollback if creation unexpectedly fails.
-                        for key in total_cost:resources[key]+=int(total_cost[key])
+                        for key in total_cost:resources[key]+=int(total_cost[key]);economy_ledger_gain(0,key,int(total_cost[key]))
                         for created in wall_build_batch:
                                 if is_instance_valid(created):
                                         construction_sites.erase(created);buildings.erase(created);created.queue_free()
@@ -4859,11 +5137,16 @@ func assign_wall_batch_worker()->void:
         if not wall_batch_workers.is_empty():return
         var nearest:Node2D=null
         var best_distance:=INF
-        var now_ms:=Time.get_ticks_msec()
+        # E1 (phase 18): the stall-release window used to read the wall clock
+        # (Time.get_ticks_msec), which leaked real-time pacing into gameplay:
+        # two runs of the same seed could release stalled wall workers at
+        # different moments, so the same battle diverged. The window is now
+        # measured in simulation seconds like every other gameplay timer.
+        var now_sim:=sim_time
         for unit in units:
                 if is_worker_idle(unit):
                         # A worker released for stalling is skipped for a while so it is not re-picked at once.
-                        if int(wall_batch_released_until.get(unit,0))>now_ms:continue
+                        if float(wall_batch_released_until.get(unit,0.0))>now_sim:continue
                         var distance:=unit.position.distance_to(wall_build_batch[wall_batch_index].position)
                         if distance<best_distance:
                                 best_distance=distance;nearest=unit
@@ -4889,7 +5172,7 @@ func release_stalled_wall_batch_worker(worker:Node2D)->void:
                 worker.stuck_replans=0
         wall_batch_workers.erase(worker)
         wall_batch_stall_tracking.erase(worker)
-        wall_batch_released_until[worker]=Time.get_ticks_msec()+10000
+        wall_batch_released_until[worker]=sim_time+10.0
 
 func prune_wall_batch()->void:
         # Drop segments that no longer exist (e.g. destroyed in combat) and keep the index consistent.
@@ -5023,7 +5306,7 @@ func place_building(pos:Vector2) -> void:
                 help_label.text="Invalid placement: red preview cannot be placed"
                 return
         var cost:Dictionary=building_cost[pending_building]
-        for key in cost: resources[key]-=cost[key]
+        for key in cost: resources[key]-=cost[key];economy_ledger_spend(0,key,int(cost[key]))
         var structure:=create_team_building(pending_building,pos,0,false)
         buildings.append(structure)
         construction_sites.append(structure)
@@ -5076,7 +5359,7 @@ func cancel_selected_construction()->void:
                 return
         var cost:Dictionary=building_cost.get(site.building_type,{})
         for key in cost:
-                resources[key]+=int(floor(float(cost[key])*0.6))
+                resources[key]+=int(floor(float(cost[key])*0.6));economy_ledger_gain(0,key,int(floor(float(cost[key])*0.6)))
         # If this is a wall-batch segment, remove it from the queue before
         # releasing builders so the batch index never points at a cancelled site.
         var cancelled_wall_batch_index:=-1
@@ -5123,7 +5406,7 @@ func demolish_selected_building()->void:
                 return
         var cost:Dictionary=building_cost.get(structure.building_type,{})
         for key in cost:
-                resources[key]+=int(floor(float(cost[key])*0.15))
+                resources[key]+=int(floor(float(cost[key])*0.15));economy_ledger_gain(0,key,int(floor(float(cost[key])*0.15)))
         if structure.building_type=="Motivation Center":
                 stop_motivation_effect()
         elif structure.building_type=="Warehouse":
@@ -5169,6 +5452,9 @@ func assign_builder_to_site(site:Node2D)->void:
 
 func player_unit_died(unit:Node2D)->void:
         stat_losses+=1
+        # E9 (phase 20): position-stamped death events feed the battle-flow
+        # monitor's collapsing-wing detection.
+        if unit!=null:decision_log.append({"t":snappedf(sim_time,0.1),"type":"unit_death","team":int(unit.team),"x":unit.position.x,"y":unit.position.y})
         if unit!=null and unit.team==0:
                 population=max(0,population-int(unit.population_cost))
                 if unit.is_general and unit.general_data!=null:
@@ -5178,6 +5464,7 @@ func player_unit_died(unit:Node2D)->void:
 
 func enemy_unit_died(unit:Node2D)->void:
         stat_enemy_losses+=1
+        if unit!=null:decision_log.append({"t":snappedf(sim_time,0.1),"type":"unit_death","team":int(unit.team),"x":unit.position.x,"y":unit.position.y})
         if unit!=null and unit.team==1:
                 enemy_population=max(0,enemy_population-maxi(1,unit.population_cost))
                 if unit.is_general and unit.general_data!=null:
@@ -5212,12 +5499,12 @@ func upgrade_enemy_building(structure:Node2D)->bool:
                                 nearest=d
                                 worker=w
         if worker==null:return false
-        for key in cost:enemy_resources[key]=int(enemy_resources[key])-int(cost[key])
+        for key in cost:enemy_resources[key]=int(enemy_resources[key])-int(cost[key]);economy_ledger_spend(1,key,int(cost[key]))
         if structure.building_type=="Town Center":structure.begin_upgrade()
         else:structure.begin_building_upgrade()
         if not worker.upgrade_target(structure):
                 structure.cancel_upgrade()
-                for key in cost:enemy_resources[key]=int(enemy_resources[key])+int(cost[key])
+                for key in cost:enemy_resources[key]=int(enemy_resources[key])+int(cost[key]);economy_ledger_gain(1,key,int(cost[key]))
                 return false
         return true
 
@@ -5241,7 +5528,7 @@ func enemy_start_worker_training()->bool:
                         center=b
                         break
         if center==null:return false
-        enemy_resources["food"]=int(enemy_resources["food"])-50
+        enemy_resources["food"]=int(enemy_resources["food"])-50;economy_ledger_spend(1,"food",50)
         enemy_worker_training_remaining=WORKER_TRAINING_TIME
         return true
 
@@ -5253,7 +5540,7 @@ func enemy_complete_worker_training()->void:
                         center=b
                         break
         if center==null:
-                enemy_resources["food"]=int(enemy_resources["food"])+50
+                enemy_resources["food"]=int(enemy_resources["food"])+50;economy_ledger_gain(1,"food",50)
                 return
         var worker:Node2D=UnitScene.instantiate()
         add_child(worker)
@@ -5291,7 +5578,7 @@ func upgrade_selected_town_center()->void:
                 if resources.get(key,0)<cost[key]:
                         help_label.text="Town Center upgrade requires 200 wood, 150 gold and 100 stone"
                         return
-        for key in cost:resources[key]-=cost[key]
+        for key in cost:resources[key]-=cost[key];economy_ledger_spend(0,key,int(cost[key]))
         var builder:Node2D=null
         var nearest=INF
         for worker in units:
@@ -5299,13 +5586,13 @@ func upgrade_selected_town_center()->void:
                         var d=worker.position.distance_to(tc.position)
                         if d<nearest:nearest=d;builder=worker
         if builder==null:
-                for key in cost:resources[key]+=cost[key]
+                for key in cost:resources[key]+=cost[key];economy_ledger_gain(0,key,int(cost[key]))
                 help_label.text="No available worker to upgrade Town Center"
                 return
         tc.begin_upgrade()
         if not builder.upgrade_target(tc):
                 tc.cancel_upgrade()
-                for key in cost:resources[key]+=cost[key]
+                for key in cost:resources[key]+=cost[key];economy_ledger_gain(0,key,int(cost[key]))
                 help_label.text="Could not assign a worker; upgrade cancelled and resources refunded"
                 update_status()
                 return
@@ -5347,11 +5634,11 @@ func upgrade_selected_building()->void:
         if worker==null:
                 help_label.text="No available worker to upgrade this building"
                 return
-        for key in cost:resources[key]-=cost[key]
+        for key in cost:resources[key]-=cost[key];economy_ledger_spend(0,key,int(cost[key]))
         b.begin_building_upgrade()
         if not worker.upgrade_target(b):
                 b.cancel_upgrade()
-                for key in cost:resources[key]+=cost[key]
+                for key in cost:resources[key]+=cost[key];economy_ledger_gain(0,key,int(cost[key]))
                 help_label.text="Could not assign a worker; upgrade cancelled and resources refunded"
                 update_status()
                 return
@@ -5384,11 +5671,11 @@ func fortify_selected_keep(b:Node2D)->void:
         if worker==null:
                 help_label.text="No available worker to fortify the Keep"
                 return
-        for key in cost:resources[key]-=cost[key]
+        for key in cost:resources[key]-=cost[key];economy_ledger_spend(0,key,int(cost[key]))
         b.begin_keep_fortification()
         if not worker.upgrade_target(b):
                 b.cancel_upgrade()
-                for key in cost:resources[key]+=cost[key]
+                for key in cost:resources[key]+=cost[key];economy_ledger_gain(0,key,int(cost[key]))
                 help_label.text="Could not assign a worker; fortification cancelled and resources refunded"
                 update_status()
                 return
@@ -5450,7 +5737,7 @@ func install_wall_attachment(wall:Node2D,kind:String)->void:
                 if resources.get(key,0)<int(cost[key]):
                         help_label.text="Not enough resources for %s" % wall.WALL_ATTACHMENTS[kind]["label"]
                         return
-        for key in cost:resources[key]-=int(cost[key])
+        for key in cost:resources[key]-=int(cost[key]);economy_ledger_spend(0,key,int(cost[key]))
         wall.set_wall_attachment(kind)
         help_label.text="%s installed" % wall.WALL_ATTACHMENTS[kind]["label"]
         update_status()
@@ -5574,6 +5861,22 @@ func toggle_enemy()->void:
         update_status()
         help_label.text="Enemy activity disabled for testing" if not enemy_enabled else "Enemy activity enabled"
 
+# E9 (phase 20): strength = living soldiers' max health plus living
+# buildings' current health. Cheap O(n) sums, run at 2 Hz.
+func update_power_bar()->void:
+        if power_bar==null or not is_instance_valid(power_bar):return
+        var strength0:=0.0
+        var strength1:=0.0
+        for unit in units:
+                if not is_instance_valid(unit) or unit.health<=0:continue
+                if unit.team==0:strength0+=float(unit.max_health)
+                else:strength1+=float(unit.max_health)
+        for building in buildings:
+                if is_instance_valid(building) and building.health>0:strength0+=float(building.health)/2.0
+        for building in enemy_buildings:
+                if is_instance_valid(building) and building.health>0:strength1+=float(building.health)/2.0
+        power_bar.call("update_strengths",strength0,strength1)
+
 func update_status() -> void:
         if status_label:
                 status_label.text="Wood: %d  Food: %d  Gold: %d  Stone: %d\nPopulation: %d/%d  Selected: %d  Enemies: %d\nBuildings: %d  Enemy base: %d  Storage: %d" % [resources.wood,resources.food,resources.gold,resources.stone,population,population_cap,selected.size(),enemy_count(),buildings.size(),enemy_buildings.size(),storage_capacity]
@@ -5586,6 +5889,12 @@ func _process(delta:float) -> void:
         audio.sim_time=sim_time
         refresh_frame_caches()
         process_daynight(delta)
+        process_landmarks(delta)
+        if battle_flow!=null:battle_flow.call("step",self,delta)
+        power_bar_clock-=delta
+        if power_bar_clock<=0.0:
+                power_bar_clock=0.5
+                update_power_bar()
         alert_center.process(sim_time)
         process_rally_cooldowns(delta)
         update_tactic_button_progress()
@@ -5607,7 +5916,7 @@ func _process(delta:float) -> void:
         process_citadel_bastion(delta)
         # Phase 14: the player-side ambush setup window follows leadership too.
         ambush_cover.setup_time=general_leadership.ambush_setup_time(0,AmbushCoverScript.SETUP_TIME)
-        ambush_cover.update(units,tree_positions,delta)
+        ambush_cover.update(units,tree_positions,delta,tree_bucket)
         process_ambush_cover(delta)
         process_bait_flank(delta)
         process_vanguard_hold(delta)
@@ -6273,8 +6582,8 @@ func activate_motivation_effect()->void:
                 if is_instance_valid(motivation_status_label):
                         motivation_status_label.text="Not enough resources: need %d Gold and %d Food." % [cost_gold,cost_food]
                 return
-        resources["gold"]=int(resources["gold"])-cost_gold
-        resources["food"]=int(resources["food"])-cost_food
+        resources["gold"]=int(resources["gold"])-cost_gold;economy_ledger_spend(0,"gold",cost_gold)
+        resources["food"]=int(resources["food"])-cost_food;economy_ledger_spend(0,"food",cost_food)
         motivation_time_remaining=MOTIVATION_DURATION_L2 if center.building_upgrade_level>=2 else MOTIVATION_DURATION_L1
         motivation_production_multiplier=1.25 if center.building_upgrade_level>=2 else 1.15
         update_status()
@@ -6355,8 +6664,8 @@ func pay_healing_cost(unit:Node2D,center:Node2D)->bool:
         if int(resources.get("food",0))<food_cost or int(resources.get("gold",0))<gold_cost:
                 help_label.text="Not enough resources to treat soldier: %d Food and %d Gold required." % [food_cost,gold_cost]
                 return false
-        resources["food"]-=food_cost
-        resources["gold"]-=gold_cost
+        resources["food"]-=food_cost;economy_ledger_spend(0,"food",food_cost)
+        resources["gold"]-=gold_cost;economy_ledger_spend(0,"gold",gold_cost)
         update_status()
         return true
 
@@ -6935,8 +7244,8 @@ func execute_market_exchange()->void:
         if total-amount+received>storage_capacity:
                 market_preview_label.text="Storage limit would be exceeded."
                 return
-        resources[sell_type]-=amount
-        resources[buy_type]+=received
+        resources[sell_type]-=amount;economy_ledger_spend(0,sell_type,amount)
+        resources[buy_type]+=received;economy_ledger_gain(0,buy_type,received)
         update_status()
         update_market_preview(0)
         market_preview_label.text="Exchange successful: %d %s for %d %s." % [amount,sell_type.capitalize(),received,buy_type.capitalize()]
@@ -6983,12 +7292,27 @@ func refresh_frame_caches()->void:
         frame_living_enemies=[]
         frame_generals_team0=[]
         frame_generals_team1=[]
+        unit_bucket.clear()
         for unit in units:
                 if not is_instance_valid(unit) or unit.health<=0:continue
                 if unit.team==1 and unit.soldier_data!=null:frame_living_enemies.append(unit)
                 if unit.is_general and unit.general_data!=null:
                         if unit.team==0:frame_generals_team0.append(unit)
                         else:frame_generals_team1.append(unit)
+                # E8 (phase 19): 30px buckets cover the 30px steering radius.
+                var bucket_key:=Vector2i(int(floor(unit.position.x/SPATIAL_BUCKET_SIZE)),int(floor(unit.position.y/SPATIAL_BUCKET_SIZE)))
+                if not unit_bucket.has(bucket_key):unit_bucket[bucket_key]=[]
+                unit_bucket[bucket_key].append(unit)
+        # E9 fix: tests (and future systems) may append trees after map setup;
+        # one O(1) size check per frame keeps the bucket index always current.
+        if tree_bucket_count!=tree_positions.size():build_tree_index()
+        building_bucket.clear()
+        for list_name in ["buildings","enemy_buildings"]:
+                for structure in get(list_name):
+                        if not is_instance_valid(structure) or structure.health<=0:continue
+                        var structure_key:=Vector2i(int(floor(structure.position.x/TREE_BUCKET_SIZE)),int(floor(structure.position.y/TREE_BUCKET_SIZE)))
+                        if not building_bucket.has(structure_key):building_bucket[structure_key]=[]
+                        building_bucket[structure_key].append(structure)
 
 # --- B1: general combat presence ---
 func general_damage_multiplier(attacker:Node)->float:
@@ -7253,6 +7577,8 @@ func apply_match_seed(seed_value:int)->void:
         match_seed=seed_value
         enemy_archetype=EnemyAIScript.archetype_for_seed(match_seed)
         spawn_resource_nodes(resource_deposits_for_seed(match_seed))
+        # E2 (phase 17): landmarks reset to neutral with every new match.
+        spawn_landmarks()
         refresh_blocked_cell_cache()
         if enemy_archetype!="balanced":
                 decision_log.append({"t":0.0,"type":"archetype","value":enemy_archetype})

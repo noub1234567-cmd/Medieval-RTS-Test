@@ -80,6 +80,16 @@ var population_cost:=1
 var planned_gate:Node2D=null
 var formation_group_id:int=-1
 var volley_focus_managed:=false
+# E2 (phase 17): when a soldier is dispatched to capture a map landmark, the
+# landmark node reference is parked here; auto-acquire is suppressed while it
+# is set so idle-acquire never yanks the courier into a chase mid-march. The
+# reference is cleared by the game once the capture completes or the order is
+# replaced.
+var landmark_capture_target:Node2D=null
+# E4 (phase 18): chaos-testing hook. Only the chaos test sets this; a frozen
+# unit refuses to march, acquire or fight, so resilience tests can yank any
+# soldier out of the battle and prove the systems recover around the gap.
+var chaos_frozen:=false
 # H5: remaining seconds of the Volley Focus combat effect window (+10% attack
 # range, +25% damage vs unarmored for participating ranged units, definition
 # "volley_focus" immediate_effects). Opened at volley fire time.
@@ -696,15 +706,34 @@ func auto_acquire_enemy()->void:
                 return_from_auto_engagement()
                 return
         if target!=null or not can_auto_attack():return
+        if landmark_capture_target!=null or chaos_frozen:return
         var disciplined:=hold_position or formation_hold
         var closest:Node2D=null
         var nearest:=attack_range if disciplined else detection_range
-        for candidate in parent.units:
-                if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and not candidate.sheltered:
-                        var d:=position.distance_to(candidate.position)
-                        if d<nearest:
-                                nearest=d
-                                closest=candidate
+        # E8 (phase 19): acquire through the spatial buckets when available -
+        # the neighbor set within the detection radius is identical to the old
+        # full-roster scan, but large armies stop paying O(roster) per tick.
+        var bucket_map:Variant=parent.get("unit_bucket") if parent!=null else null
+        if bucket_map!=null and typeof(bucket_map)==TYPE_DICTIONARY and not (bucket_map as Dictionary).is_empty():
+                var radius_buckets:int=int(ceil(nearest/30.0))+1
+                var center_bucket:=Vector2i(int(floor(position.x/30.0)),int(floor(position.y/30.0)))
+                for ox in range(-radius_buckets,radius_buckets+1):
+                        for oy in range(-radius_buckets,radius_buckets+1):
+                                for candidate in (bucket_map as Dictionary).get(center_bucket+Vector2i(ox,oy),[]):
+                                        if not is_instance_valid(candidate) or candidate.team!=1 or candidate.health<=0 or candidate.sheltered:continue
+                                        var d:=position.distance_to(candidate.position)
+                                        if d<nearest:
+                                                if d>100.0 and candidate.has_method("is_concealed") and candidate.call("is_concealed"):continue
+                                                nearest=d
+                                                closest=candidate
+        else:
+                for candidate in parent.units:
+                        if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and not candidate.sheltered:
+                                var d:=position.distance_to(candidate.position)
+                                if d<nearest:
+                                        if d>100.0 and candidate.has_method("is_concealed") and candidate.call("is_concealed"):continue
+                                        nearest=d
+                                        closest=candidate
         if closest==null:return
         var origin:=position
         attack_target(closest,false)
@@ -719,14 +748,31 @@ func acquire_player_target()->void:
         # The enemy now honors the exact same exclusion list as the player.
         if sheltered or shelter_pending or health<=0:return
         if soldier_data==null or soldier_data.unit_id in AUTO_ATTACK_EXCLUDED:return
+        if landmark_capture_target!=null or chaos_frozen:return
         var parent=get_parent()
         if not parent.has_method("enemy_count"):return
         var closest:Node2D=null
         var nearest=detection_range
-        for candidate in parent.units:
-                if is_instance_valid(candidate) and candidate.team==0 and candidate.health>0 and not candidate.sheltered and not candidate.shelter_pending:
-                        var d=position.distance_to(candidate.position)
-                        if d<nearest:nearest=d;closest=candidate
+        # E8 (phase 19): mirrored bucket scan for the enemy side.
+        var bucket_map1:Variant=parent.get("unit_bucket") if parent!=null else null
+        if bucket_map1!=null and typeof(bucket_map1)==TYPE_DICTIONARY and not (bucket_map1 as Dictionary).is_empty():
+                var radius_buckets1:int=int(ceil(nearest/30.0))+1
+                var center_bucket1:=Vector2i(int(floor(position.x/30.0)),int(floor(position.y/30.0)))
+                for ox in range(-radius_buckets1,radius_buckets1+1):
+                        for oy in range(-radius_buckets1,radius_buckets1+1):
+                                for candidate in (bucket_map1 as Dictionary).get(center_bucket1+Vector2i(ox,oy),[]):
+                                        if not is_instance_valid(candidate) or candidate.team!=0 or candidate.health<=0 or candidate.sheltered or candidate.shelter_pending:continue
+                                        var d=position.distance_to(candidate.position)
+                                        if d<nearest:
+                                                if d>100.0 and candidate.has_method("is_concealed") and candidate.call("is_concealed"):continue
+                                                nearest=d;closest=candidate
+        else:
+                for candidate in parent.units:
+                        if is_instance_valid(candidate) and candidate.team==0 and candidate.health>0 and not candidate.sheltered and not candidate.shelter_pending:
+                                var d=position.distance_to(candidate.position)
+                                if d<nearest:
+                                        if d>100.0 and candidate.has_method("is_concealed") and candidate.call("is_concealed"):continue
+                                        nearest=d;closest=candidate
         if closest!=null:attack_target(closest)
 
 func take_damage(amount:int, damage_type:String="melee")->void:
@@ -1013,10 +1059,10 @@ func _process(delta:float)->void:
         # in place until its 35s timeout. `formation_group_id<0` keeps every
         # unit assembling an enemy formation locked on its slot until the
         # formation finishes and clears its group id.
-        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0 and not volley_focus_managed and formation_group_id<0:
+        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0 and not volley_focus_managed and formation_group_id<0 and landmark_capture_target==null:
                 acquire_timer=1.5
                 acquire_player_target()
-        elif team==0 and acquire_timer<=0.0 and not volley_focus_managed:
+        elif team==0 and acquire_timer<=0.0 and not volley_focus_managed and landmark_capture_target==null:
                 acquire_timer=0.8
                 auto_acquire_enemy()
         if auto_engaged and target!=null and position.distance_to(auto_origin)>detection_range*1.6:
@@ -1091,7 +1137,7 @@ func _process(delta:float)->void:
                 march_timer=0.0
                 march_dest=Vector2.ZERO
                 march_best_dist=INF
-        if not volley_focus_managed and target!=null:
+        if not volley_focus_managed and target!=null and not chaos_frozen:
                 if not is_instance_valid(target) or target.health<=0:target=null
                 else:
                         var d=target.position-position
@@ -1222,12 +1268,55 @@ func begin_volley_focus_effect(duration:float)->void:
 func effective_attack_range()->float:
         # H5: Volley Focus effect - +10% attack range for participating ranged
         # units while the effect window is open.
+        # E2 (phase 17): ranged units standing on a high-ground tile see +12%
+        # attack range. The two sources stack multiplicatively.
+        var base:=attack_range
         if volley_focus_effect_timer>0.0 and soldier_data!=null and soldier_data.attack_type=="ranged":
-                return attack_range*1.10
-        return attack_range
+                base*=1.10
+        if soldier_data!=null and soldier_data.attack_type=="ranged" and _on_high_ground():
+                base*=1.12
+        return base
+
+# E2 (phase 17): terrain hooks. All three query the game through has_method so
+# unit tests that attach units to plain parents keep working unchanged.
+func _terrain_kind()->String:
+        var parent=get_parent()
+        if parent!=null and parent.has_method("terrain_kind_at_pos"):
+                return str(parent.call("terrain_kind_at_pos",position))
+        return "grass"
+
+func _on_high_ground()->bool:
+        return _terrain_kind()=="high_ground"
+
+func is_concealed()->bool:
+        # Only stationary units take advantage of forest cover; a marching
+        # column is visible as soon as it moves.
+        return (not moving) and (not path_pending) and _terrain_kind()=="forest"
+
+func terrain_ground_factor()->float:
+        var parent=get_parent()
+        if parent!=null and parent.has_method("terrain_speed_factor_at"):
+                return float(parent.call("terrain_speed_factor_at",position))
+        return 1.0
+
+# E8 (phase 19): the per-neighbor steering rule extracted from the old inline
+# loop, unchanged in behavior: push away from neighbors inside 30px, with a
+# lateral "pass on the right" nudge for head-on pairs.
+func _separation_contribution(other:Node2D,move_direction:Vector2,lateral:Vector2)->Vector2:
+        if is_instance_valid(other) and other!=self and other.health>0 and not other.sheltered and not is_same_formation_unit(other):
+                var separation:Vector2=position-other.position
+                var distance:=separation.length()
+                if distance>0.0 and distance<30.0:
+                        var weight:=(30.0-distance)/30.0
+                        var contribution:=separation.normalized()*weight
+                        # Someone is ahead: pass on the right so head-on units do not deadlock.
+                        if (-separation.normalized()).dot(move_direction)>0.4:
+                                contribution+=lateral*weight*0.8
+                        return contribution
+        return Vector2.ZERO
 
 func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
-        if path_pending:return
+        if path_pending or chaos_frozen:return
         if route.is_empty():set_route(destination)
         if route.is_empty():return
         if route_index>=route.size():route_index=route.size()-1
@@ -1246,20 +1335,26 @@ func move_along_route(delta:float,parent:Node,_target_override:Node=null)->void:
         var move_direction:Vector2=direction.normalized()
         var lateral:=Vector2(-move_direction.y,move_direction.x)
         var steer:=Vector2.ZERO
-        for other in parent.units:
-                if is_instance_valid(other) and other!=self and other.health>0 and not other.sheltered and not is_same_formation_unit(other):
-                        var separation:Vector2=position-other.position
-                        var distance:=separation.length()
-                        if distance>0.0 and distance<30.0:
-                                var weight:=(30.0-distance)/30.0
-                                steer+=separation.normalized()*weight
-                                # Someone is ahead: pass on the right so head-on units do not deadlock.
-                                if (-separation.normalized()).dot(move_direction)>0.4:
-                                        steer+=lateral*weight*0.8
+        # E8 (phase 19): neighbor scan through the game's 30px spatial buckets
+        # when present (identical neighbor set to the old full-roster scan,
+        # because the steering radius equals the bucket size); the roster scan
+        # stays as the fallback for parents without a bucket index. GDScript
+        # passes Vector2 by value, so the helper RETURNS its contribution.
+        var bucket_map:Variant=parent.get("unit_bucket") if parent!=null else null
+        if bucket_map!=null and typeof(bucket_map)==TYPE_DICTIONARY and not (bucket_map as Dictionary).is_empty():
+                var center_bucket:=Vector2i(int(floor(position.x/30.0)),int(floor(position.y/30.0)))
+                for ox in range(-1,2):
+                        for oy in range(-1,2):
+                                for other in (bucket_map as Dictionary).get(center_bucket+Vector2i(ox,oy),[]):
+                                        steer+=_separation_contribution(other,move_direction,lateral)
+        else:
+                for other in parent.units:
+                        steer+=_separation_contribution(other,move_direction,lateral)
         if steer.length()>0.01:
                 move_direction=(move_direction+steer*0.5).normalized()
         var distance_before_move:=position.distance_to(waypoint)
-        var step_length:=minf((minf(speed,speed_cap) if speed_cap>0.0 else speed)*terrain_speed_multiplier*(slow_factor if slow_timer>0.0 else 1.0)*(1.15 if rally_timer>0.0 else 1.0)*delta,direction.length())
+        var ground_factor:=terrain_ground_factor()
+        var step_length:=minf((minf(speed,speed_cap) if speed_cap>0.0 else speed)*terrain_speed_multiplier*ground_factor*(slow_factor if slow_timer>0.0 else 1.0)*(1.15 if rally_timer>0.0 else 1.0)*delta,direction.length())
         position+=move_direction*step_length
         push_out_of_obstacles(parent,move_direction,step_length)
         if position.distance_to(waypoint)<distance_before_move-0.5:
@@ -1311,52 +1406,105 @@ func push_out_of_circle(center:Vector2,radius:float,move_direction:Vector2,step_
                         side=1.0 if spawn_index%2==0 else -1.0
                 position+=tangent*signf(side)*step_length*0.6
 
+# E8 (phase 19): the collision list names are a constant (the old inline array
+# literal allocated on every call), and the cheap bounds test now runs BEFORE
+# any has_method / is_passable traffic - at 1000 soldiers the old order paid a
+# C++ has_method call per building per soldier per frame for nothing.
+const COLLISION_LIST_NAMES:=["buildings","enemy_buildings"]
+
 func push_out_of_obstacles(parent:Node,move_direction:Vector2,step_length:float)->void:
-        for list_name in ["buildings","enemy_buildings"]:
+        # E8 (phase 19): buildings live in 128px buckets rebuilt each frame;
+        # the 3x3 neighborhood covers the ~40px collision radius. The plain
+        # list scan stays as the fallback for parents without the index.
+        var building_buckets:Variant=parent.get("building_bucket") if parent!=null else null
+        if building_buckets!=null and typeof(building_buckets)==TYPE_DICTIONARY and not (building_buckets as Dictionary).is_empty():
+                var center:=Vector2i(int(floor(position.x/128.0)),int(floor(position.y/128.0)))
+                for ox in range(-1,2):
+                        for oy in range(-1,2):
+                                for structure in (building_buckets as Dictionary).get(center+Vector2i(ox,oy),[]):
+                                        if not is_instance_valid(structure) or structure.health<=0:continue
+                                        var structure_offset:Vector2=position-structure.position
+                                        if absf(structure_offset.x)>=BUILDING_COLLISION_RADIUS or absf(structure_offset.y)>=BUILDING_COLLISION_RADIUS:continue
+                                        if structure.has_method("is_passable") and structure.is_passable():continue
+                                        push_out_of_circle(structure.position,BUILDING_COLLISION_RADIUS,move_direction,step_length)
+                return
+        for list_name in COLLISION_LIST_NAMES:
                 var list=parent.get(list_name)
                 if list==null:continue
                 for structure in list:
-                        if is_instance_valid(structure) and structure.health>0:
-                                if structure.has_method("is_passable") and structure.is_passable():
-                                        continue
-                                var structure_offset:Vector2=position-structure.position
-                                if absf(structure_offset.x)>=BUILDING_COLLISION_RADIUS or absf(structure_offset.y)>=BUILDING_COLLISION_RADIUS:continue
-                                push_out_of_circle(structure.position,BUILDING_COLLISION_RADIUS,move_direction,step_length)
-        var trees=parent.get("tree_positions")
-        if trees!=null:
-                for tree_pos in trees:
-                        if absf(position.x-tree_pos.x)>=TREE_COLLISION_RADIUS or absf(position.y-tree_pos.y)>=TREE_COLLISION_RADIUS:continue
-                        push_out_of_circle(tree_pos,TREE_COLLISION_RADIUS,move_direction,step_length)
+                        if not is_instance_valid(structure) or structure.health<=0:continue
+                        var structure_offset:Vector2=position-structure.position
+                        if absf(structure_offset.x)>=BUILDING_COLLISION_RADIUS or absf(structure_offset.y)>=BUILDING_COLLISION_RADIUS:continue
+                        if structure.has_method("is_passable") and structure.is_passable():continue
+                        push_out_of_circle(structure.position,BUILDING_COLLISION_RADIUS,move_direction,step_length)
+        # E8 (phase 19): trees are looked up through 128px buckets (3x3
+        # neighborhood covers the ~24px collision radius); the plain list scan
+        # remains the fallback for parents without an index.
+        var tree_buckets:Variant=parent.get("tree_bucket") if parent!=null else null
+        if tree_buckets!=null and typeof(tree_buckets)==TYPE_DICTIONARY and not (tree_buckets as Dictionary).is_empty():
+                var tree_bucket_center:=Vector2i(int(floor(position.x/128.0)),int(floor(position.y/128.0)))
+                for ox in range(-1,2):
+                        for oy in range(-1,2):
+                                for tree_pos in (tree_buckets as Dictionary).get(tree_bucket_center+Vector2i(ox,oy),[]):
+                                        if absf(position.x-tree_pos.x)>=TREE_COLLISION_RADIUS or absf(position.y-tree_pos.y)>=TREE_COLLISION_RADIUS:continue
+                                        push_out_of_circle(tree_pos,TREE_COLLISION_RADIUS,move_direction,step_length)
+        else:
+                var trees=parent.get("tree_positions")
+                if trees!=null:
+                        for tree_pos in trees:
+                                if absf(position.x-tree_pos.x)>=TREE_COLLISION_RADIUS or absf(position.y-tree_pos.y)>=TREE_COLLISION_RADIUS:continue
+                                push_out_of_circle(tree_pos,TREE_COLLISION_RADIUS,move_direction,step_length)
 
 func separate_from_units(parent:Node,delta:float)->void:
         var all_units=parent.get("units")
         if all_units==null:return
         var my_push:=collision_pushability()
         var total:=Vector2.ZERO
-        for other in all_units:
-                if not is_instance_valid(other) or other==self or other.health<=0 or other.sheltered:continue
-                # M4: same-formation members used to be fully exempt from body
-                # separation, so two soldiers of one formation could end up
-                # stacked exactly on top of each other with nothing ever pulling
-                # them apart again. Keep the exemption only while either of the
-                # two is still marching to its slot (so columns can stream
-                # through each other); once both have settled, separate them
-                # like everyone else - slots sit 38px apart, so settled
-                # neighbours never fight the layout.
-                if is_same_formation_unit(other) and (moving or other.moving or path_pending or other.path_pending):continue
-                var offset:Vector2=position-other.position
-                var dist:=offset.length()
-                if dist>=UNIT_SEPARATION:continue
-                var direction:Vector2
-                if dist>0.01:
-                        direction=offset/dist
-                else:
-                        var angle:=float(spawn_index%360)*PI/180.0
-                        direction=Vector2(cos(angle),sin(angle))
-                var other_push:float=other.collision_pushability()
-                total+=direction*(UNIT_SEPARATION-dist)*(my_push/(my_push+other_push))
+        # E8 (phase 19): body separation runs once per soldier per frame, so the
+        # old full-roster scan was O(n^2) - six figures of distance checks per
+        # step at 1000 units. The spatial buckets return EXACTLY the same
+        # neighbor set (UNIT_SEPARATION fits inside one 30px bucket radius),
+        # and the full roster scan remains as the fallback for parents without
+        # a bucket index.
+        var bucket_map:Variant=parent.get("unit_bucket") if parent!=null else null
+        if bucket_map!=null and typeof(bucket_map)==TYPE_DICTIONARY and not (bucket_map as Dictionary).is_empty():
+                var center_bucket:=Vector2i(int(floor(position.x/30.0)),int(floor(position.y/30.0)))
+                for ox in range(-1,2):
+                        for oy in range(-1,2):
+                                for other in (bucket_map as Dictionary).get(center_bucket+Vector2i(ox,oy),[]):
+                                        total+=_body_separation_contribution(other,my_push)
+        else:
+                for other in all_units:
+                        total+=_body_separation_contribution(other,my_push)
         if total!=Vector2.ZERO:
                 position+=total.limit_length(maxf(speed*delta*0.8,4.0))
+
+# Body-separation rule per neighbor, unchanged in behavior (see the M4 note:
+# marching formation members stream through each other; settled ones
+# separate). GDScript passes Vector2 by value, so the helper RETURNS its
+# share and the caller accumulates.
+func _body_separation_contribution(other:Node2D,my_push:float)->Vector2:
+        if not is_instance_valid(other) or other==self or other.health<=0 or other.sheltered:return Vector2.ZERO
+        # M4: same-formation members used to be fully exempt from body
+        # separation, so two soldiers of one formation could end up
+        # stacked exactly on top of each other with nothing ever pulling
+        # them apart again. Keep the exemption only while either of the
+        # two is still marching to its slot (so columns can stream
+        # through each other); once both have settled, separate them
+        # like everyone else - slots sit 38px apart, so settled
+        # neighbours never fight the layout.
+        if is_same_formation_unit(other) and (moving or other.moving or path_pending or other.path_pending):return Vector2.ZERO
+        var offset:Vector2=position-other.position
+        var dist:=offset.length()
+        if dist>=UNIT_SEPARATION:return Vector2.ZERO
+        var direction:Vector2
+        if dist>0.01:
+                direction=offset/dist
+        else:
+                var angle:=float(spawn_index%360)*PI/180.0
+                direction=Vector2(cos(angle),sin(angle))
+        var other_push:float=other.collision_pushability()
+        return direction*(UNIT_SEPARATION-dist)*(my_push/(my_push+other_push))
 
 func get_free_destination(p:Vector2)->Vector2:
         var parent=get_parent()

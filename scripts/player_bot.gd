@@ -99,7 +99,7 @@ func build(game: Node, type: String) -> Node2D:
         var spot: Variant = find_spot(game, type)
         if spot == null: return null
         var cost: Dictionary = game.building_cost[type]
-        for key in cost: game.resources[key] = int(game.resources[key]) - int(cost[key])
+        for key in cost: game.resources[key] = int(game.resources[key]) - int(cost[key]); game.economy_ledger_spend(0, key, int(cost[key]))
         var site: Node2D = game.create_team_building(type, spot, 0, false)
         game.buildings.append(site)
         game.construction_sites.append(site)
@@ -308,12 +308,12 @@ func upgrades_step(game: Node) -> void:
                                         nearest = d
                                         worker = w
                 if worker == null: return
-                for key in cost: game.resources[key] = int(game.resources[key]) - int(cost[key])
+                for key in cost: game.resources[key] = int(game.resources[key]) - int(cost[key]); game.economy_ledger_spend(0, key, int(cost[key]))
                 if type == "Town Center": structure.begin_upgrade()
                 else: structure.begin_building_upgrade()
                 if not worker.upgrade_target(structure):
                         structure.cancel_upgrade()
-                        for key in cost: game.resources[key] = int(game.resources[key]) + int(cost[key])
+                        for key in cost: game.resources[key] = int(game.resources[key]) + int(cost[key]); game.economy_ledger_gain(0, key, int(cost[key]))
                         return
                 return
 
@@ -411,8 +411,63 @@ func step(game: Node, delta: float) -> void:
                                 # cannot silence the offense for minutes.
                                 attack_timer = attack_cooldown_for(attack_level) - 15.0
         if tick_count % 2 == 0: strategy_step(game)
+        landmark_step(game)
         if tick_count % (STRATEGY_EVERY_TICKS * 2) == 0: blacksmith_step(game)
         if tick_count % (STRATEGY_EVERY_TICKS * 2) == 1: upgrades_step(game)
+
+# E2 (phase 17): landmark capture dispatch. Whenever an unclaimed or
+# enemy-held landmark lies within reach of home, send the nearest two idle
+# soldiers to stand inside it. The courier flag (landmark_capture_target)
+# suppresses idle auto-acquire for the march and is released the moment the
+# soldier arrives, so the captured tile is then defended like any other post.
+const LANDMARK_DISPATCH_RADIUS := 2400.0
+
+func landmark_step(game: Node) -> void:
+        if not ("landmarks" in game): return
+        # E9 balance fix: landmarks are a mid-game objective. The enemy army
+        # out-recruits the player bot's deliberately slow opener, so an early
+        # race let one side sweep all six landmarks and snowball the match.
+        # Both sides dispatch only after 180 simulated seconds AND only once
+        # their attack lane has actually fired - expeditions must never starve
+        # the raid lane that the soak liveness gate watches.
+        if float(game.sim_time)<180.0: return
+        if attacks_launched<1: return
+        # E9 fix (phase 20): landmark expeditions only run once the army can
+        # spare them - with fewer than ten soldiers the raid lane starves and
+        # the bot never reaches its 3-raider attack threshold (soak liveness).
+        var soldier_count:int=0
+        for u in game.units:
+                if is_instance_valid(u) and u.team==0 and u.health>0 and u.soldier_data!=null:soldier_count+=1
+        if soldier_count<10:return
+        var base: Vector2 = game.grid_to_screen(BASE_CELL)
+        var best: Node2D = null
+        var best_distance: float = LANDMARK_DISPATCH_RADIUS
+        for landmark in game.landmarks:
+                if not is_instance_valid(landmark): continue
+                if int(landmark.get("team")) == 0: continue
+                var d: float = base.distance_to(landmark.position)
+                if d < best_distance:
+                        best_distance = d
+                        best = landmark
+        if best == null: return
+        var active := 0
+        for u in game.units:
+                if is_instance_valid(u) and u.team == 0 and u.get("landmark_capture_target") == best:
+                        if not u.moving and not u.path_pending:
+                                u.set("landmark_capture_target", null)
+                        else:
+                                active += 1
+        if active >= 2: return
+        var sent := 0
+        for u in game.units:
+                if sent >= 2 - active: break
+                if not is_instance_valid(u) or u.team != 0 or u.health <= 0: continue
+                if u.soldier_data == null: continue
+                if u.get("landmark_capture_target") != null: continue
+                if u.moving or u.path_pending or u.target != null: continue
+                u.set("landmark_capture_target", best)
+                u.move_to(best.position + Vector2(float(sent) * 18.0 - 9.0, 10.0))
+                sent += 1
 
 # Shelter the workers inside the Town Center only while enemies threaten the workers
 # themselves — a wave camping at the base must not freeze the whole economy, so workers

@@ -142,7 +142,7 @@ func build(game:Node,type:String)->Node2D:
         var spot:Variant=find_spot(game,type)
         if spot==null:return null
         var cost:Dictionary=game.building_cost[type]
-        for key in cost:game.enemy_resources[key]=int(game.enemy_resources[key])-int(cost[key])
+        for key in cost:game.enemy_resources[key]=int(game.enemy_resources[key])-int(cost[key]);game.economy_ledger_spend(1,key,int(cost[key]))
         var site:Node2D=game.create_enemy_building(type,spot,false)
         assign_builder(game,site)
         return site
@@ -346,7 +346,7 @@ func recruit(game:Node,level:int)->Node2D:
                         break
         if producer==null:return null
         var cost:Dictionary=unit_cost(data)
-        for key in cost:game.enemy_resources[key]=int(game.enemy_resources[key])-int(cost[key])
+        for key in cost:game.enemy_resources[key]=int(game.enemy_resources[key])-int(cost[key]);game.economy_ledger_spend(1,key,int(cost[key]))
         game.enemy_population+=data.population_cost
         var soldier:Node2D=game.UnitScene.instantiate()
         game.add_child(soldier)
@@ -422,6 +422,57 @@ func strategy_step(game:Node)->void:
         var recruited:=0
         while recruited<2 and recruit(game,level)!=null:
                 recruited+=1
+        # E2 (phase 17): landmark capture - the enemy bot contests Shrines and
+        # Ruins inside its reach, mirroring the player bot's dispatch exactly
+        # so neither side gets a systematic capture advantage.
+        landmark_step(game)
+
+# E2 (phase 17): landmark capture dispatch for team 1. Nearest two idle
+# soldiers march to the closest unclaimed/enemy landmark; the courier flag
+# suppresses idle auto-acquire during the march and releases on arrival.
+const LANDMARK_DISPATCH_RADIUS := 2400.0
+
+func landmark_step(game:Node)->void:
+        if not ("landmarks" in game):return
+        # E9 balance fix: mirrored mid-game gate - see player_bot.landmark_step.
+        # The enemy side waits for its own first attack wave instead.
+        if float(game.get("sim_time"))<180.0:return
+        if int(game.get("enemy_attack_level"))<1:return
+        # E9 fix (phase 20): mirrored readiness gate - the enemy contests
+        # landmarks only once its own army counts ten soldiers or more.
+        var soldier_count:int=0
+        for u in game.units:
+                if is_instance_valid(u) and int(u.get("team"))==1 and int(u.get("health"))>0 and u.get("soldier_data")!=null:soldier_count+=1
+        if soldier_count<10:return
+        var base:Vector2=game.grid_to_screen(BASE_CELL)
+        var best:Node2D=null
+        var best_distance:float=LANDMARK_DISPATCH_RADIUS
+        for landmark in game.landmarks:
+                if not is_instance_valid(landmark):continue
+                if int(landmark.get("team"))==1:continue
+                var d:float=base.distance_to(landmark.position)
+                if d<best_distance:
+                        best_distance=d
+                        best=landmark
+        if best==null:return
+        var active:=0
+        for u in game.units:
+                if is_instance_valid(u) and int(u.get("team"))==1 and u.get("landmark_capture_target")==best:
+                        if not bool(u.get("moving")) and not bool(u.get("path_pending")):
+                                u.set("landmark_capture_target",null)
+                        else:
+                                active+=1
+        if active>=2:return
+        var sent:=0
+        for u in game.units:
+                if sent>=2-active:break
+                if not is_instance_valid(u) or int(u.get("team"))!=1 or int(u.get("health"))<=0:continue
+                if u.get("soldier_data")==null:continue
+                if u.get("landmark_capture_target")!=null:continue
+                if bool(u.get("moving")) or bool(u.get("path_pending")) or u.get("target")!=null:continue
+                u.set("landmark_capture_target",best)
+                u.move_to(best.position+Vector2(float(sent)*18.0-9.0,10.0))
+                sent+=1
 
 # Squad size scales with the threat level; the target is the player's building closest to the enemy base.
 static func squad_size_for(level:int,difficulty:String="Normal",archetype:String="balanced")->int:
