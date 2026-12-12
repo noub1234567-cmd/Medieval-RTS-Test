@@ -276,6 +276,8 @@ var ignore_emulated_mouse_for_touch:=false
 var touch_start_screen := Vector2.ZERO
 var touch_pan := false
 var touch_unit_start := false
+var box_add_mode := false
+var box_preview_units: Array[Node2D] = []
 var touch_dragging_preview:=false
 var preview_initialized:=false
 var selected_frame:Node2D=null
@@ -976,7 +978,7 @@ func _input(event:InputEvent) -> void:
                         return
         if event is InputEventMouseButton:
                 if event.button_index==MOUSE_BUTTON_LEFT:
-                        if event.pressed and ((event.position.x<520.0 and event.position.y<600.0) or is_screen_over_placement_controls(event.position)):
+                        if event.pressed and is_over_hud(event.position):
                                 return
                         if event.pressed:
                                 touch_start_screen=event.position
@@ -985,6 +987,7 @@ func _input(event:InputEvent) -> void:
                                 touch_dragging_preview=placing_building and preview_initialized and is_point_on_preview(screen_to_world(event.position))
                                 dragging=true
                                 touch_unit_start=find_player_unit_at(screen_to_world(event.position))!=null
+                                box_add_mode=add_selection_mode or event.shift_pressed or event.ctrl_pressed or event.meta_pressed
                         elif dragging:
                                 var moved=event.position.distance_to(touch_start_screen)
                                 if placing_building:
@@ -997,11 +1000,13 @@ func _input(event:InputEvent) -> void:
                                                 update_building_ghost()
                                 elif moved<=TOUCH_DRAG_THRESHOLD:
                                         touch_tap(screen_to_world(event.position))
-                                elif not touch_unit_start:
-                                        finish_selection(screen_to_world(event.position))
+                                elif any_targeting_mode_active():
+                                        pass
+                                else:
+                                        finish_selection(screen_to_world(event.position),box_add_mode)
                                 dragging=false
                                 touch_dragging_preview=false
-                                get_node("SelectionOverlay").clear_rect()
+                                abort_box_drag()
                 elif event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
                         if placing_building:cancel_build_placement()
                         else:attack_or_move(screen_to_world(event.position))
@@ -1012,17 +1017,18 @@ func _input(event:InputEvent) -> void:
         elif event is InputEventMouseMotion and dragging:
                 if placing_building and touch_dragging_preview:
                         placement_cursor_world=screen_to_world(event.position);update_building_ghost()
-                elif not placing_building and event.position.distance_to(touch_start_screen)>TOUCH_DRAG_THRESHOLD and not touch_unit_start:
-                        drag_current=screen_to_world(event.position);overlay_update()
+                elif not placing_building and event.position.distance_to(touch_start_screen)>TOUCH_DRAG_THRESHOLD and not any_targeting_mode_active():
+                        drag_current=screen_to_world(event.position);overlay_update();update_box_preview()
         elif event is InputEventScreenTouch:
                 if event.pressed:
                         ignore_emulated_mouse_for_touch=true
-                        if (event.position.x<520.0 and event.position.y<520.0) or is_screen_over_placement_controls(event.position):
+                        if is_over_hud(event.position):
                                 touch_start_screen=event.position
                                 dragging=false
                                 return
                         touch_start_screen=event.position
                         touch_unit_start=find_player_unit_at(screen_to_world(event.position))!=null
+                        box_add_mode=add_selection_mode
                         touch_dragging_preview=placing_building and preview_initialized and is_point_on_preview(screen_to_world(event.position))
                         dragging=true
                 elif dragging:
@@ -1034,14 +1040,18 @@ func _input(event:InputEvent) -> void:
                                         placement_cursor_world=screen_to_world(event.position);update_building_ghost()
                         elif moved<=TOUCH_DRAG_THRESHOLD:
                                 touch_tap(screen_to_world(event.position))
+                        elif touch_unit_start and not any_targeting_mode_active():
+                                finish_selection(screen_to_world(event.position),box_add_mode)
                         dragging=false;touch_dragging_preview=false
-                        get_node("SelectionOverlay").clear_rect();update_status()
+                        abort_box_drag();update_status()
         elif event is InputEventScreenDrag and dragging:
                 var moved=event.position.distance_to(touch_start_screen)
                 if placing_building and touch_dragging_preview:
                         placement_cursor_world=screen_to_world(event.position);update_building_ghost()
-                elif not placing_building and moved>TOUCH_DRAG_THRESHOLD and not touch_unit_start:
+                elif not placing_building and moved>TOUCH_DRAG_THRESHOLD and (not touch_unit_start or any_targeting_mode_active()):
                         camera_offset+=event.relative;touch_pan=true;update_view()
+                elif not placing_building and moved>TOUCH_DRAG_THRESHOLD and touch_unit_start:
+                        drag_current=screen_to_world(event.position);overlay_update();update_box_preview()
 
 func find_player_unit_at(pos:Vector2)->Node2D:
         for unit in units:
@@ -1239,17 +1249,57 @@ func overlay_update() -> void:
         var overlay:Node = get_node("SelectionOverlay")
         overlay.set_rect(Rect2(drag_start,drag_current-drag_start).abs())
 
-func finish_selection(end_pos:Vector2) -> void:
+# Box selection conflict guards (drag-selection phase). Targeting modes own
+# taps only: a drag must never wipe the selection the player is aiming with.
+func any_targeting_mode_active() -> bool:
+        return volley_focus_target_mode or pincer_area_target_mode or shielded_advance_target_mode or siege_tower_unload_mode or wall_preview_mode or placing_building or is_instance_valid(rally_setting_building)
+
+# Single choke point for "this press belongs to the HUD, not the battlefield".
+func is_over_hud(screen_pos:Vector2) -> bool:
+        if screen_pos.x<520.0 and screen_pos.y<600.0:return true
+        if is_screen_over_placement_controls(screen_pos):return true
+        if is_instance_valid(power_bar) and power_bar.get_global_rect().has_point(screen_pos):return true
+        return false
+
+func abort_box_drag() -> void:
+        get_node("SelectionOverlay").clear_rect()
+        clear_box_preview()
+
+func clear_box_preview() -> void:
+        for u in box_preview_units:
+                if is_instance_valid(u) and not selected.has(u) and u.has_method("set_selected"):u.set_selected(false)
+        box_preview_units.clear()
+
+# Live highlight of the units a box release would pick. Uses set_selected so
+# the preview looks exactly like the final selection, and restores anything
+# the shrinking box leaves behind.
+func update_box_preview() -> void:
+        var box=Rect2(drag_start,drag_current-drag_start).abs()
+        var in_box: Array[Node2D] = []
+        for u in units:
+                if is_instance_valid(u) and u.team==0 and u.health>0 and not u.sheltered and box.has_point(u.position):
+                        in_box.append(u)
+                        if not u.selected:u.set_selected(true)
+        for u in box_preview_units:
+                if is_instance_valid(u) and not in_box.has(u) and not selected.has(u):u.set_selected(false)
+        box_preview_units=in_box
+
+func finish_selection(end_pos:Vector2,add_mode:=false) -> void:
         if placing_building:
-                get_node("SelectionOverlay").clear_rect();return
+                abort_box_drag();return
         var box=Rect2(drag_start,end_pos-drag_start).abs()
         if box.size.length()<14.0:
                 touch_tap(end_pos)
         else:
-                clear_selection()
+                clear_box_preview()
+                if not add_mode:clear_selection()
+                var picked:=0
                 for u in units:
-                        if is_instance_valid(u) and u.team==0 and not u.sheltered and box.has_point(u.position):add_selection(u)
-        get_node("SelectionOverlay").clear_rect();update_status()
+                        if is_instance_valid(u) and u.team==0 and u.health>0 and not u.sheltered and box.has_point(u.position):
+                                add_selection(u);picked+=1
+                if picked>0:
+                        help_label.text=("Added %d units to selection — %d selected"%[picked,selected.size()]) if add_mode else ("%d units selected"%selected.size())
+        abort_box_drag();update_status()
 
 func toggle_recall_workers()->void:
         var tc:=selected_building
