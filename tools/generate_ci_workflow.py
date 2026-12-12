@@ -6,7 +6,9 @@
 # the file carries an explicit BEGIN/END marker block the generator rewrites.
 import os, re
 
-ROOT = "/home/z/my-project/scripts/repo-epic"
+# Resolve the repository root from this script's own location so the
+# generator works in any checkout, not just one hardcoded path.
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WF = os.path.join(ROOT, ".github/workflows/modifier-manager-tests.yml")
 SLOW_FLAGS = {"test_bot_vs_bot_matrix", "test_bot_vs_bot_soak", "test_debug_mode"}
 
@@ -17,7 +19,7 @@ tests = sorted(
 
 lines = []
 lines.append("# NOTE: the 'Generated test steps' block below is maintained by")
-lines.append("# scripts/generate_ci_workflow.py - every tests/test_*.gd on disk gets")
+lines.append("# tools/generate_ci_workflow.py - every tests/test_*.gd on disk gets")
 lines.append("# exactly one step, in alphabetical order. Slow engine-paced battles get")
 lines.append("# --fixed-fps 60; fixed-step harness tests drive their own time and do")
 lines.append("# not need it.")
@@ -81,7 +83,8 @@ lines.append("# seed-1337 soak match, the volley-focus sustained-fire suite, the
 lines.append("# 17 map/terrain/landmark suite, the phase 18 quality suite (determinism,")
 lines.append("# economy delta audit, chaos resilience, battle properties, behavioral")
 lines.append("# fingerprint), the phase 19 performance benchmark and Monte Carlo smoke,")
-lines.append("# and the phase 20 power-bar/battle-flow interface.")
+lines.append("# the phase 20 power-bar/battle-flow interface, and the drag box-selection")
+lines.append("# suite (tap preservation, targeting-mode guards, HUD zones, touch/pan split).")
 
 open(WF, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 print("workflow regenerated with %d test steps" % len(tests))
