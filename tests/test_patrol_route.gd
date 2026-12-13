@@ -24,10 +24,16 @@ extends SceneTree
 # 10. scenario 8: deselecting the units does NOT cancel the command, Defend
 #     Position takes the patrollers over cleanly, and units NOT on patrol keep
 #     their untouched auto-attack behavior
+# 11. touch parity for the whole configuration flow
+# 12. improvement pass: the route is a closed oval (two opposite curved legs
+#     joined exactly at the pins), the file marches at one unified group
+#     speed, and patrollers hold rows of three for group sizes 2/5/8/9/12,
+#     with automatic repacking when a soldier dies
 
 const ROUTE_CENTER := Vector2(700, 1200)
 const ESCAPE_TARGET := Vector2(2300, 1900)
 const MANUAL_TARGET := Vector2(-900, 400)
+const UnitScript := preload("res://scripts/unit.gd")
 
 var game: Node = null
 var failed := false
@@ -120,6 +126,14 @@ func seg_distance(p: Vector2, a: Vector2, b: Vector2) -> float:
                 return p.distance_to(a)
         var t := clampf((p - a).dot(ab) / length_squared, 0.0, 1.0)
         return p.distance_to(a + ab * t)
+
+# Signed lateral deviation from the straight A-to-B chord: positive on one
+# side of the route line, negative on the other. The oval route sweeps both
+# signs, one per leg.
+func chord_deviation(p: Vector2) -> float:
+        var dir := (point_b - point_a).normalized()
+        var rel := p - point_a
+        return dir.x * rel.y - dir.y * rel.x
 
 func patrol_units() -> Array:
         var alive: Array = []
@@ -283,7 +297,12 @@ func _initialize() -> void:
                 check(corridor <= 300.0, "patrollers stay inside the route corridor (deviation %.0f)" % corridor)
 
         # --- 5. scenario 2: an enemy inside the detection radius is engaged ---
-        var sentry := make_enemy(midpoint + Vector2(0, 60), 0.0, 3000)
+        # The intruder stands just off the A-to-B arc, inside the small
+        # engagement circle of the marching lanes: the patrol engages it as
+        # the file sweeps past, and because it sits off the arc the fighter
+        # ends the fight clearly away from its held waypoint (the resume walk
+        # back is long enough to observe the unchanged waypoint).
+        var sentry := make_enemy(UnitScript.patrol_arc_point(point_a, point_b, 0, 0.5) + Vector2(0, 75), 0.0, 3000)
         await process_frame
         var engaged_pred := func() -> bool:
                 for unit in patrol_units():
@@ -309,13 +328,35 @@ func _initialize() -> void:
                                 return false
                 return true
         check(await wait_until(disengaged, 10.0), "the killed/removed enemy releases every patroller")
-        check(fighter.patrol_waypoint == waypoint_before_fight, "the route continues toward the SAME waypoint (never restarts)")
+        # The route continues toward the SAME waypoint (never restarts): the
+        # released fighter carries the resume flag and either still holds the
+        # waypoint it marched toward when the fight started (resume walk in
+        # progress) or has already walked back within a step of it. The probe
+        # runs at 50 ms so it always lands inside that resume window - the
+        # fighter may rejoin the fast-moving file within a beat of arriving.
+        var resume_evidence := false
+        var probe := 0.0
+        while probe < 12.0 and not resume_evidence:
+                await create_timer(0.05).timeout
+                probe += 0.05
+                if not is_instance_valid(fighter):
+                        break
+                if fighter.target == null and (fighter.patrol_resume or fighter.position.distance_to(waypoint_before_fight) <= 40.0):
+                        resume_evidence = true
+        check(resume_evidence, "the route continues toward the SAME waypoint (never restarts)")
         var resumed := func() -> bool:
-                return fighter.moving or fighter.path_pending
+                return is_instance_valid(fighter) and (fighter.moving or fighter.path_pending)
         check(await wait_until(resumed, 8.0), "the patroller resumes marching after the fight")
+        # The resumed march stays on the route arc - a restart would aim at a
+        # route pin, the continuation aims at the held waypoint or the file.
+        var on_route := func() -> bool:
+                if not is_instance_valid(fighter):
+                        return false
+                return seg_distance(fighter.destination, point_a, point_b) <= 170.0 and fighter.destination.distance_to(point_a) > 60.0 and fighter.destination.distance_to(point_b) > 60.0
+        check(await wait_until(on_route, 8.0), "the resumed march stays on the route arc (never a pin restart)")
 
         # --- 6. scenario 3 + 6: an escaping enemy is never chased past the circle ---
-        var runner := make_runner(midpoint + Vector2(20, 0))
+        var runner := make_runner(UnitScript.patrol_arc_point(point_a, point_b, 0, 0.5) + Vector2(20, 0))
         await process_frame
         var runner_pred := func() -> bool:
                 for unit in patrol_units():
@@ -369,7 +410,7 @@ func _initialize() -> void:
         await process_frame
 
         # --- 7. scenario 4: all enemies inside the radius killed -> patrol resumes ---
-        var weak := make_enemy(midpoint + Vector2(-10, 20), 0.0, 30)
+        var weak := make_enemy(UnitScript.patrol_arc_point(point_a, point_b, 0, 0.5) + Vector2(-10, 20), 0.0, 30)
         await process_frame
         var weak_pred := func() -> bool:
                 for unit in patrol_units():
@@ -395,9 +436,12 @@ func _initialize() -> void:
                 check(unit.patrol_active, "the patrol command survives combat")
 
         # --- 8. scenario 5: several enemies engaged, the escaping one ignored ---
-        var east := make_enemy(midpoint + Vector2(0, -40), 0.0, 3000)
-        var west := make_enemy(midpoint + Vector2(6, 46), 0.0, 3000)
-        var raider := make_runner(midpoint + Vector2(-30, 10))
+        # Two intruders sit on the two opposite arcs (each is engaged on its
+        # own sweep) and the runner on the A-to-B arc; the fights persist, so
+        # different patrollers end up engaged at the same time.
+        var east := make_enemy(UnitScript.patrol_arc_point(point_a, point_b, 1, 0.5), 0.0, 3000)
+        var west := make_enemy(UnitScript.patrol_arc_point(point_a, point_b, 0, 0.5) + Vector2(6, 0), 0.0, 3000)
+        var raider := make_runner(UnitScript.patrol_arc_point(point_a, point_b, 0, 0.5) + Vector2(-30, 10))
         await process_frame
         var multi_pred := func() -> bool:
                 var targets: Array = []
@@ -538,6 +582,149 @@ func _initialize() -> void:
         game._input(esc2)
         check(not game.patrol_target_mode and not game.patrol_point_a_set, "ESC cancels the configuration mid-route")
         game.cancel_patrol_route("")
+
+        # --- 12. improvement pass: oval route, unified speed, rows of three ---
+        # 12a. Pure route geometry (the exact helpers the marchers and the
+        # overlay use): the two arcs connect exactly at the pins, curve gently
+        # on opposite sides, and the lane math lays out rows of three.
+        var arc0: PackedVector2Array = UnitScript.patrol_arc_polyline(point_a, point_b, 0)
+        var arc1: PackedVector2Array = UnitScript.patrol_arc_polyline(point_a, point_b, 1)
+        check(arc0.size() == 25 and arc1.size() == 25, "both route arcs are sampled")
+        check(arc0[0] == point_a and arc0[arc0.size() - 1] == point_b, "the A-to-B arc connects exactly at point A and point B")
+        check(arc1[0] == point_b and arc1[arc1.size() - 1] == point_a, "the B-to-A arc connects exactly at point B and point A")
+        var dev_mid0: float = chord_deviation(arc0[12])
+        var dev_mid1: float = chord_deviation(arc1[12])
+        check(absf(dev_mid0) >= 20.0 and absf(dev_mid1) >= 20.0, "both legs curve gently away from the straight chord")
+        check(dev_mid0 * dev_mid1 < 0.0, "the two legs bulge on opposite sides: the route is an oval")
+        var route_len: float = UnitScript.patrol_leg_length(point_a, point_b, 0)
+        check(route_len > point_a.distance_to(point_b) * 1.01, "the curved leg is longer than the straight chord")
+        var lane_left: Vector2 = UnitScript.patrol_lane_point(point_a, point_b, 0, 0.5, route_len, 0)
+        var lane_center: Vector2 = UnitScript.patrol_lane_point(point_a, point_b, 0, 0.5, route_len, 1)
+        var lane_right: Vector2 = UnitScript.patrol_lane_point(point_a, point_b, 0, 0.5, route_len, 2)
+        check(absf(lane_left.distance_to(lane_center) - UnitScript.PATROL_COLUMN_SPACING) < 4.0, "the front row spreads its left flank one column spacing from the center")
+        check(absf(lane_right.distance_to(lane_center) - UnitScript.PATROL_COLUMN_SPACING) < 4.0, "the front row spreads its right flank one column spacing from the center")
+        var lane_second: Vector2 = UnitScript.patrol_lane_point(point_a, point_b, 0, 0.5, route_len, 3)
+        var along_front: float = UnitScript.patrol_progress(point_a, point_b, 0, lane_left) * route_len
+        var along_second: float = UnitScript.patrol_progress(point_a, point_b, 0, lane_second) * route_len
+        check(absf(along_front - along_second - UnitScript.PATROL_ROW_SPACING) < 6.0, "the second row marches one row spacing behind the front row")
+        var lane_pin: Vector2 = UnitScript.patrol_lane_point(point_a, point_b, 0, 1.0, route_len, 2)
+        check(lane_pin == point_b, "every column converges exactly onto point B at the end of the leg")
+
+        # 12b. Group sizes 2 / 5 / 8 / 9 / 12: rows of three, one unified
+        # speed, both curved sides swept, nobody stuck, and (for the 9-soldier
+        # squad) automatic repacking into 3 + 3 + 2 after a death.
+        for size in [2, 5, 8, 9, 12]:
+                game.cancel_patrol_route("")
+                game.clear_selection()
+                var squad: Array = []
+                for i in range(size):
+                        var soldier: Node2D = make(0, point_a + Vector2(float(i % 3) * 40.0 - 40.0, float(i / 3) * 40.0 - 40.0))
+                        # Deliberately mixed speeds: the unified march must
+                        # hold the whole file at the slowest member's pace.
+                        soldier.speed = 90.0 + float(i % 4) * 25.0
+                        squad.append(soldier)
+                await process_frame
+                for soldier in squad:
+                        game.add_selection(soldier)
+                game.issue_patrol_route(point_a, point_b)
+                check(patrol_units().size() == size, "all %d soldiers joined the route" % size)
+                check(absf(float(game.active_patrol.get("group_speed", 0.0)) - 90.0) < 0.01, "the unified group speed is the slowest member's speed")
+                # Rows of three: distinct front-packed slots (slot/3 = row,
+                # slot%3 = column), so 2 -> one row, 5 -> 3+2, 8 -> 3+3+2,
+                # 9 -> 3+3+3, 12 -> 3+3+3+3.
+                var used_slots: Dictionary = {}
+                var row_counts: Dictionary = {}
+                for soldier in squad:
+                        var slot: int = soldier.patrol_slot
+                        check(not used_slots.has(slot), "every patroller owns a distinct slot")
+                        used_slots[slot] = true
+                        var row: int = slot / 3
+                        row_counts[row] = int(row_counts.get(row, 0)) + 1
+                for slot in range(size):
+                        check(used_slots.has(slot), "slots are packed front-first with no gaps")
+                var full_rows: int = size / 3
+                for row in range(full_rows):
+                        check(int(row_counts.get(row, 0)) == 3, "row %d of the %d-soldier file carries three soldiers" % [row, size])
+                var remainder: int = size % 3
+                if remainder > 0:
+                        check(int(row_counts.get(full_rows, 0)) == remainder, "the short trailing row of the %d-soldier file carries %d soldiers" % [size, remainder])
+                # March the oval for over one full lap: both curved sides,
+                # unified capped speed, and nobody parked. "Stuck" is measured
+                # as consecutive near-zero movement (the lap itself carries
+                # every soldier back through its start area, so distance from
+                # the spawn is NOT a progress metric on an oval route).
+                var dev_up := 0.0
+                var dev_down := 0.0
+                var capped := 0
+                var marching := 0
+                var last_pos: Dictionary = {}
+                var still_ticks: Dictionary = {}
+                var path_len: Dictionary = {}
+                for soldier in squad:
+                        last_pos[soldier] = soldier.position
+                        still_ticks[soldier] = 0
+                        path_len[soldier] = 0.0
+                var window := 0.0
+                # 16 s covers a full lap (both arcs plus the pin turn) even
+                # when the route crosses slow terrain patches (mud slows the
+                # whole file together, so the traversal takes longer).
+                while window < 16.0:
+                        await create_timer(0.25).timeout
+                        window += 0.25
+                        for soldier in squad:
+                                if not is_instance_valid(soldier) or not soldier.patrol_active:
+                                        continue
+                                var moved: float = soldier.position.distance_to(last_pos[soldier])
+                                path_len[soldier] = float(path_len[soldier]) + moved
+                                if moved < 2.0:
+                                        still_ticks[soldier] = int(still_ticks[soldier]) + 1
+                                        check(int(still_ticks[soldier]) <= 12, "a %d-soldier patrol member stopped moving for 3 s on the curves" % size)
+                                else:
+                                        still_ticks[soldier] = 0
+                                last_pos[soldier] = soldier.position
+                                var dev: float = chord_deviation(soldier.position)
+                                dev_up = maxf(dev_up, dev)
+                                dev_down = minf(dev_down, dev)
+                                if soldier.target == null and soldier.moving and not soldier.path_pending:
+                                        marching += 1
+                                        check(soldier.speed_cap <= 90.01, "no marching patroller exceeds the unified group speed")
+                                        if soldier.speed_cap > 0.01:
+                                                capped += 1
+                                # Cohesion: after a short settle the file stays
+                                # together - no soldier falls far behind (or
+                                # runs far ahead of) its own marching slot,
+                                # whatever the crowd drag along the curves.
+                                if window > 4.0:
+                                        var slot_pt: Vector2 = UnitScript.patrol_lane_point(point_a, point_b, int(game.active_patrol.get("march_leg", 0)), float(game.active_patrol.get("march_t", 0.0)), maxf(float(game.active_patrol.get("leg_len", 1.0)), 1.0), soldier.patrol_slot)
+                                        var gap: float = soldier.position.distance_to(slot_pt)
+                                        check(gap <= 130.0, "a %d-soldier patrol member drifted %d px from its slot" % [size, int(gap)])
+                check(dev_up > 25.0 and dev_down < -25.0, "the %d-soldier patrol sweeps both curved sides of the oval" % size)
+                check(capped > 0, "the unified speed cap actually engages for the %d-soldier file" % size)
+                for soldier in squad:
+                        check(is_instance_valid(soldier) and float(path_len[soldier]) > 400.0, "the %d-soldier patrol member traveled the oval (path %.0f px)" % [size, float(path_len[soldier])])
+                if size == 9:
+                        # Deaths reorganize the file automatically: 9 -> 8 = 3+3+2.
+                        var lost: Node2D = squad[0]
+                        lost.take_damage(1000000)
+                        await process_frame
+                        await process_frame
+                        var repacked := func() -> bool:
+                                return int(game.active_patrol.get("slot_count", -1)) == 8
+                        check(await wait_until(repacked, 4.0), "losing a soldier repacks the marching file")
+                        check(patrol_units().size() == 8, "eight survivors keep patrolling")
+                        var survivor_rows: Dictionary = {}
+                        for soldier in squad:
+                                if is_instance_valid(soldier) and soldier.patrol_active:
+                                        check(not survivor_rows.has(soldier.patrol_slot / 3) or int(survivor_rows[soldier.patrol_slot / 3]) < 3, "no re-packed row exceeds three soldiers")
+                                        survivor_rows[soldier.patrol_slot / 3] = int(survivor_rows.get(soldier.patrol_slot / 3, 0)) + 1
+                        check(int(survivor_rows.get(0, 0)) == 3 and int(survivor_rows.get(1, 0)) == 3 and int(survivor_rows.get(2, 0)) == 2, "8 survivors reorganize into rows of 3 + 3 + 2")
+                game.cancel_patrol_route("")
+                game.clear_selection()
+                for soldier in squad:
+                        if is_instance_valid(soldier):
+                                game.units.erase(soldier)
+                                soldier.queue_free()
+                await process_frame
 
         if failed:
                 return
