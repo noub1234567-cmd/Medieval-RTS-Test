@@ -1928,6 +1928,11 @@ func issue_defend_zone(center:Vector2)->void:
                 min_corner=min_corner.min(corner)
                 max_corner=max_corner.max(corner)
         center=Vector2(clampf(center.x,min_corner.x+DEFEND_ZONE_HALF*0.5,max_corner.x-DEFEND_ZONE_HALF*0.5),clampf(center.y,min_corner.y+DEFEND_ZONE_HALF*0.5,max_corner.y-DEFEND_ZONE_HALF*0.5))
+        # defend_zone_center MUST be set before the slot loop below:
+        # defend_zone_inset_clamp() clamps into defend_zone_rect(), which is
+        # centered on defend_zone_center - assigning it afterwards silently
+        # clamped every slot into a square around (0, 0) instead.
+        defend_zone_center=center
         var slots:Dictionary=FormationLayoutsScript.square_defense_slots(participants,center,DEFEND_ZONE_HALF)
         var group_id:=next_formation_group_id
         next_formation_group_id+=1
@@ -1943,7 +1948,6 @@ func issue_defend_zone(center:Vector2)->void:
                 unit.defend_zone_center=center
                 unit.defend_zone_half=DEFEND_ZONE_HALF
                 defend_zone_send_to_slot(unit,slot,group_id)
-        defend_zone_center=center
         defend_zone_visible=true
         active_defend_zone={"participants":participants.duplicate(),"roster":participants.duplicate(),"slots":{},"group_id":group_id,"settle_timer":0.0}
         for unit in participants:
@@ -1992,6 +1996,19 @@ func process_active_defend_zone(delta:float)->void:
         # A target that leaves the zone is dropped at once: defenders never
         # chase past the boundary, they march back to their slot instead.
         for unit in alive:
+                # A dead enemy is freed at once: release the defender BEFORE the
+                # typed read below. A freed reference compares EQUAL to null (so
+                # a plain `!= null` guard never catches it) but still aborts the
+                # typed Node2D assignment, which killed this whole processor -
+                # the drop logic, the allocator and the regroup timer - every
+                # frame until the next full reset. typeof() is the only reliable
+                # freed-state probe here (Godot 4 semantics).
+                if typeof(unit.target) == TYPE_OBJECT and not is_instance_valid(unit.target):
+                        unit.target=null
+                        if not unit.moving and not unit.path_pending:
+                                unit.destination=unit.defend_slot
+                                unit.moving=true
+                                unit.set_route(unit.defend_slot)
                 var current_target:Node2D=unit.target
                 if current_target!=null and is_instance_valid(current_target) and current_target.health>0 and not defend_zone_contains(current_target.position):
                         unit.target=null
