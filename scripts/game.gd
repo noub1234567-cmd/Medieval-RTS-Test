@@ -57,6 +57,7 @@ const PincerAttackAreaOverlayScript := preload("res://scripts/pincer_attack_area
 const VolleyFocusFormationScript := preload("res://scripts/volley_focus_formation.gd")
 const VolleyFocusOverlayScript := preload("res://scripts/volley_focus_area_overlay.gd")
 const DefendZoneOverlayScript := preload("res://scripts/defend_zone_overlay.gd")
+const PatrolRouteOverlayScript := preload("res://scripts/patrol_route_overlay.gd")
 const ProjectileScript := preload("res://scripts/projectile.gd")
 const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
 const FormationLayoutsScript := preload("res://scripts/formation_layouts.gd")
@@ -199,6 +200,19 @@ var active_protect_zone:Dictionary={}
 var protect_zone_center:=Vector2.ZERO
 var protect_zone_half:=0.0
 var protect_zone_building_half:=0.0
+# Patrol Command state: two route points, an overlay drawing both endpoint
+# pins and the dashed connecting line, and the roster of soldiers cycling
+# between them. Each participant carries its own route state on the unit
+# (unit.gd patrol_step / patrol_enforce); the game side owns the HUD flow,
+# the roster lifecycle and the manual-order cancellation notify - the same
+# split the zone commands above use.
+const PATROL_MIN_POINT_DISTANCE:=60.0
+var patrol_button:Button=null
+var patrol_target_mode:=false
+var patrol_point_a:=Vector2.ZERO
+var patrol_point_a_set:=false
+var patrol_route_overlay:Node2D=null
+var active_patrol:Dictionary={}
 var pending_pincer_flank:Dictionary={}
 var active_pincer_flank:Dictionary={}
 var pincer_flank_monitor = PincerFlankMonitorScript.new()
@@ -532,6 +546,11 @@ func _ready() -> void:
         protect_zone_overlay.z_index=91
         protect_zone_overlay.call("set_palette",Color(1.0,0.78,0.25,0.10),Color(1.0,0.78,0.25,0.95),Color(1.0,0.9,0.55,1.0),Color(1.0,0.95,0.75,1.0))
         add_child(protect_zone_overlay)
+        patrol_route_overlay=Node2D.new()
+        patrol_route_overlay.name="PatrolRouteOverlay"
+        patrol_route_overlay.set_script(PatrolRouteOverlayScript)
+        patrol_route_overlay.z_index=88
+        add_child(patrol_route_overlay)
         fog=FogScript.new()
         fog.name="FogOfWar"
         add_child(fog)
@@ -1024,6 +1043,9 @@ func _input(event:InputEvent) -> void:
                         refresh_protect_building_button()
                         help_label.text=I18NScript.t("protect_building_tap_cancelled")
                         return
+                if patrol_target_mode:
+                        cancel_patrol_config(I18NScript.t("patrol_config_cancelled"))
+                        return
                 if pincer_area_target_mode:
                         pincer_area_target_mode=false
                         refresh_pincer_flank_button()
@@ -1161,6 +1183,9 @@ func touch_tap(pos:Vector2)->void:
                 return
         if protect_target_mode:
                 try_issue_protect_building_at(pos)
+                return
+        if patrol_target_mode:
+                patrol_config_tap(pos)
                 return
         if pincer_area_target_mode:
                 issue_pincer_area_attack(pos)
@@ -1339,7 +1364,7 @@ func overlay_update() -> void:
 # Box selection conflict guards (drag-selection phase). Targeting modes own
 # taps only: a drag must never wipe the selection the player is aiming with.
 func any_targeting_mode_active() -> bool:
-        return volley_focus_target_mode or defend_zone_target_mode or protect_target_mode or pincer_area_target_mode or shielded_advance_target_mode or siege_tower_unload_mode or wall_preview_mode or placing_building or is_instance_valid(rally_setting_building)
+        return volley_focus_target_mode or defend_zone_target_mode or protect_target_mode or patrol_target_mode or pincer_area_target_mode or shielded_advance_target_mode or siege_tower_unload_mode or wall_preview_mode or placing_building or is_instance_valid(rally_setting_building)
 
 # Single choke point for "this press belongs to the HUD, not the battlefield".
 func is_over_hud(screen_pos:Vector2) -> bool:
@@ -1513,6 +1538,7 @@ func clear_selection() -> void:
         refresh_siege_tower_buttons()
         refresh_defend_zone_button()
         refresh_protect_building_button()
+        refresh_patrol_button()
         if is_instance_valid(selected_building):
                 selected_building.set_range_visible(false)
         selected_building=null
@@ -1536,7 +1562,7 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
         if is_instance_valid(minimap) and minimap.get_global_rect().has_point(screen_pos):return true
-        for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,volley_focus_button,phalanx_button,fighting_retreat_button,siege_escort_button,hold_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button,drag_select_button,defend_zone_button,protect_building_button]:
+        for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,volley_focus_button,phalanx_button,fighting_retreat_button,siege_escort_button,hold_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button,drag_select_button,defend_zone_button,protect_building_button,patrol_button]:
                 if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
         return false
 
@@ -1596,6 +1622,7 @@ func add_selection(u:Node2D) -> void:
         refresh_siege_tower_buttons()
         refresh_defend_zone_button()
         refresh_protect_building_button()
+        refresh_patrol_button()
 
 func get_selected_volley_focus_units()->Array[Node2D]:
         return VolleyFocusFormationScript.collect_ranged_units(selected,0)
@@ -1978,6 +2005,9 @@ func issue_defend_zone(center:Vector2)->void:
                 # One zone command per unit: taking the defend square releases
                 # the unit from any active Protect Building roster first.
                 detach_unit_from_protect_zone(unit)
+                # ...and from any active Patrol route (the route belongs to
+                # this soldier alone; the zone command takes over).
+                detach_unit_from_patrol_route(unit)
                 var slot:Vector2=defend_zone_inset_clamp(unit.get_free_destination(slots[unit]))
                 unit.target=null
                 unit.harvest_target_node=null
@@ -2267,6 +2297,8 @@ func issue_protect_building(structure:Node2D)->void:
                 # The square belongs to this building alone: take the unit out
                 # of any other zone command before handing it over.
                 detach_unit_from_defend_zone(unit)
+                # ...and out of any active Patrol route.
+                detach_unit_from_patrol_route(unit)
                 var slot:Vector2=zone_command_inset_clamp(unit.get_free_destination(slots[unit]),center,zone_half)
                 unit.target=null
                 unit.harvest_target_node=null
@@ -2357,6 +2389,150 @@ func update_protect_zone_overlay()->void:
         if not is_instance_valid(protect_zone_overlay):return
         if protect_zone_visible:protect_zone_overlay.call("show_square",protect_zone_center,protect_zone_half,protect_zone_building_half)
         else:protect_zone_overlay.call("clear_square")
+
+
+# ======================================================================
+# Patrol army command
+# The player selects combat units, presses Patrol, taps Point A and then
+# Point B: the soldiers march back and forth between the two points
+# forever, engaging only hostiles that enter their small engagement
+# circle (anchored where each fight started) and never chasing past it.
+# The movement/combat control lives on the unit (unit.gd patrol_step /
+# patrol_enforce) and reuses the standard march, path-finding and attack
+# chains - there is no duplicate movement or combat system here. The game
+# side owns the HUD flow, the roster lifecycle, the shared route overlay
+# and the manual-order cancellation, exactly like the zone commands above.
+# ======================================================================
+func refresh_patrol_button()->void:
+        if not is_instance_valid(patrol_button):return
+        patrol_button.visible=not selected_combat_units().is_empty() or patrol_target_mode or not active_patrol.is_empty()
+        if patrol_target_mode:patrol_button.text=I18NScript.t("patrol_tap_a") if not patrol_point_a_set else I18NScript.t("patrol_tap_b")
+        elif not active_patrol.is_empty():patrol_button.text=I18NScript.t("patrol_active")
+        else:patrol_button.text=I18NScript.t("patrol_btn")
+
+func begin_patrol_targeting()->void:
+        if not active_patrol.is_empty():
+                cancel_patrol_route(I18NScript.t("patrol_cancelled"))
+                return
+        if any_targeting_mode_active():
+                help_label.text=I18NScript.t("patrol_mode_busy")
+                return
+        if selected_combat_units().is_empty():
+                help_label.text=I18NScript.t("patrol_need_units")
+                return
+        patrol_target_mode=true
+        patrol_point_a_set=false
+        refresh_patrol_button()
+        help_label.text=I18NScript.t("patrol_tap_msg")
+
+func cancel_patrol_config(message:String="")->void:
+        patrol_target_mode=false
+        patrol_point_a_set=false
+        refresh_patrol_button()
+        update_patrol_route_overlay()
+        if message!="" and is_instance_valid(help_label):help_label.text=message
+
+# Configuration taps: the first tap places Point A (already visible), the
+# second places Point B and issues the route. Two too-close taps are
+# rejected so the route can never collapse onto a single point.
+func patrol_config_tap(pos:Vector2)->void:
+        if not patrol_point_a_set:
+                patrol_point_a=pos
+                patrol_point_a_set=true
+                refresh_patrol_button()
+                update_patrol_route_overlay()
+                help_label.text=I18NScript.t("patrol_point_b_msg")
+                return
+        if pos.distance_to(patrol_point_a)<PATROL_MIN_POINT_DISTANCE:
+                help_label.text=I18NScript.t("patrol_points_too_close")
+                return
+        var point_b:Vector2=pos
+        var point_a:Vector2=patrol_point_a
+        patrol_point_a_set=false
+        issue_patrol_route(point_a,point_b)
+
+func issue_patrol_route(point_a:Vector2,point_b:Vector2)->void:
+        patrol_target_mode=false
+        var participants:=selected_combat_units()
+        refresh_patrol_button()
+        if participants.is_empty():
+                help_label.text=I18NScript.t("patrol_need_units")
+                return
+        var group_id:=next_formation_group_id
+        next_formation_group_id+=1
+        for unit in participants:
+                # One route command per unit: joining the patrol releases the
+                # soldier from any active zone command roster first.
+                detach_unit_from_defend_zone(unit)
+                detach_unit_from_protect_zone(unit)
+                unit.target=null
+                unit.harvest_target_node=null
+                unit.storage_target=null
+                unit.build_target_site=null
+                unit.upgrade_target_building=null
+                unit.start_patrol_route(point_a,point_b)
+                # Take over at once: the first waypoint march is a system
+                # march aimed exactly at the recorded waypoint, so the
+                # manual-order notify stays silent.
+                unit.move_to(unit.patrol_waypoint,false)
+        active_patrol={"participants":participants.duplicate(),"roster":participants.duplicate(),"point_a":point_a,"point_b":point_b,"group_id":group_id}
+        update_patrol_route_overlay()
+        refresh_patrol_button()
+        help_label.text=I18NScript.tf("patrol_issued",[participants.size()])
+
+func detach_unit_from_patrol_route(unit:Node2D)->void:
+        if active_patrol.is_empty():return
+        var participants:Array=active_patrol.get("participants",[])
+        if not participants.has(unit):return
+        unit.end_patrol()
+        participants.erase(unit)
+        active_patrol["participants"]=participants
+        var roster:Array=active_patrol.get("roster",[])
+        if roster.has(unit):roster.erase(unit);active_patrol["roster"]=roster
+
+# A participant that received a player order (move/attack through
+# unit.move_to / attack_target) or was picked up by another command leaves
+# the route alone; the rest of the squad keeps patrolling. The route's own
+# system marches aim exactly at the unit's current waypoint and stay silent.
+func notify_patrol_manual_order(unit:Node2D,order_point:Vector2)->void:
+        if not is_instance_valid(unit):return
+        if active_patrol.is_empty():return
+        var participants:Array=active_patrol.get("participants",[])
+        if not participants.has(unit):return
+        if order_point.distance_to(unit.patrol_waypoint)<=24.0:return
+        detach_unit_from_patrol_route(unit)
+        if is_instance_valid(help_label):help_label.text=I18NScript.t("patrol_cancelled_manual")
+
+func cancel_patrol_route(message:String="")->void:
+        var release_list:Array=active_patrol.get("roster",active_patrol.get("participants",[]))
+        for unit in release_list:
+                if not is_instance_valid(unit):continue
+                unit.end_patrol()
+        active_patrol.clear()
+        patrol_target_mode=false
+        patrol_point_a_set=false
+        update_patrol_route_overlay()
+        refresh_patrol_button()
+        if message!="" and is_instance_valid(help_label):help_label.text=message
+
+func process_active_patrol_route()->void:
+        if active_patrol.is_empty():return
+        var participants:Array=active_patrol.get("participants",[])
+        var alive:Array=[]
+        for unit in participants:
+                if is_instance_valid(unit) and unit.health>0 and unit.patrol_active:alive.append(unit)
+        if alive.size()!=participants.size():active_patrol["participants"]=alive
+        if alive.is_empty():
+                cancel_patrol_route(I18NScript.t("patrol_all_released"))
+
+func update_patrol_route_overlay()->void:
+        if not is_instance_valid(patrol_route_overlay):return
+        if not active_patrol.is_empty():
+                patrol_route_overlay.call("show_route",active_patrol.get("point_a",Vector2.ZERO),active_patrol.get("point_b",Vector2.ZERO))
+        elif patrol_target_mode and patrol_point_a_set:
+                patrol_route_overlay.call("show_pending",patrol_point_a)
+        else:
+                patrol_route_overlay.call("clear_route")
 
 
 func get_selected_shielded_advance_units()->Dictionary:
@@ -4383,6 +4559,21 @@ func create_hud() -> void:
         protect_building_button.visible=false
         protect_building_button.pressed.connect(begin_protect_building_targeting)
         hud.add_child(protect_building_button)
+        patrol_button=Button.new()
+        patrol_button.text=I18NScript.t("patrol_btn")
+        patrol_button.custom_minimum_size=Vector2(176,44)
+        patrol_button.anchor_left=1.0
+        patrol_button.anchor_right=1.0
+        patrol_button.anchor_top=1.0
+        patrol_button.anchor_bottom=1.0
+        patrol_button.offset_left=-1288.0
+        patrol_button.offset_right=-1112.0
+        patrol_button.offset_top=-118.0
+        patrol_button.offset_bottom=-68.0
+        patrol_button.z_index=100
+        patrol_button.visible=false
+        patrol_button.pressed.connect(begin_patrol_targeting)
+        hud.add_child(patrol_button)
         fighting_retreat_button=Button.new()
         fighting_retreat_button.text="Fighting Retreat"
         fighting_retreat_button.custom_minimum_size=Vector2(176,44)
@@ -6552,6 +6743,7 @@ func _process(delta:float) -> void:
         process_pending_volley_focus(delta)
         process_active_defend_zone(delta)
         process_active_protect_zone(delta)
+        process_active_patrol_route()
         process_pending_pincer_flank(delta)
         process_pincer_area_queue()
         process_breach_and_storm(delta)

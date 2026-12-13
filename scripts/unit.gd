@@ -89,6 +89,20 @@ var defend_zone_managed:=false
 var defend_slot:=Vector2.ZERO
 var defend_zone_center:=Vector2.ZERO
 var defend_zone_half:=0.0
+# Patrol Command (player army command): the unit marches back and forth
+# between two map points forever, engaging only what enters its small
+# engagement circle (anchored where each fight started) and never chasing
+# past it. All route/engagement geometry lives on the unit as plain
+# world-space values so the behavior stays deterministic and independent
+# of the camera - the same contract the defend-zone fields above use.
+var patrol_active:=false
+var patrol_point_a:=Vector2.ZERO
+var patrol_point_b:=Vector2.ZERO
+var patrol_waypoint:=Vector2.ZERO
+var patrol_anchor:=Vector2.ZERO
+var patrol_scan_timer:=0.0
+var patrol_reissue_timer:=0.0
+var patrol_ignored:Dictionary={}
 # E2 (phase 17): when a soldier is dispatched to capture a map landmark, the
 # landmark node reference is parked here; auto-acquire is suppressed while it
 # is set so idle-acquire never yanks the courier into a chase mid-march. The
@@ -453,6 +467,12 @@ func move_to(p:Vector2,snap_to_cell:bool=true)->void:
                 manual_order_parent.notify_volley_focus_manual_order(self)
         if manual_order_parent!=null and manual_order_parent.has_method("notify_defend_zone_manual_order"):
                 manual_order_parent.notify_defend_zone_manual_order(self,p)
+        # Patrol Command: a player-issued march cancels that unit's route. The
+        # notify compares the requested point with the unit's current patrol
+        # waypoint first, so the patrol system's own waypoint marches stay
+        # silent (same contract as the defend-slot notify above).
+        if manual_order_parent!=null and manual_order_parent.has_method("notify_patrol_manual_order"):
+                manual_order_parent.notify_patrol_manual_order(self,p)
         formation_group_id=-1
         formation_hold=false
         auto_engaged=false
@@ -673,6 +693,11 @@ func attack_target(enemy:Node2D,release_formation:=true)->void:
         # in-zone engagements and enemy retaliations arrive with release_formation=false.
         if release_formation and command_parent!=null and command_parent.has_method("notify_defend_zone_manual_order"):
                 command_parent.notify_defend_zone_manual_order(self,enemy.position if is_instance_valid(enemy) else position)
+        # Patrol Command: only an explicit (player) attack releases the route;
+        # the patrol's own engagements and enemy retaliations arrive with
+        # release_formation=false and never touch the command.
+        if release_formation and command_parent!=null and command_parent.has_method("notify_patrol_manual_order"):
+                command_parent.notify_patrol_manual_order(self,enemy.position if is_instance_valid(enemy) else position)
         if command_parent!=null and command_parent.has_method("notify_wall_batch_manual_order"):
                 command_parent.notify_wall_batch_manual_order(self)
         clear_production_assignment()
@@ -717,6 +742,11 @@ func return_from_auto_engagement()->void:
 func auto_acquire_enemy()->void:
         var parent=get_parent()
         if parent==null:return
+        # Patrol Command owns acquisition for its units: the route step below
+        # engages only what enters the small engagement circle, and the
+        # standard detection/chase behavior must never override the patrol.
+        if patrol_active:
+                return
         # Defend Position owns acquisition for its managed units: they engage
         # enemies that are inside the square zone (regardless of the global
         # auto-attack toggle - that is the whole point of the command) and drift
@@ -880,6 +910,140 @@ func defend_zone_enforce()->void:
         var bottom:=rect.end.y-inset
         if position.x<left or position.x>right or position.y<top or position.y>bottom:
                 position=Vector2(clampf(position.x,left,right),clampf(position.y,top,bottom))
+
+# ======================================================================
+# Patrol Command (unit side)
+# While patrol_active this soldier is owned by the route: it marches back
+# and forth between Point A and Point B, engages only hostiles inside its
+# small engagement circle (PATROL_ENGAGE_RADIUS around the anchor recorded
+# when the fight started) and never chases past that circle. Enemies inside
+# the wider detection radius but beyond the engagement circle are watched
+# but deliberately NOT pursued - the patrol keeps its route instead of
+# drifting after something it cannot reach without leaving its permitted
+# engagement area. Everything reuses the existing march machinery
+# (move_to / set_route / move_along_route) and the standard attack chain;
+# the enemy-chase rules are guarded twice: auto-acquisition refuses
+# patrollers (see auto_acquire_enemy) and patrol_enforce() clamps/drops at
+# the end of every frame exactly like defend_zone_enforce() does.
+# ======================================================================
+const PATROL_DETECTION_RADIUS:=200.0
+const PATROL_ENGAGE_RADIUS:=90.0
+const PATROL_ESCAPE_IGNORE_SECONDS:=3.0
+const PATROL_WAYPOINT_ARRIVAL:=16.0
+
+func start_patrol_route(point_a:Vector2,point_b:Vector2)->void:
+        patrol_active=true
+        patrol_point_a=point_a
+        patrol_point_b=point_b
+        patrol_waypoint=point_a
+        patrol_anchor=position
+        patrol_scan_timer=0.0
+        patrol_reissue_timer=0.0
+        patrol_ignored.clear()
+        hold_position=false
+        auto_engaged=false
+        formation_hold=false
+
+func end_patrol()->void:
+        patrol_active=false
+        patrol_ignored.clear()
+
+# One patroller per hostile: an enemy already fought by another route member
+# is skipped by this scan (mirrors the documented zone allocator contract -
+# the old nearest-enemy grab made every idle patroller dogpile the first
+# raider while a second enemy starved behind the pile-on, which is exactly
+# the frame-rate-dependent flake the defend system fixed).
+func patrol_enemy_is_taken(parent:Node,enemy:Node2D)->bool:
+        for other in parent.units:
+                if other==self or not is_instance_valid(other):continue
+                if int(other.team)!=0 or not other.patrol_active:continue
+                if other.health<=0:continue
+                if other.target==enemy:return true
+        return false
+
+# Nearest hostile that may be engaged: within the engagement radius of the
+# unit's CURRENT position, alive, on the field, not on the short escape
+# ignore list and not already taken by another patroller. Excluded support
+# IDs never engage (same roster the auto attack and the zone allocator skip).
+func patrol_engagement_candidate(parent:Node)->Node2D:
+        if parent==null or not ("units" in parent):return null
+        if soldier_data!=null and soldier_data.unit_id in AUTO_ATTACK_EXCLUDED:return null
+        if is_general or chaos_frozen:return null
+        var closest:Node2D=null
+        var nearest:=PATROL_ENGAGE_RADIUS
+        for candidate in parent.units:
+                if not is_instance_valid(candidate) or candidate.team!=1 or candidate.health<=0 or candidate.sheltered:continue
+                if patrol_ignored.has(candidate.get_instance_id()):continue
+                if patrol_enemy_is_taken(parent,candidate):continue
+                var d:=position.distance_to(candidate.position)
+                if d<nearest:
+                        if d>100.0 and candidate.has_method("is_concealed") and candidate.call("is_concealed"):continue
+                        nearest=d
+                        closest=candidate
+        return closest
+
+func patrol_step(parent:Node,delta:float)->void:
+        # A non-route order that takes the soldier over (Hold Position,
+        # garrison, shelter) ends its patrol; the game roster prune closes
+        # the command when its last participant leaves.
+        if hold_position or sheltered or shelter_pending or health<=0 or chaos_frozen:
+                end_patrol()
+                return
+        var expired:Array=[]
+        for enemy_id in patrol_ignored:
+                patrol_ignored[enemy_id]=maxf(0.0,float(patrol_ignored[enemy_id])-delta)
+                if float(patrol_ignored[enemy_id])<=0.0:expired.append(enemy_id)
+        for enemy_id in expired:patrol_ignored.erase(enemy_id)
+        # Engagement bookkeeping: a dead target releases the route at once; a
+        # target that left the engagement circle is dropped and briefly
+        # ignored, so a fleeing enemy can never drag the patrol after it and
+        # the re-acquire cycle can never drift into a chase.
+        if target!=null:
+                if not is_instance_valid(target) or target.health<=0:
+                        target=null
+                        moving=false
+                        path_pending=false
+                        route=PackedVector2Array()
+                elif target.position.distance_to(patrol_anchor)>PATROL_ENGAGE_RADIUS:
+                        patrol_ignored[target.get_instance_id()]=PATROL_ESCAPE_IGNORE_SECONDS
+                        target=null
+                        moving=false
+                        path_pending=false
+                        route=PackedVector2Array()
+        if target!=null:
+                return
+        # Acquisition: engage the nearest hostile inside the engagement circle
+        # (throttled scan, deterministic cadence like every other timer).
+        patrol_scan_timer-=delta
+        if patrol_scan_timer<=0.0:
+                patrol_scan_timer=0.3
+                var enemy:=patrol_engagement_candidate(parent)
+                if enemy!=null:
+                        patrol_anchor=position
+                        attack_target(enemy,false)
+                        return
+        # Route movement: keep cycling between the two points. Arrival swaps
+        # the waypoint, so the A-to-B route always continues exactly where it
+        # stopped after an engagement instead of restarting it.
+        if not moving and not path_pending:
+                if position.distance_to(patrol_waypoint)<=PATROL_WAYPOINT_ARRIVAL:
+                        patrol_waypoint=patrol_point_b if patrol_waypoint.distance_to(patrol_point_a)<1.0 else patrol_point_a
+                patrol_reissue_timer-=delta
+                if patrol_reissue_timer<=0.0:
+                        patrol_reissue_timer=1.0
+                        move_to(patrol_waypoint,false)
+
+# Hard engagement guarantee, applied after movement and collision resolution
+# every frame: while a patroller fights, it can never stand outside its
+# engagement circle, and the target escape itself is dropped by patrol_step
+# (no chasing past the boundary, ever).
+func patrol_enforce()->void:
+        if not patrol_active or target==null:return
+        if not is_instance_valid(target) or target.health<=0:return
+        var offset:Vector2=position-patrol_anchor
+        var distance:=offset.length()
+        if distance>PATROL_ENGAGE_RADIUS and distance>0.001:
+                position=patrol_anchor+offset.normalized()*(PATROL_ENGAGE_RADIUS-3.0)
 
 func take_damage(amount:int, damage_type:String="melee")->void:
         if sheltered or health<=0:return
@@ -1173,6 +1337,11 @@ func _process(delta:float)->void:
                 auto_acquire_enemy()
         if auto_engaged and target!=null and position.distance_to(auto_origin)>detection_range*1.6:
                 return_from_auto_engagement()
+        # Patrol Command: while the route is active it owns movement and
+        # target selection for this soldier, every frame (auto_acquire_enemy
+        # refuses patrollers, see above).
+        if patrol_active and team==0 and health>0:
+                patrol_step(parent_for_enemy,delta)
         # Order-completion watchdog: a 'moving' unit without a combat order must
         # either arrive or keep making real approach progress toward its
         # destination.
@@ -1310,6 +1479,9 @@ func _process(delta:float)->void:
         # collision resolution, so the position a frame ends on is always inside
         # the square (for units that are already inside it).
         defend_zone_enforce()
+        # Patrol Command: the same end-of-frame contract for the engagement
+        # circle - a fighting patroller never ends a frame outside it.
+        patrol_enforce()
 
 func process_field_healing(delta:float)->void:
         # H1-class fix: field healing was hardcoded to team 0 - enemy medics
