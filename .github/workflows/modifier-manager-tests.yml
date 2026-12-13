@@ -140,6 +140,8 @@ jobs:
         run: godot --headless --path . --script tests/test_pincer_flank_monitor.gd
       - name: Run test_power_bar_alerts
         run: godot --headless --path . --script tests/test_power_bar_alerts.gd
+      - name: Run test_protect_building
+        run: godot --headless --path . --script tests/test_protect_building.gd
       - name: Run test_scout
         run: godot --headless --path . --script tests/test_scout.gd
       - name: Run test_shielded_advance_formation
@@ -187,5 +189,8 @@ jobs:
 # 17 map/terrain/landmark suite, the phase 18 quality suite (determinism,
 # economy delta audit, chaos resilience, battle properties, behavioral
 # fingerprint), the phase 19 performance benchmark and Monte Carlo smoke,
-# the phase 20 power-bar/battle-flow interface, and the drag box-selection
-# suite (tap preservation, targeting-mode guards, HUD zones, touch/pan split).
+# the phase 20 power-bar/battle-flow interface, the drag box-selection
+# suite (tap preservation, targeting-mode guards, HUD zones, touch/pan
+# split), the Defend Position zone-command suite and the Protect
+# Building guard suite (four-side ring, footprint-adaptive square,
+# building-destruction cancellation, camera anchoring).
