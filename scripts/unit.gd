@@ -103,6 +103,15 @@ var patrol_anchor:=Vector2.ZERO
 var patrol_scan_timer:=0.0
 var patrol_reissue_timer:=0.0
 var patrol_ignored:Dictionary={}
+# Organized patrol march (improvement pass on the existing command): every
+# patroller owns one slot in the marching file - rows of three, columns at
+# fixed lateral spacing - and the game advances a shared march progress
+# (active_patrol march_leg/march_t) along the current leg's curved arc. The
+# slot index and the resume flag are the only new per-unit state; the slot
+# assignment itself lives on the game side so roster changes (deaths,
+# detachments) re-pack the remaining soldiers into rows of three in one place.
+var patrol_slot:=0
+var patrol_resume:=false
 # E2 (phase 17): when a soldier is dispatched to capture a map landmark, the
 # landmark node reference is parked here; auto-acquire is suppressed while it
 # is set so idle-acquire never yanks the courier into a chase mid-march. The
@@ -930,6 +939,115 @@ const PATROL_DETECTION_RADIUS:=200.0
 const PATROL_ENGAGE_RADIUS:=90.0
 const PATROL_ESCAPE_IGNORE_SECONDS:=3.0
 const PATROL_WAYPOINT_ARRIVAL:=16.0
+# Elliptical route geometry: leg 0 sweeps A -> B on one side of the chord,
+# leg 1 sweeps B -> A on the opposite side, and both use a sin^2 lateral
+# offset - exactly zero at the pins AND with a vanishing lateral rate there,
+# so the two arcs share one tangent line at A and B and join into one smooth
+# closed oval. The bulge stays moderate and practical: a fraction of the
+# chord length, clamped to a fixed band regardless of how long the player's
+# route is.
+const PATROL_CURVE_RATIO:=0.12
+const PATROL_CURVE_MIN:=30.0
+const PATROL_CURVE_MAX:=70.0
+# Polyline resolution for arc-length integration and progress projection.
+const PATROL_ARC_SAMPLES:=24
+# Marching file: three soldiers per row. Slots are numbered front-to-back;
+# slot/3 is the row (trailing distance behind the group's front), slot%3 is
+# the column (left/center/right). Spacing keeps every soldier clear of the
+# unit separation radius, and the lateral spread fades to zero at the pins
+# so the whole file can turn around at A and B without leaving the route.
+const PATROL_COLUMN_SPACING:=26.0
+const PATROL_ROW_SPACING:=34.0
+# Slot tracking cadence: a patroller re-issues its slot march when its
+# destination trails the live slot by this much, at most once per interval.
+const PATROL_SLOT_RETRACK:=24.0
+const PATROL_SLOT_REISSUE:=0.25
+# Unified group speed: while a patroller tracks its slot (closer than this
+# radius) its march is capped at the group speed - the slowest member - so
+# nobody runs ahead. Beyond the radius it catches up at its own speed. The
+# radius sits well above the re-track threshold so a steady march stays
+# capped instead of flickering between cap and catch-up every beat.
+const PATROL_GROUP_CAP_RADIUS:=48.0
+# After a fight ends the soldier first walks back to the waypoint it was
+# marching toward when the fight started (the route continues exactly where
+# it stopped, never restarts) before slot tracking takes over again.
+const PATROL_RESUME_ARRIVAL:=24.0
+
+# --- Patrol route geometry (shared by the unit march, the route overlay
+# --- and the tests; pure functions so the behavior stays deterministic).
+static func patrol_bulge(chord:float)->float:
+        return clampf(chord*PATROL_CURVE_RATIO,PATROL_CURVE_MIN,PATROL_CURVE_MAX)
+
+static func patrol_arc_point(point_a:Vector2,point_b:Vector2,leg:int,t:float)->Vector2:
+        var span:=point_b-point_a
+        var dist:=span.length()
+        if dist<1.0:return point_a
+        var dir:=span/dist
+        var perp:=Vector2(-dir.y,dir.x)
+        var forward:=leg%2==0
+        var tc:=clampf(t,0.0,1.0)
+        var base:=point_a.lerp(point_b,tc) if forward else point_b.lerp(point_a,tc)
+        var side:=1.0 if forward else -1.0
+        var wave:=sin(PI*tc)
+        return base+perp*(side*patrol_bulge(dist)*wave*wave)
+
+static func patrol_arc_tangent(point_a:Vector2,point_b:Vector2,leg:int,t:float)->Vector2:
+        var span:=point_b-point_a
+        var dist:=span.length()
+        if dist<1.0:return Vector2.RIGHT
+        var dir:=span/dist
+        var perp:=Vector2(-dir.y,dir.x)
+        var forward:=leg%2==0
+        var tc:=clampf(t,0.0,1.0)
+        var travel:=span if forward else -span
+        var side:=1.0 if forward else -1.0
+        var wave:=sin(2.0*PI*tc)
+        var tangent:=travel+perp*(side*patrol_bulge(dist)*PI*wave)
+        return tangent.normalized() if tangent.length()>0.001 else (dir if forward else -dir)
+
+static func patrol_leg_length(point_a:Vector2,point_b:Vector2,leg:int)->float:
+        var total:=0.0
+        var prev:=patrol_arc_point(point_a,point_b,leg,0.0)
+        for k in range(1,PATROL_ARC_SAMPLES+1):
+                var cur:=patrol_arc_point(point_a,point_b,leg,float(k)/float(PATROL_ARC_SAMPLES))
+                total+=prev.distance_to(cur)
+                prev=cur
+        return total
+
+static func patrol_arc_polyline(point_a:Vector2,point_b:Vector2,leg:int)->PackedVector2Array:
+        var points:=PackedVector2Array()
+        for k in range(PATROL_ARC_SAMPLES+1):
+                points.append(patrol_arc_point(point_a,point_b,leg,float(k)/float(PATROL_ARC_SAMPLES)))
+        return points
+
+# Arc progress (0..1) of a world position: nearest sample of the leg arc.
+# Used to order the marching file front-to-back when slots are assigned.
+static func patrol_progress(point_a:Vector2,point_b:Vector2,leg:int,pos:Vector2)->float:
+        var best:=0.0
+        var best_d:=INF
+        for k in range(PATROL_ARC_SAMPLES+1):
+                var t:=float(k)/float(PATROL_ARC_SAMPLES)
+                var d:=pos.distance_to(patrol_arc_point(point_a,point_b,leg,t))
+                if d<best_d:
+                        best_d=d
+                        best=t
+        return best
+
+# The world point a patroller slot marches toward: the row's staggered
+# progress along the arc plus the column's lateral offset, with the lateral
+# spread fading out at the pins so every column connects exactly at A and B.
+static func patrol_lane_point(point_a:Vector2,point_b:Vector2,leg:int,march_t:float,leg_len:float,slot:int)->Vector2:
+        var row:=slot/3
+        var col:=slot%3
+        var stagger:=float(row)*PATROL_ROW_SPACING/maxf(leg_len,1.0)
+        var t:=clampf(clampf(march_t,0.0,1.0)-stagger,0.0,1.0)
+        var base:=patrol_arc_point(point_a,point_b,leg,t)
+        var spread:=sin(PI*t)
+        spread=spread*spread
+        if spread<=0.0001:return base
+        var tangent:=patrol_arc_tangent(point_a,point_b,leg,t)
+        var normal:=Vector2(-tangent.y,tangent.x)
+        return base+normal*(float(col-1)*PATROL_COLUMN_SPACING*spread)
 
 func start_patrol_route(point_a:Vector2,point_b:Vector2)->void:
         patrol_active=true
@@ -940,6 +1058,8 @@ func start_patrol_route(point_a:Vector2,point_b:Vector2)->void:
         patrol_scan_timer=0.0
         patrol_reissue_timer=0.0
         patrol_ignored.clear()
+        patrol_slot=0
+        patrol_resume=false
         hold_position=false
         auto_engaged=false
         formation_hold=false
@@ -947,6 +1067,10 @@ func start_patrol_route(point_a:Vector2,point_b:Vector2)->void:
 func end_patrol()->void:
         patrol_active=false
         patrol_ignored.clear()
+        # A released soldier must not keep marching under the group's speed cap
+        # (move_to and attack_target clear it on their own; ending the route
+        # without a new order leaves the last cap behind otherwise).
+        speed_cap=0.0
 
 # One patroller per hostile: an enemy already fought by another route member
 # is skipped by this scan (mirrors the documented zone allocator contract -
@@ -997,19 +1121,24 @@ func patrol_step(parent:Node,delta:float)->void:
         # Engagement bookkeeping: a dead target releases the route at once; a
         # target that left the engagement circle is dropped and briefly
         # ignored, so a fleeing enemy can never drag the patrol after it and
-        # the re-acquire cycle can never drift into a chase.
+        # the re-acquire cycle can never drift into a chase. Either way the
+        # fight ended, so the soldier must first walk back to the waypoint it
+        # was marching toward when the fight started - the route continues
+        # exactly where it stopped instead of jumping to the file's new slot.
         if target!=null:
                 if not is_instance_valid(target) or target.health<=0:
                         target=null
                         moving=false
                         path_pending=false
                         route=PackedVector2Array()
+                        patrol_resume=true
                 elif target.position.distance_to(patrol_anchor)>PATROL_ENGAGE_RADIUS:
                         patrol_ignored[target.get_instance_id()]=PATROL_ESCAPE_IGNORE_SECONDS
                         target=null
                         moving=false
                         path_pending=false
                         route=PackedVector2Array()
+                        patrol_resume=true
         if target!=null:
                 return
         # Acquisition: engage the nearest hostile inside the engagement circle
@@ -1022,16 +1151,54 @@ func patrol_step(parent:Node,delta:float)->void:
                         patrol_anchor=position
                         attack_target(enemy,false)
                         return
-        # Route movement: keep cycling between the two points. Arrival swaps
-        # the waypoint, so the A-to-B route always continues exactly where it
-        # stopped after an engagement instead of restarting it.
-        if not moving and not path_pending:
-                if position.distance_to(patrol_waypoint)<=PATROL_WAYPOINT_ARRIVAL:
-                        patrol_waypoint=patrol_point_b if patrol_waypoint.distance_to(patrol_point_a)<1.0 else patrol_point_a
-                patrol_reissue_timer-=delta
+        # Route movement: the marching file. The game advances one shared
+        # progress value (active_patrol march_leg/march_t) along the current
+        # leg's curved arc; this soldier's slot (rows of three) maps that
+        # progress onto a world point, and the standard march machinery
+        # (move_to / request_path / move_along_route) walks it there at the
+        # group's unified speed. After a fight the stored waypoint comes
+        # first, so an engagement never restarts or reshuffles the route.
+        var march:Dictionary={}
+        if parent!=null:
+                var state:Variant=parent.get("active_patrol")
+                if state!=null and typeof(state)==TYPE_DICTIONARY:
+                        march=state
+        var slot:=Vector2.ZERO
+        var slot_valid:=false
+        if not march.is_empty() and march.has("march_t"):
+                slot=patrol_lane_point(patrol_point_a,patrol_point_b,int(march.get("march_leg",0)),float(march.get("march_t",0.0)),maxf(float(march.get("leg_len",1.0)),1.0),patrol_slot)
+                slot_valid=true
+        if patrol_resume:
+                if position.distance_to(patrol_waypoint)>PATROL_RESUME_ARRIVAL:
+                        patrol_reissue_timer-=delta
+                        if patrol_reissue_timer<=0.0:
+                                patrol_reissue_timer=PATROL_SLOT_REISSUE
+                                move_to(patrol_waypoint,false)
+                        return
+                patrol_resume=false
+        if not slot_valid:
+                # Defensive fallback (march state missing): keep the old
+                # waypoint march so the soldier never freezes mid-route.
+                if not moving and not path_pending and position.distance_to(patrol_waypoint)>PATROL_WAYPOINT_ARRIVAL:
+                        patrol_reissue_timer-=delta
+                        if patrol_reissue_timer<=0.0:
+                                patrol_reissue_timer=PATROL_SLOT_REISSUE
+                                move_to(patrol_waypoint,false)
+                return
+        patrol_reissue_timer-=delta
+        var idle:=not moving and not path_pending
+        var stale:=moving and destination.distance_to(slot)>PATROL_SLOT_RETRACK
+        if (idle and position.distance_to(slot)>PATROL_WAYPOINT_ARRIVAL) or stale:
                 if patrol_reissue_timer<=0.0:
-                        patrol_reissue_timer=1.0
-                        move_to(patrol_waypoint,false)
+                        patrol_reissue_timer=PATROL_SLOT_REISSUE
+                        patrol_waypoint=slot
+                        move_to(slot,false)
+                        # Unified group speed: tracking soldiers march at the
+                        # group's (slowest member's) base speed so the file
+                        # stays together; a soldier far from its slot keeps
+                        # its own speed to catch back up. Set AFTER move_to,
+                        # which clears the cap for every fresh march.
+                        speed_cap=maxf(0.0,float(march.get("group_speed",0.0))) if position.distance_to(slot)<=PATROL_GROUP_CAP_RADIUS else 0.0
 
 # Hard engagement guarantee, applied after movement and collision resolution
 # every frame: while a patroller fights, it can never stand outside its

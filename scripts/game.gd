@@ -58,6 +58,7 @@ const VolleyFocusFormationScript := preload("res://scripts/volley_focus_formatio
 const VolleyFocusOverlayScript := preload("res://scripts/volley_focus_area_overlay.gd")
 const DefendZoneOverlayScript := preload("res://scripts/defend_zone_overlay.gd")
 const PatrolRouteOverlayScript := preload("res://scripts/patrol_route_overlay.gd")
+const UnitScript := preload("res://scripts/unit.gd")
 const ProjectileScript := preload("res://scripts/projectile.gd")
 const TacticRequirementValidatorScript := preload("res://scripts/tactic_requirement_validator.gd")
 const FormationLayoutsScript := preload("res://scripts/formation_layouts.gd")
@@ -207,6 +208,10 @@ var protect_zone_building_half:=0.0
 # the roster lifecycle and the manual-order cancellation notify - the same
 # split the zone commands above use.
 const PATROL_MIN_POINT_DISTANCE:=60.0
+# Seconds the marching file holds together at a route pin before turning
+# onto the return arc - the same one-beat rhythm the straight route used to
+# take at each waypoint swap, now spent turning the formation around.
+const PATROL_PIN_HOLD:=1.0
 var patrol_button:Button=null
 var patrol_target_mode:=false
 var patrol_point_a:=Vector2.ZERO
@@ -2471,14 +2476,54 @@ func issue_patrol_route(point_a:Vector2,point_b:Vector2)->void:
                 unit.build_target_site=null
                 unit.upgrade_target_building=null
                 unit.start_patrol_route(point_a,point_b)
+        # Unified group speed: the whole file marches at the slowest member's
+        # base speed (per-unit terrain/slow/rally multipliers still apply on
+        # top, so every soldier keeps its own movement mechanics).
+        var group_speed:=INF
+        for unit in participants:
+                group_speed=minf(group_speed,float(unit.speed))
+        if group_speed==INF or group_speed<=0.0:group_speed=120.0
+        for unit in participants:
                 # Take over at once: the first waypoint march is a system
                 # march aimed exactly at the recorded waypoint, so the
                 # manual-order notify stays silent.
                 unit.move_to(unit.patrol_waypoint,false)
-        active_patrol={"participants":participants.duplicate(),"roster":participants.duplicate(),"point_a":point_a,"point_b":point_b,"group_id":group_id}
+                unit.speed_cap=group_speed
+        active_patrol={"participants":participants.duplicate(),"roster":participants.duplicate(),"point_a":point_a,"point_b":point_b,"group_id":group_id,
+                # Organized march state: shared progress along the current
+                # leg's arc (0..1), the leg index (0 = A->B, 1 = B->A on the
+                # opposite arc), the arc length used to convert spacing into
+                # progress, the unified speed, and the slot-pack size so any
+                # roster change repacks the rows of three exactly once.
+                "march_leg":0,"march_t":0.0,"march_hold":0.0,
+                "leg_len":UnitScript.patrol_leg_length(point_a,point_b,0),
+                "group_speed":group_speed,"slot_count":-1}
+        assign_patrol_slots(participants)
         update_patrol_route_overlay()
         refresh_patrol_button()
         help_label.text=I18NScript.tf("patrol_issued",[participants.size()])
+
+# Pack the marching file: order the alive patrollers front-to-back along the
+# current leg's arc (deterministic tie-break on spawn_index, never instance
+# ids) and hand out slots - three soldiers per row, the remainder walks the
+# short row behind. Called on issue and whenever the roster changes, so
+# deaths and detachments automatically reorganize the survivors.
+func assign_patrol_slots(alive:Array)->void:
+        if active_patrol.is_empty():return
+        var leg:=int(active_patrol.get("march_leg",0))
+        var point_a:Vector2=active_patrol.get("point_a",Vector2.ZERO)
+        var point_b:Vector2=active_patrol.get("point_b",Vector2.ZERO)
+        var ordered:=alive.duplicate()
+        ordered.sort_custom(func(x,y):
+                var tx:=UnitScript.patrol_progress(point_a,point_b,leg,x.position)
+                var ty:=UnitScript.patrol_progress(point_a,point_b,leg,y.position)
+                if tx!=ty:return tx>ty
+                return int(x.spawn_index)<int(y.spawn_index))
+        var index:=0
+        for unit in ordered:
+                unit.patrol_slot=index
+                index+=1
+        active_patrol["slot_count"]=alive.size()
 
 func detach_unit_from_patrol_route(unit:Node2D)->void:
         if active_patrol.is_empty():return
@@ -2515,7 +2560,7 @@ func cancel_patrol_route(message:String="")->void:
         refresh_patrol_button()
         if message!="" and is_instance_valid(help_label):help_label.text=message
 
-func process_active_patrol_route()->void:
+func process_active_patrol_route(delta:float)->void:
         if active_patrol.is_empty():return
         var participants:Array=active_patrol.get("participants",[])
         var alive:Array=[]
@@ -2524,11 +2569,63 @@ func process_active_patrol_route()->void:
         if alive.size()!=participants.size():active_patrol["participants"]=alive
         if alive.is_empty():
                 cancel_patrol_route(I18NScript.t("patrol_all_released"))
+                return
+        # Roster changed (death, detachment): repack the survivors into rows
+        # of three and refresh the unified speed from the remaining members.
+        if alive.size()!=int(active_patrol.get("slot_count",-1)):
+                assign_patrol_slots(alive)
+                var refreshed:=INF
+                for unit in alive:
+                        refreshed=minf(refreshed,float(unit.speed))
+                if refreshed<INF and refreshed>0.0:active_patrol["group_speed"]=refreshed
+        # Advance the shared march progress along the current leg's arc at the
+        # unified group speed. The pin hold parks the file exactly on the pin
+        # for one beat, then flips onto the opposite arc - the two curved legs
+        # connect at A and B, so the turn reads as one continuous oval route.
+        var hold:float=float(active_patrol.get("march_hold",0.0))
+        if hold>0.0:
+                hold-=delta
+                if hold<=0.0:
+                        var next_leg:=int(active_patrol.get("march_leg",0))+1
+                        active_patrol["march_leg"]=next_leg
+                        active_patrol["march_t"]=0.0
+                        active_patrol["march_hold"]=0.0
+                        active_patrol["leg_len"]=UnitScript.patrol_leg_length(active_patrol.get("point_a",Vector2.ZERO),active_patrol.get("point_b",Vector2.ZERO),next_leg)
+                else:
+                        active_patrol["march_hold"]=hold
+                return
+        var leg_len:float=maxf(float(active_patrol.get("leg_len",1.0)),1.0)
+        var speed:float=maxf(0.0,float(active_patrol.get("group_speed",120.0)))
+        # The file's pace follows the terrain under the marching body itself,
+        # exactly like the marchers' own ground factor does. The pace samples
+        # the route point plus its lane cross-section and along-route
+        # neighbours, taking the SLOWEST patch: mud under any column slows
+        # the whole oval together instead of the progress line running away
+        # from soldiers that are wading through it.
+        var leg:int=int(active_patrol.get("march_leg",0))
+        var march_now:float=float(active_patrol.get("march_t",0.0))
+        var arc_pos:Vector2=UnitScript.patrol_arc_point(active_patrol.get("point_a",Vector2.ZERO),active_patrol.get("point_b",Vector2.ZERO),leg,march_now)
+        var tangent:Vector2=UnitScript.patrol_arc_tangent(active_patrol.get("point_a",Vector2.ZERO),active_patrol.get("point_b",Vector2.ZERO),leg,march_now)
+        var normal:Vector2=Vector2(-tangent.y,tangent.x)
+        var pace:float=speed
+        for probe in [arc_pos,arc_pos+normal*26.0,arc_pos-normal*26.0,arc_pos+tangent*40.0,arc_pos-tangent*40.0]:
+                pace=minf(pace,speed*terrain_speed_factor_at(probe))
+        var march_t:float=march_now+pace*delta/leg_len
+        if march_t>=1.0:
+                active_patrol["march_t"]=1.0
+                active_patrol["march_hold"]=PATROL_PIN_HOLD
+        else:
+                active_patrol["march_t"]=march_t
 
 func update_patrol_route_overlay()->void:
         if not is_instance_valid(patrol_route_overlay):return
         if not active_patrol.is_empty():
-                patrol_route_overlay.call("show_route",active_patrol.get("point_a",Vector2.ZERO),active_patrol.get("point_b",Vector2.ZERO))
+                var route_a:Vector2=active_patrol.get("point_a",Vector2.ZERO)
+                var route_b:Vector2=active_patrol.get("point_b",Vector2.ZERO)
+                # The route is the oval: two opposite arcs sharing the pins.
+                patrol_route_overlay.call("show_route",route_a,route_b,
+                        UnitScript.patrol_arc_polyline(route_a,route_b,0),
+                        UnitScript.patrol_arc_polyline(route_a,route_b,1))
         elif patrol_target_mode and patrol_point_a_set:
                 patrol_route_overlay.call("show_pending",patrol_point_a)
         else:
@@ -6743,7 +6840,7 @@ func _process(delta:float) -> void:
         process_pending_volley_focus(delta)
         process_active_defend_zone(delta)
         process_active_protect_zone(delta)
-        process_active_patrol_route()
+        process_active_patrol_route(delta)
         process_pending_pincer_flank(delta)
         process_pincer_area_queue()
         process_breach_and_storm(delta)
