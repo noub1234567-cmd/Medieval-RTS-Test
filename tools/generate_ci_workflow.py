@@ -83,8 +83,11 @@ lines.append("# seed-1337 soak match, the volley-focus sustained-fire suite, the
 lines.append("# 17 map/terrain/landmark suite, the phase 18 quality suite (determinism,")
 lines.append("# economy delta audit, chaos resilience, battle properties, behavioral")
 lines.append("# fingerprint), the phase 19 performance benchmark and Monte Carlo smoke,")
-lines.append("# the phase 20 power-bar/battle-flow interface, and the drag box-selection")
-lines.append("# suite (tap preservation, targeting-mode guards, HUD zones, touch/pan split).")
+lines.append("# the phase 20 power-bar/battle-flow interface, the drag box-selection")
+lines.append("# suite (tap preservation, targeting-mode guards, HUD zones, touch/pan")
+lines.append("# split), the Defend Position zone-command suite and the Protect")
+lines.append("# Building guard suite (four-side ring, footprint-adaptive square,")
+lines.append("# building-destruction cancellation, camera anchoring).")
 
 open(WF, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 print("workflow regenerated with %d test steps" % len(tests))
