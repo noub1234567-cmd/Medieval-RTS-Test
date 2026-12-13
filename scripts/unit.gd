@@ -806,6 +806,18 @@ func defend_zone_rect()->Rect2:
 func defend_zone_contains(p:Vector2)->bool:
         return defend_zone_half>0.0 and defend_zone_rect().has_point(p)
 
+# One defender per enemy: an enemy inside the square is 'taken' when another
+# zone-managed friendly already fights it. Mirrors the game-side allocator's
+# engaged map (participants only) so both allocation paths agree and the
+# assignment stays deterministic no matter which runs first this frame.
+func zone_enemy_has_defender(parent:Node,enemy:Node2D)->bool:
+        for other in parent.units:
+                if other==self or not is_instance_valid(other):continue
+                if int(other.team)!=0 or not other.defend_zone_managed:continue
+                if other.health<=0:continue
+                if other.target==enemy:return true
+        return false
+
 # Start fighting an enemy that entered the zone. release_formation=false keeps
 # the game-side manual-order notify silent, and formation_hold is dropped so
 # the standard chase block is allowed to close the distance INSIDE the zone
@@ -818,6 +830,13 @@ func defend_zone_engage(enemy:Node2D)->void:
 # Per-acquire defend logic: engage the nearest enemy inside the zone, otherwise
 # drift back to the assigned slot. hold_position units keep the Hold Position
 # rules (fight only within weapon reach) - the two commands coexist.
+# One defender per enemy (the documented allocator contract): an idle guard
+# never dogpiles an enemy another guard already fights. Free guards wait at
+# their slots, so a newly entered enemy (a second raider, the escaping runner)
+# is engaged at once instead of starving behind a pile-on - with the old
+# nearest-enemy grab every idle guard locked onto the first raiders and a
+# later enemy could wait the whole engagement timeout without ever finding a
+# free defender (frame-rate dependent, CI-flaky).
 func defend_zone_step(parent:Node)->void:
         if hold_position:return
         if target!=null or moving or path_pending:return
@@ -827,6 +846,7 @@ func defend_zone_step(parent:Node)->void:
         for candidate in parent.units:
                 if not is_instance_valid(candidate) or candidate.team!=1 or candidate.health<=0 or candidate.sheltered:continue
                 if not defend_zone_contains(candidate.position):continue
+                if zone_enemy_has_defender(parent,candidate):continue
                 var d:=position.distance_to(candidate.position)
                 if d<nearest:
                         nearest=d
@@ -1567,7 +1587,16 @@ func separate_from_units(parent:Node,delta:float)->void:
                 for other in all_units:
                         total+=_body_separation_contribution(other,my_push)
         if total!=Vector2.ZERO:
-                position+=total.limit_length(maxf(speed*delta*0.8,4.0))
+                # The separation cap must be frame-rate independent: a constant
+                # per-frame floor (the old maxf(...,4.0)) turned body separation
+                # into 4*fps px/s, so uncapped headless CI (thousands of fps)
+                # shoved packed defenders around violently while a dev box at
+                # ~60 fps behaved calmly - the protect-building suite timed out
+                # on CI only. min(4.0, 240*delta) keeps the exact 60 fps design
+                # value at delta=1/60 (fixed-fps battles and the seed baselines
+                # stay bit-identical) and scales the floor by delta below it,
+                # capping separation at ~240 px/s on ANY machine.
+                position+=total.limit_length(maxf(speed*delta*0.8,minf(4.0,240.0*delta)))
 
 # Body-separation rule per neighbor, unchanged in behavior (see the M4 note:
 # marching formation members stream through each other; settled ones
