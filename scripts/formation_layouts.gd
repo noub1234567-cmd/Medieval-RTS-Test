@@ -431,3 +431,57 @@ static func square_defense_slots(units: Array, center: Vector2, half: float) -> 
 		if index >= count:
 			break
 	return slots
+
+
+# ------------------------------------------------- protect building guard ring
+# The Protect Building army command: the guards are distributed around the
+# protected building's FOUR SIDES (north, south, east, west), standing on a
+# square ring just outside the footprint but well inside the defensive zone.
+#
+# Distribution rule (deterministic, no RNG):
+#   8 units -> 2 per side, 4 units -> 1 per side, fewer than 4 -> spread over
+#   the available sides in a fixed north/south/east/west order (1 unit holds
+#   the north face, 2 add the south face, 3 add the east face). Casualties
+#   simply recompute this with the survivor count, so no empty permanent
+#   positions and no overlap can appear.
+# The perpendicular spacing shrinks automatically when a huge guard force
+# would poke outside the zone, exactly like square_defense_slots does. The
+# assignment order (sorted by position, then x) is fully deterministic, so
+# the bot-vs-bot fingerprint can never drift.
+static func building_guard_slots(units: Array, center: Vector2, half: float, building_half: float) -> Dictionary:
+	var slots: Dictionary = {}
+	var list: Array = []
+	for unit in units:
+		if is_instance_valid(unit):
+			list.append(unit)
+	if list.is_empty():
+		return slots
+	var count := list.size()
+	var per_side := maxi(1, ceili(float(count) / 4.0))
+	# Ring rule (mirrored by game.gd protect_zone_half_for): push the ring
+	# out far enough that corner-adjacent slots of PERPENDICULAR sides keep
+	# a >=30 px gap: the closest cross-side pair is (ring - spread)*sqrt(2)
+	# apart, so ring >= spread + 44 guarantees ~62 px even at full spacing.
+	var base_spread := float(per_side - 1) * SLOT_SPACING * 0.5
+	var ring := maxf(building_half + 40.0, base_spread + 44.0)
+	var spacing := SLOT_SPACING
+	if per_side > 1:
+		# Both the slot line and its endpoints must stay inside the
+		# zone: half-extent available for the row = half - inset - ring.
+		spacing = minf(spacing, 2.0 * maxf(1.0, half - 26.0 - ring) / float(per_side - 1))
+	list.sort_custom(func(a, b):
+		if abs(float(a.position.y) - float(b.position.y)) > 0.001:
+			return float(a.position.y) < float(b.position.y)
+		return float(a.position.x) < float(b.position.x))
+	var side_directions: Array = [Vector2(0, -1), Vector2(0, 1), Vector2(1, 0), Vector2(-1, 0)]
+	var side_laterals: Array = [Vector2(1, 0), Vector2(1, 0), Vector2(0, 1), Vector2(0, 1)]
+	var index := 0
+	for side in range(4):
+		var assigned := mini(per_side, count - index)
+		for k in range(assigned):
+			var offset := (float(k) - float(assigned - 1) / 2.0) * spacing
+			slots[list[index]] = center + side_directions[side] * ring + side_laterals[side] * offset
+			index += 1
+		if index >= count:
+			break
+	return slots
