@@ -130,6 +130,8 @@ jobs:
         run: godot --headless --path . --script tests/test_modifier_manager.gd
       - name: Run test_monte_carlo_smoke
         run: godot --headless --path . --script tests/test_monte_carlo_smoke.gd
+      - name: Run test_patrol_route
+        run: godot --headless --path . --script tests/test_patrol_route.gd
       - name: Run test_performance_benchmark_1000
         run: godot --headless --path . --script tests/test_performance_benchmark_1000.gd
       - name: Run test_pincer_attack_area
