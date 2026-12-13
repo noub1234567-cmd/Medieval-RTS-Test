@@ -108,6 +108,11 @@ func all_settled() -> bool:
         var alive := defenders_alive()
         if alive.size() != 12:
                 return false
+        # settled means REORGANIZED: the slot book must already reflect the
+        # survivor count, otherwise a settled pre-casualty square would pass
+        # while the regroup timer is still counting down
+        if game.active_defend_zone.get("slots", {}).size() != 12:
+                return false
         for unit in alive:
                 if unit.target != null or unit.moving or unit.path_pending:
                         return false
@@ -127,10 +132,33 @@ func wait_until(predicate: Callable, timeout: float) -> bool:
         return predicate.call()
 
 func clear_center_of_obstacles(center: Vector2) -> Vector2:
-        # Deterministic: probe a fixed spiral of candidate centers until one is
-        # free of trees/buildings so the formation spacing checks are stable.
-        for offset in [Vector2.ZERO, Vector2(140, 0), Vector2(-140, 0), Vector2(0, 140), Vector2(0, -140), Vector2(140, 140), Vector2(-140, -140), Vector2(220, 0), Vector2(0, 220)]:
+        # Deterministic: probe a wide, fixed lattice of candidate centers,
+        # nearest first (no RNG), until one is free of trees/buildings so the
+        # formation spacing checks stay stable. The original 9-candidate spiral
+        # was not enough around the spec point: every candidate sat inside the
+        # dense forest lattice, the probe silently fell back to the tree-covered
+        # original center, and a tree right next to one grid slot then forced
+        # the movement system's obstacle nudge to break the exact 4x4 spacing.
+        var offsets: Array = [Vector2.ZERO]
+        for oy in range(-20, 21):
+                for ox in range(-20, 21):
+                        if ox == 0 and oy == 0:
+                                continue
+                        offsets.append(Vector2(float(ox) * 80.0, float(oy) * 80.0))
+        offsets.sort_custom(func(a: Vector2, b: Vector2) -> bool:
+                return a.length_squared() < b.length_squared())
+        for offset in offsets:
                 var candidate: Vector2 = center + offset
+                # keep the zone comfortably inside the map so the placement
+                # center never needs the engine's map-edge clamp
+                if candidate.x < -2800.0 or candidate.x > 2800.0 or candidate.y < 400.0 or candidate.y > 3200.0:
+                        continue
+                # the placement taps of this suite must land on the map, never on
+                # the HUD cluster (is_over_hud swallows such presses), so reuse
+                # the game's own HUD choke point to reject covered candidates
+                var tap_screen: Vector2 = candidate * game.zoom_level + game.camera_offset
+                if game.is_over_hud(tap_screen):
+                        continue
                 var clear := true
                 for tree_pos in game.tree_positions:
                         if candidate.distance_to(tree_pos) < game.DEFEND_ZONE_HALF + 90.0:
@@ -306,7 +334,20 @@ func _initialize() -> void:
         check(simultaneous, "enemies entering from different directions must be engaged simultaneously")
 
         # --- 9. an escaping enemy is never chased outside the square ---
-        var runner := make_enemy(center + Vector2(-60, 60), 150.0, 3000)
+        # The runner spawns in a far corner of the square so it can leave before
+        # any defender can close into weapon reach (it outruns them, 150 vs 105),
+        # carries medic data (attack_target() early-returns for medics, so a
+        # lucky hit can never flip it into a retaliation chase that would pin it
+        # inside the zone) and detects nothing itself (no self-acquired pin).
+        # The defenders still engage it through the zone allocator, which is the
+        # behavior this scenario actually verifies.
+        var runner := make_enemy(center + Vector2(-180, -180), 150.0, 3000)
+        runner.apply_soldier_data(game.MEDIC_DATA)
+        runner.speed = 150.0
+        runner.attack_damage = 0
+        runner.max_health = 3000
+        runner.health = 3000
+        runner.detection_range = 0.0
         await process_frame
         var runner_pred := func() -> bool:
                 for unit in defenders:
