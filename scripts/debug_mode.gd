@@ -84,8 +84,9 @@ func _build_ui() -> void:
         debug_button.anchor_right = 1.0
         debug_button.offset_left = -104.0
         debug_button.offset_right = -8.0
-        debug_button.offset_top = 56.0
-        debug_button.offset_bottom = 96.0
+        # Below the redesigned selection panel (the top bar now hosts Pause).
+        debug_button.offset_top = 118.0
+        debug_button.offset_bottom = 152.0
         debug_button.z_index = 100
         debug_button.toggled.connect(_on_debug_toggled)
         overlay.add_child(debug_button)

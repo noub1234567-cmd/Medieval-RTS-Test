@@ -1373,7 +1373,10 @@ func any_targeting_mode_active() -> bool:
 
 # Single choke point for "this press belongs to the HUD, not the battlefield".
 func is_over_hud(screen_pos:Vector2) -> bool:
-        if screen_pos.x<520.0 and screen_pos.y<600.0:return true
+        # Every reorganized HUD panel registers itself in hud_hit_panels, so
+        # taps over visible interface never leak through to the map.
+        for panel in hud_hit_panels:
+                if is_instance_valid(panel) and panel.visible and panel.get_global_rect().has_point(screen_pos):return true
         if is_screen_over_placement_controls(screen_pos):return true
         if is_instance_valid(power_bar) and power_bar.get_global_rect().has_point(screen_pos):return true
         return false
@@ -1552,6 +1555,7 @@ func clear_selection() -> void:
         if is_instance_valid(upgrade_town_center_button):upgrade_town_center_button.visible=false
         if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=false
         if is_instance_valid(recall_workers_button):recall_workers_button.visible=false
+        update_status()
 
 func clear_selection_frame()->void:
         if is_instance_valid(selected_frame):selected_frame.queue_free()
@@ -1568,16 +1572,15 @@ func create_selection_frame(target:Node2D,frame_size:Vector2)->void:
 func is_screen_over_placement_controls(screen_pos:Vector2)->bool:
         if is_instance_valid(minimap) and minimap.get_global_rect().has_point(screen_pos):return true
         for button in [preview_confirm_button,preview_cancel_button,shield_wall_button,shielded_advance_button,pincer_flank_button,volley_focus_button,phalanx_button,fighting_retreat_button,siege_escort_button,hold_button,add_selection_mode_button,siege_tower_load_button,siege_tower_unload_button,drag_select_button,defend_zone_button,protect_building_button,patrol_button]:
-                if is_instance_valid(button) and button.visible and Rect2(button.position,button.size).has_point(screen_pos):return true
+                if is_instance_valid(button) and button.visible and button.get_global_rect().has_point(screen_pos):return true
         return false
 
 func is_point_on_preview(pos:Vector2)->bool:
         return is_instance_valid(building_ghost) and Rect2(building_ghost.position-Vector2(26,30),Vector2(52,60)).has_point(pos)
 
 func toggle_idle_unit_menu()->void:
-        var menu:VBoxContainer=idle_unit_menu
-        if is_instance_valid(menu):
-                menu.visible=not menu.visible
+        if is_instance_valid(idle_menu_scroll):
+                idle_menu_scroll.visible=not idle_menu_scroll.visible
 
 func select_idle_units(unit_type:String)->void:
         clear_selection()
@@ -1597,8 +1600,7 @@ func select_idle_units(unit_type:String)->void:
         update_status()
         var label_text="idle workers" if unit_type=="workers" else "idle soldiers" if unit_type=="all" else "idle "+unit_type
         help_label.text="Selected %d %s" % [selected.size(),label_text]
-        var menu:VBoxContainer=idle_unit_menu
-        if is_instance_valid(menu):menu.visible=false
+        if is_instance_valid(idle_menu_scroll):idle_menu_scroll.visible=false
 
 func toggle_add_selection_mode()->void:
         add_selection_mode=not add_selection_mode
@@ -1628,6 +1630,7 @@ func add_selection(u:Node2D) -> void:
         refresh_defend_zone_button()
         refresh_protect_building_button()
         refresh_patrol_button()
+        update_status()
 
 func get_selected_volley_focus_units()->Array[Node2D]:
         return VolleyFocusFormationScript.collect_ranged_units(selected,0)
@@ -4338,432 +4341,757 @@ func update_pincer_attack_area_overlay()->void:
         else:
                 pincer_area_overlay.call("clear_area")
 
+# ==================== HUD redesign (layout-only) ====================
+# The interface is reorganized to match the reference layout:
+#   * full-width top bar: resource/population/selection chips, recruit
+#     buttons and the game-control buttons (pause, save, load, replay,
+#     settings, tech, language, collapse);
+#   * bottom-left cluster: play toggles grid, zoom row and the minimap;
+#   * an idle-units button next to the minimap with a collapsible list;
+#   * a centered army command bar (Patrol / Protect / Defend / Hold /
+#     Add Units | Shield Activate / Formations);
+#   * a collapsible formations panel above the command bar that only lists
+#     the tactic buttons currently eligible for the selection;
+#   * a tabbed building panel (Economy / Military / Tech) bottom-right;
+#   * a contextual action stack on the left for building/siege commands.
+# Every button keeps its original variable, signal connection and visibility
+# logic - only presentation and placement changed. No gameplay code moved.
+
+var hud_hit_panels:Array[Control]=[]
+var top_bar_row:HBoxContainer=null
+var chip_wood_label:Label=null
+var chip_food_label:Label=null
+var chip_gold_label:Label=null
+var chip_stone_label:Label=null
+var chip_pop_label:Label=null
+var chip_selected_label:Label=null
+var chip_enemies_label:Label=null
+var help_strip:PanelContainer=null
+var bottom_left_panel:VBoxContainer=null
+var unit_panel:VBoxContainer=null
+var idle_menu_scroll:ScrollContainer=null
+var command_bar_panel:PanelContainer=null
+var building_panel_root:PanelContainer=null
+var building_panel_box:VBoxContainer=null
+var building_tab_buttons:Array=[]
+var context_stack:VBoxContainer=null
+var formations_button:Button=null
+var formations_header_label:Label=null
+var formations_panel:PanelContainer=null
+var formations_row:GridContainer=null
+var formations_empty_label:Label=null
+var formations_panel_open:bool=false
+
 func create_hud() -> void:
         hud=CanvasLayer.new()
         hud.process_mode=Node.PROCESS_MODE_ALWAYS
         add_child(hud)
-        # E9 (phase 20): the live army-balance bar sits top-center above the
-        # toast stack, refreshed every 0.5 simulated seconds by _process.
+        hud_hit_panels=[]
+        _build_top_bar()
+        # E9 (phase 20): the live army-balance bar sits top-center below the
+        # top bar, refreshed every 0.5 simulated seconds by _process.
         power_bar=PowerBarScript.new()
         power_bar.name="PowerBar"
         power_bar.setup()
-        power_bar.anchor_left=0.5
-        power_bar.anchor_right=0.5
-        power_bar.offset_left=-170.0
-        power_bar.offset_right=170.0
-        power_bar.offset_top=6.0
-        power_bar.offset_bottom=42.0
+        power_bar.anchor_left=0.0
+        power_bar.anchor_right=0.0
+        power_bar.offset_left=8.0
+        power_bar.offset_right=348.0
+        power_bar.offset_top=48.0
+        power_bar.offset_bottom=82.0
         hud.add_child(power_bar)
-        var panel:=PanelContainer.new()
-        panel.position=Vector2(8,8)
-        panel.add_theme_stylebox_override("panel",make_panel_style())
-        hud.add_child(panel)
-        var v:=VBoxContainer.new()
-        v.add_theme_constant_override("separation",2)
-        panel.add_child(v)
-        var top:=HBoxContainer.new()
-        v.add_child(top)
-        var title:=Label.new()
-        title.text="MEDIEVAL RTS"
-        title.add_theme_font_size_override("font_size",14)
-        top.add_child(title)
-        pause_toggle_button=Button.new()
-        pause_toggle_button.text="Pause"
-        pause_toggle_button.custom_minimum_size=Vector2(92,40)
-        pause_toggle_button.anchor_left=1.0
-        pause_toggle_button.anchor_right=1.0
-        pause_toggle_button.anchor_top=0.0
-        pause_toggle_button.anchor_bottom=0.0
-        pause_toggle_button.offset_left=-104.0
-        pause_toggle_button.offset_right=-8.0
-        pause_toggle_button.offset_top=8.0
-        pause_toggle_button.offset_bottom=48.0
-        pause_toggle_button.z_index=100
-        pause_toggle_button.pressed.connect(toggle_pause)
-        hud.add_child(pause_toggle_button)
-        var collapse:=Button.new()
-        collapse.text="−"
-        collapse.custom_minimum_size=Vector2(36,32)
-        collapse.pressed.connect(toggle_hud)
-        top.add_child(collapse)
-        status_label=Label.new()
-        status_label.add_theme_font_size_override("font_size",12)
-        v.add_child(status_label)
-        var worker_row:=HBoxContainer.new()
-        worker_row.add_theme_constant_override("separation",3)
-        v.add_child(worker_row)
+        _build_help_strip()
+        _build_bottom_left()
+        _build_unit_panel()
+        _build_command_bar()
+        _build_formations_panel()
+        _build_building_panel()
+        _build_context_stack()
+        show_building_category("economy")
+
+# --- HUD redesign helpers: shared styles for the reorganized panels ---
+func make_hud_panel_style() -> StyleBoxFlat:
+        var s:=StyleBoxFlat.new()
+        s.bg_color=Color(0.10,0.10,0.11,0.93)
+        s.border_color=Color(0.72,0.56,0.24,0.95)
+        s.set_border_width_all(2)
+        s.set_corner_radius_all(10)
+        s.content_margin_left=6
+        s.content_margin_right=6
+        s.content_margin_top=5
+        s.content_margin_bottom=5
+        return s
+
+func make_chip_style() -> StyleBoxFlat:
+        var s:=StyleBoxFlat.new()
+        s.bg_color=Color(0.15,0.14,0.13,0.92)
+        s.border_color=Color(0.55,0.45,0.22,0.85)
+        s.set_border_width_all(1)
+        s.set_corner_radius_all(9)
+        s.content_margin_left=8
+        s.content_margin_right=8
+        s.content_margin_top=3
+        s.content_margin_bottom=3
+        return s
+
+func make_gold_button_style(bg:Color=Color(0.15,0.15,0.16,0.96),border:Color=Color(0.68,0.54,0.24,0.95)) -> StyleBoxFlat:
+        var s:=StyleBoxFlat.new()
+        s.bg_color=bg
+        s.border_color=border
+        s.set_border_width_all(1)
+        s.set_corner_radius_all(8)
+        s.content_margin_left=7
+        s.content_margin_right=7
+        s.content_margin_top=3
+        s.content_margin_bottom=3
+        return s
+
+func polish_hud_button(b:Button,font_size:int=12) -> void:
+        b.add_theme_font_size_override("font_size",font_size)
+        b.add_theme_color_override("font_color",Color(0.95,0.91,0.80))
+        b.add_theme_color_override("font_hover_color",Color(1.0,0.97,0.86))
+        b.add_theme_color_override("font_pressed_color",Color(1.0,0.85,0.40))
+        b.add_theme_color_override("font_disabled_color",Color(0.62,0.60,0.54))
+        b.add_theme_stylebox_override("normal",make_gold_button_style())
+        b.add_theme_stylebox_override("hover",make_gold_button_style(Color(0.20,0.19,0.16)))
+        b.add_theme_stylebox_override("pressed",make_gold_button_style(Color(0.30,0.24,0.11),Color(0.95,0.78,0.30)))
+        b.add_theme_stylebox_override("focus",StyleBoxEmpty.new())
+
+func make_dot_icon(color:Color) -> ImageTexture:
+        var img:=Image.create(10,10,false,Image.FORMAT_RGBA8)
+        img.fill(color)
+        return ImageTexture.create_from_image(img)
+
+func _make_chip(row:HBoxContainer,icon_color:Color,key:String) -> Label:
+        var chip:=PanelContainer.new()
+        chip.add_theme_stylebox_override("panel",make_chip_style())
+        row.add_child(chip)
+        var box:=HBoxContainer.new()
+        box.add_theme_constant_override("separation",5)
+        chip.add_child(box)
+        var dot:=ColorRect.new()
+        dot.color=icon_color
+        dot.custom_minimum_size=Vector2(10,10)
+        dot.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+        box.add_child(dot)
+        var lbl:=Label.new()
+        lbl.text=I18NScript.t(key)
+        lbl.add_theme_font_size_override("font_size",10)
+        box.add_child(lbl)
+        return lbl
+
+# --- A. top bar: resources, counters, recruit and game controls ---
+func _build_top_bar() -> void:
+        var bar:=PanelContainer.new()
+        bar.name="TopBar"
+        bar.add_theme_stylebox_override("panel",make_hud_panel_style())
+        bar.anchor_left=0.0
+        bar.anchor_right=1.0
+        bar.offset_left=6.0
+        bar.offset_right=-6.0
+        bar.offset_top=6.0
+        bar.offset_bottom=52.0
+        hud.add_child(bar)
+        hud_hit_panels.append(bar)
+        top_bar_row=HBoxContainer.new()
+        top_bar_row.add_theme_constant_override("separation",4)
+        bar.add_child(top_bar_row)
+        # Resource and population chips: values stay wired to update_status().
+        chip_wood_label=_make_chip(top_bar_row,Color(0.55,0.38,0.16),"chip_wood")
+        chip_food_label=_make_chip(top_bar_row,Color(0.85,0.36,0.30),"chip_food")
+        chip_gold_label=_make_chip(top_bar_row,Color(0.94,0.78,0.25),"chip_gold")
+        chip_stone_label=_make_chip(top_bar_row,Color(0.62,0.66,0.70),"chip_stone")
+        chip_pop_label=_make_chip(top_bar_row,Color(0.35,0.72,1.0),"chip_pop")
+        chip_selected_label=_make_chip(top_bar_row,Color(0.40,0.90,0.55),"chip_selected")
+        chip_enemies_label=_make_chip(top_bar_row,Color(0.90,0.25,0.20),"chip_enemies")
+        # The recruit buttons keep their original handlers inside the top bar.
         recruit_worker_button=Button.new()
         recruit_worker_button.text="Worker (50 Food)"
-        recruit_worker_button.custom_minimum_size=Vector2(120,36)
+        recruit_worker_button.custom_minimum_size=Vector2(98,34)
         recruit_worker_button.pressed.connect(start_worker_training)
-        worker_row.add_child(recruit_worker_button)
+        polish_hud_button(recruit_worker_button,9)
+        top_bar_row.add_child(recruit_worker_button)
         var scout_button:=Button.new()
         scout_button.text="Scout (40 Food)"
-        scout_button.custom_minimum_size=Vector2(120,36)
+        scout_button.custom_minimum_size=Vector2(94,34)
         scout_button.pressed.connect(recruit_scout)
-        worker_row.add_child(scout_button)
-        var select_idle_button:=Button.new()
-        select_idle_button.text="Select Idle Units"
-        select_idle_button.custom_minimum_size=Vector2(140,36)
-        select_idle_button.pressed.connect(toggle_idle_unit_menu)
-        worker_row.add_child(select_idle_button)
-        idle_unit_menu=VBoxContainer.new()
-        idle_unit_menu.name="IdleUnitMenu"
-        idle_unit_menu.visible=false
-        idle_unit_menu.add_theme_constant_override("separation",2)
-        v.add_child(idle_unit_menu)
-        for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Light Cavalry","light_cavalry"],["Scouts","scout"],["Heavy Cavalry","heavy_cavalry"],["Medics","medic"],["Catapults","catapult"],["Battering Rams","battering_ram"],["Siege Towers","siege_tower"],["Idle Workers","workers"]]:
-                var idle_type_button:=Button.new()
-                idle_type_button.text=entry[0]
-                idle_type_button.custom_minimum_size=Vector2(180,34)
-                idle_type_button.pressed.connect(select_idle_units.bind(entry[1]))
-                idle_unit_menu.add_child(idle_type_button)
-        var building_category_row:=HBoxContainer.new()
-        building_category_row.add_theme_constant_override("separation",3)
-        v.add_child(building_category_row)
-        var economy_button:=Button.new()
-        economy_button.text="Economy & Population"
-        economy_button.custom_minimum_size=Vector2(190,40)
-        economy_button.pressed.connect(show_building_category.bind("economy"))
-        building_category_row.add_child(economy_button)
-        var military_button:=Button.new()
-        military_button.text="Military & War"
-        military_button.custom_minimum_size=Vector2(150,40)
-        military_button.pressed.connect(show_building_category.bind("military"))
-        building_category_row.add_child(military_button)
-        var science_button:=Button.new()
-        science_button.text="Science & Technology"
-        science_button.custom_minimum_size=Vector2(180,40)
-        science_button.pressed.connect(show_building_category.bind("science"))
-        building_category_row.add_child(science_button)
-        building_category_panel=VBoxContainer.new()
-        building_category_panel.visible=false
-        building_category_panel.add_theme_constant_override("separation",3)
-        v.add_child(building_category_panel)
-        var enemy_row:=HBoxContainer.new()
-        v.add_child(enemy_row)
+        polish_hud_button(scout_button,9)
+        top_bar_row.add_child(scout_button)
+        var mid_spacer:=Control.new()
+        mid_spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        top_bar_row.add_child(mid_spacer)
+        # The full live status text stays available to debug/tests (kept hidden
+        # from the layout; the chips above are its compact presentation).
+        status_label=Label.new()
+        status_label.visible=false
+        hud.add_child(status_label)
+        var end_spacer:=Control.new()
+        end_spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        top_bar_row.add_child(end_spacer)
+        var collapse:=Button.new()
+        collapse.text="−"
+        collapse.custom_minimum_size=Vector2(32,34)
+        collapse.pressed.connect(toggle_hud)
+        polish_hud_button(collapse,13)
+        top_bar_row.add_child(collapse)
+        pause_toggle_button=Button.new()
+        pause_toggle_button.text=I18NScript.t("pause")
+        pause_toggle_button.custom_minimum_size=Vector2(64,34)
+        pause_toggle_button.pressed.connect(toggle_pause)
+        polish_hud_button(pause_toggle_button,10)
+        top_bar_row.add_child(pause_toggle_button)
+        var save_btn:=Button.new()
+        save_btn.text=I18NScript.t("btn_save")
+        save_btn.custom_minimum_size=Vector2(46,34)
+        save_btn.pressed.connect(ui_save_game)
+        polish_hud_button(save_btn,10)
+        top_bar_row.add_child(save_btn)
+        var load_btn:=Button.new()
+        load_btn.text=I18NScript.t("btn_load")
+        load_btn.custom_minimum_size=Vector2(52,34)
+        load_btn.pressed.connect(ui_load_game)
+        polish_hud_button(load_btn,10)
+        top_bar_row.add_child(load_btn)
+        var replay_btn:=Button.new()
+        replay_btn.text=I18NScript.t("btn_replay")
+        replay_btn.custom_minimum_size=Vector2(60,34)
+        replay_btn.pressed.connect(replay_last_match)
+        polish_hud_button(replay_btn,10)
+        top_bar_row.add_child(replay_btn)
+        var settings_btn:=Button.new()
+        settings_btn.text=I18NScript.t("settings")
+        settings_btn.custom_minimum_size=Vector2(68,34)
+        settings_btn.pressed.connect(toggle_settings)
+        polish_hud_button(settings_btn,10)
+        top_bar_row.add_child(settings_btn)
+        tech_button=Button.new()
+        tech_button.text=I18NScript.t("btn_tech")
+        tech_button.custom_minimum_size=Vector2(48,34)
+        tech_button.pressed.connect(toggle_tech_panel)
+        polish_hud_button(tech_button,10)
+        top_bar_row.add_child(tech_button)
+        lang_button=Button.new()
+        lang_button.text=I18NScript.t("lang_toggle")
+        lang_button.custom_minimum_size=Vector2(74,34)
+        lang_button.pressed.connect(func():
+                I18NScript.toggle_language()
+                lang_button.text=I18NScript.t("lang_toggle")
+                refresh_phase13_texts())
+        polish_hud_button(lang_button,10)
+        top_bar_row.add_child(lang_button)
 
-        enemy_toggle_button=Button.new()
-        enemy_toggle_button.text="Enemy: ON"
-        enemy_toggle_button.custom_minimum_size=Vector2(110,32)
-        enemy_toggle_button.pressed.connect(toggle_enemy)
-        enemy_row.add_child(enemy_toggle_button)
-        enemy_difficulty_button=Button.new()
-        enemy_difficulty_button.text="Difficulty: "+enemy_difficulty
-        enemy_difficulty_button.custom_minimum_size=Vector2(150,32)
-        enemy_difficulty_button.pressed.connect(cycle_enemy_difficulty)
-        enemy_row.add_child(enemy_difficulty_button)
-        auto_attack_button=Button.new()
-        auto_attack_button.text="Auto-Attack: ON"
-        auto_attack_button.custom_minimum_size=Vector2(130,32)
-        auto_attack_button.pressed.connect(toggle_player_auto_attack)
-        enemy_row.add_child(auto_attack_button)
-        fog_button=Button.new()
-        fog_button.text="Fog: ON"
-        fog_button.custom_minimum_size=Vector2(90,32)
-        fog_button.pressed.connect(toggle_fog)
-        enemy_row.add_child(fog_button)
-        var drag_select_row:=HBoxContainer.new()
-        drag_select_row.add_theme_constant_override("separation",3)
-        v.add_child(drag_select_row)
-        drag_select_button=Button.new()
-        drag_select_button.text=I18NScript.t("drag_select_off")
-        drag_select_button.custom_minimum_size=Vector2(170,32)
-        drag_select_button.pressed.connect(toggle_drag_select)
-        drag_select_row.add_child(drag_select_button)
-        cancel_build_button=Button.new()
-        cancel_build_button.text="Cancel Build (60%)"
-        cancel_build_button.custom_minimum_size=Vector2(180,44)
-        cancel_build_button.position=Vector2(8,58)
-        cancel_build_button.visible=false
-        cancel_build_button.z_index=100
-        cancel_build_button.pressed.connect(cancel_selected_construction)
-        hud.add_child(cancel_build_button)
-        demolish_building_button=Button.new()
-        demolish_building_button.text="Demolish (15%)"
-        demolish_building_button.custom_minimum_size=Vector2(180,44)
-        demolish_building_button.position=Vector2(8,106)
-        demolish_building_button.visible=false
-        demolish_building_button.z_index=100
-        demolish_building_button.pressed.connect(demolish_selected_building)
-        hud.add_child(demolish_building_button)
-        upgrade_town_center_button=Button.new()
-        upgrade_town_center_button.text="Upgrade Town Center (L2)"
-        upgrade_town_center_button.custom_minimum_size=Vector2(220,44)
-        upgrade_town_center_button.position=Vector2(8,154)
-        upgrade_town_center_button.visible=false
-        upgrade_town_center_button.z_index=100
-        upgrade_town_center_button.pressed.connect(upgrade_selected_town_center)
-        hud.add_child(upgrade_town_center_button)
-        upgrade_building_button=Button.new()
-        upgrade_building_button.text="Upgrade Building (L2)"
-        upgrade_building_button.custom_minimum_size=Vector2(220,44)
-        upgrade_building_button.position=Vector2(8,202)
-        upgrade_building_button.visible=false
-        upgrade_building_button.z_index=100
-        upgrade_building_button.pressed.connect(upgrade_selected_building)
-        hud.add_child(upgrade_building_button)
-        recall_workers_button=Button.new()
-        recall_workers_button.text="Recall Workers"
-        recall_workers_button.custom_minimum_size=Vector2(220,44)
-        recall_workers_button.position=Vector2(8,250)
-        recall_workers_button.visible=false
-        recall_workers_button.z_index=100
-        recall_workers_button.pressed.connect(toggle_recall_workers)
-        hud.add_child(recall_workers_button)
-        add_selection_mode_button=Button.new()
-        add_selection_mode_button.text="Add Units: OFF"
-        add_selection_mode_button.custom_minimum_size=Vector2(176,44)
-        add_selection_mode_button.anchor_left=1.0
-        add_selection_mode_button.anchor_right=1.0
-        add_selection_mode_button.anchor_top=1.0
-        add_selection_mode_button.anchor_bottom=1.0
-        add_selection_mode_button.offset_left=-736.0
-        add_selection_mode_button.offset_right=-560.0
-        add_selection_mode_button.offset_top=-118.0
-        add_selection_mode_button.offset_bottom=-68.0
-        add_selection_mode_button.z_index=100
-        add_selection_mode_button.pressed.connect(toggle_add_selection_mode)
-        hud.add_child(add_selection_mode_button)
-        pincer_flank_button=Button.new()
-        pincer_flank_button.text="Pincer Flank: OFF"
-        pincer_flank_button.custom_minimum_size=Vector2(176,44)
-        pincer_flank_button.anchor_left=1.0
-        pincer_flank_button.anchor_right=1.0
-        pincer_flank_button.anchor_top=1.0
-        pincer_flank_button.anchor_bottom=1.0
-        pincer_flank_button.offset_left=-368.0
-        pincer_flank_button.offset_right=-192.0
-        pincer_flank_button.offset_top=-58.0
-        pincer_flank_button.offset_bottom=-8.0
-        pincer_flank_button.z_index=100
-        pincer_flank_button.visible=false
-        pincer_flank_button.pressed.connect(toggle_pincer_flank)
-        hud.add_child(pincer_flank_button)
-        pincer_attack_area_button=Button.new()
-        pincer_attack_area_button.text="Pincer Area: SELECT"
-        pincer_attack_area_button.custom_minimum_size=Vector2(176,44)
-        pincer_attack_area_button.anchor_left=1.0
-        pincer_attack_area_button.anchor_right=1.0
-        pincer_attack_area_button.anchor_top=1.0
-        pincer_attack_area_button.anchor_bottom=1.0
-        pincer_attack_area_button.offset_left=-552.0
-        pincer_attack_area_button.offset_right=-376.0
-        pincer_attack_area_button.offset_top=-58.0
-        pincer_attack_area_button.offset_bottom=-8.0
-        pincer_attack_area_button.z_index=100
-        pincer_attack_area_button.visible=false
-        pincer_attack_area_button.pressed.connect(begin_pincer_area_targeting)
-        hud.add_child(pincer_attack_area_button)
-        volley_focus_button=Button.new()
-        volley_focus_button.text="Volley Focus (6+)"
-        volley_focus_button.custom_minimum_size=Vector2(176,44)
-        volley_focus_button.anchor_left=1.0
-        volley_focus_button.anchor_right=1.0
-        volley_focus_button.anchor_top=1.0
-        volley_focus_button.anchor_bottom=1.0
-        volley_focus_button.offset_left=-736.0
-        volley_focus_button.offset_right=-560.0
-        volley_focus_button.offset_top=-58.0
-        volley_focus_button.offset_bottom=-8.0
-        volley_focus_button.z_index=100
-        volley_focus_button.visible=false
-        volley_focus_button.pressed.connect(begin_volley_focus_targeting)
-        hud.add_child(volley_focus_button)
-        shielded_advance_button=Button.new()
-        shielded_advance_button.text="Shielded Advance (2+2)"
-        shielded_advance_button.custom_minimum_size=Vector2(176,44)
-        shielded_advance_button.anchor_left=1.0
-        shielded_advance_button.anchor_right=1.0
-        shielded_advance_button.anchor_top=1.0
-        shielded_advance_button.anchor_bottom=1.0
-        shielded_advance_button.offset_left=-184.0
-        shielded_advance_button.offset_right=-8.0
-        shielded_advance_button.offset_top=-58.0
-        shielded_advance_button.offset_bottom=-8.0
-        shielded_advance_button.z_index=100
-        shielded_advance_button.visible=false
-        shielded_advance_button.pressed.connect(begin_shielded_advance_targeting)
-        hud.add_child(shielded_advance_button)
-        shield_wall_button=Button.new()
-        shield_wall_button.text="Activate Shield Wall"
-        shield_wall_button.custom_minimum_size=Vector2(176,44)
-        shield_wall_button.anchor_left=1.0
-        shield_wall_button.anchor_right=1.0
-        shield_wall_button.anchor_top=1.0
-        shield_wall_button.anchor_bottom=1.0
-        shield_wall_button.offset_left=-184.0
-        shield_wall_button.offset_right=-8.0
-        shield_wall_button.offset_top=-178.0
-        shield_wall_button.offset_bottom=-128.0
-        shield_wall_button.z_index=100
-        shield_wall_button.visible=false
-        shield_wall_button.pressed.connect(toggle_selected_shield_wall)
-        minimap=Control.new()
-        minimap.set_script(MinimapScript)
-        minimap.anchor_left=0.0
-        minimap.anchor_right=0.0
-        minimap.anchor_top=1.0
-        minimap.anchor_bottom=1.0
-        minimap.offset_left=8.0
-        minimap.offset_right=228.0
-        minimap.offset_top=-118.0
-        minimap.offset_bottom=-8.0
-        hud.add_child(minimap)
-        minimap.setup(self)
-        hold_button=Button.new()
-        hold_button.text="Hold Position"
-        hold_button.custom_minimum_size=Vector2(176,44)
-        hold_button.anchor_left=1.0
-        hold_button.anchor_right=1.0
-        hold_button.anchor_top=1.0
-        hold_button.anchor_bottom=1.0
-        hold_button.offset_left=-184.0
-        hold_button.offset_right=-8.0
-        hold_button.offset_top=-118.0
-        hold_button.offset_bottom=-68.0
-        hold_button.z_index=100
-        hold_button.visible=false
-        hold_button.pressed.connect(toggle_selected_hold)
-        hud.add_child(hold_button)
-        defend_zone_button=Button.new()
-        defend_zone_button.text=I18NScript.t("defend_zone_btn")
-        defend_zone_button.custom_minimum_size=Vector2(176,44)
-        defend_zone_button.anchor_left=1.0
-        defend_zone_button.anchor_right=1.0
-        defend_zone_button.anchor_top=1.0
-        defend_zone_button.anchor_bottom=1.0
-        defend_zone_button.offset_left=-920.0
-        defend_zone_button.offset_right=-744.0
-        defend_zone_button.offset_top=-118.0
-        defend_zone_button.offset_bottom=-68.0
-        defend_zone_button.z_index=100
-        defend_zone_button.visible=false
-        defend_zone_button.pressed.connect(begin_defend_zone_targeting)
-        hud.add_child(defend_zone_button)
-        protect_building_button=Button.new()
-        protect_building_button.text=I18NScript.t("protect_building_btn")
-        protect_building_button.custom_minimum_size=Vector2(176,44)
-        protect_building_button.anchor_left=1.0
-        protect_building_button.anchor_right=1.0
-        protect_building_button.anchor_top=1.0
-        protect_building_button.anchor_bottom=1.0
-        protect_building_button.offset_left=-1104.0
-        protect_building_button.offset_right=-928.0
-        protect_building_button.offset_top=-118.0
-        protect_building_button.offset_bottom=-68.0
-        protect_building_button.z_index=100
-        protect_building_button.visible=false
-        protect_building_button.pressed.connect(begin_protect_building_targeting)
-        hud.add_child(protect_building_button)
-        patrol_button=Button.new()
-        patrol_button.text=I18NScript.t("patrol_btn")
-        patrol_button.custom_minimum_size=Vector2(176,44)
-        patrol_button.anchor_left=1.0
-        patrol_button.anchor_right=1.0
-        patrol_button.anchor_top=1.0
-        patrol_button.anchor_bottom=1.0
-        patrol_button.offset_left=-1288.0
-        patrol_button.offset_right=-1112.0
-        patrol_button.offset_top=-118.0
-        patrol_button.offset_bottom=-68.0
-        patrol_button.z_index=100
-        patrol_button.visible=false
-        patrol_button.pressed.connect(begin_patrol_targeting)
-        hud.add_child(patrol_button)
-        fighting_retreat_button=Button.new()
-        fighting_retreat_button.text="Fighting Retreat"
-        fighting_retreat_button.custom_minimum_size=Vector2(176,44)
-        fighting_retreat_button.anchor_left=1.0
-        fighting_retreat_button.anchor_right=1.0
-        fighting_retreat_button.anchor_top=1.0
-        fighting_retreat_button.anchor_bottom=1.0
-        fighting_retreat_button.offset_left=-368.0
-        fighting_retreat_button.offset_right=-192.0
-        fighting_retreat_button.offset_top=-118.0
-        fighting_retreat_button.offset_bottom=-68.0
-        fighting_retreat_button.z_index=100
-        fighting_retreat_button.visible=false
-        fighting_retreat_button.pressed.connect(activate_fighting_retreat)
-        hud.add_child(fighting_retreat_button)
-        siege_escort_button=Button.new()
-        siege_escort_button.text="Siege Escort"
-        siege_escort_button.custom_minimum_size=Vector2(176,44)
-        siege_escort_button.anchor_left=1.0
-        siege_escort_button.anchor_right=1.0
-        siege_escort_button.anchor_top=1.0
-        siege_escort_button.anchor_bottom=1.0
-        siege_escort_button.offset_left=-552.0
-        siege_escort_button.offset_right=-376.0
-        siege_escort_button.offset_top=-118.0
-        siege_escort_button.offset_bottom=-68.0
-        siege_escort_button.z_index=100
-        siege_escort_button.visible=false
-        siege_escort_button.pressed.connect(activate_siege_escort)
-        hud.add_child(siege_escort_button)
-        phalanx_button=Button.new()
-        phalanx_button.text="Phalanx (Brace)"
-        phalanx_button.custom_minimum_size=Vector2(176,44)
-        phalanx_button.anchor_left=1.0
-        phalanx_button.anchor_right=1.0
-        phalanx_button.anchor_top=1.0
-        phalanx_button.anchor_bottom=1.0
-        phalanx_button.offset_left=-920.0
-        phalanx_button.offset_right=-744.0
-        phalanx_button.offset_top=-58.0
-        phalanx_button.offset_bottom=-8.0
-        phalanx_button.z_index=100
-        phalanx_button.visible=false
-        phalanx_button.pressed.connect(activate_unbreakable_phalanx)
-        hud.add_child(phalanx_button)
-        hud.add_child(shield_wall_button)
-        siege_tower_load_button=Button.new()
-        siege_tower_load_button.text="Load Selected Infantry"
-        siege_tower_load_button.custom_minimum_size=Vector2(176,44)
-        siege_tower_load_button.anchor_left=1.0
-        siege_tower_load_button.anchor_right=1.0
-        siege_tower_load_button.anchor_top=1.0
-        siege_tower_load_button.anchor_bottom=1.0
-        siege_tower_load_button.offset_left=-184.0
-        siege_tower_load_button.offset_right=-8.0
-        siege_tower_load_button.offset_top=-298.0
-        siege_tower_load_button.offset_bottom=-248.0
-        siege_tower_load_button.z_index=100
-        siege_tower_load_button.visible=false
-        siege_tower_load_button.pressed.connect(load_selected_soldiers_into_siege_tower)
-        hud.add_child(siege_tower_load_button)
-        siege_tower_unload_button=Button.new()
-        siege_tower_unload_button.text="Choose Landing Point"
-        siege_tower_unload_button.custom_minimum_size=Vector2(176,44)
-        siege_tower_unload_button.anchor_left=1.0
-        siege_tower_unload_button.anchor_right=1.0
-        siege_tower_unload_button.anchor_top=1.0
-        siege_tower_unload_button.anchor_bottom=1.0
-        siege_tower_unload_button.offset_left=-184.0
-        siege_tower_unload_button.offset_right=-8.0
-        siege_tower_unload_button.offset_top=-238.0
-        siege_tower_unload_button.offset_bottom=-188.0
-        siege_tower_unload_button.z_index=100
-        siege_tower_unload_button.visible=false
-        siege_tower_unload_button.pressed.connect(begin_siege_tower_unload)
-        hud.add_child(siege_tower_unload_button)
-        var zoom_row:=HBoxContainer.new()
-        v.add_child(zoom_row)
-        var zoom_in:=Button.new()
-        zoom_in.text="+"
-        zoom_in.custom_minimum_size=Vector2(42,32)
-        zoom_in.pressed.connect(func(): change_zoom(1.15))
-        zoom_row.add_child(zoom_in)
-        var zoom_out:=Button.new()
-        zoom_out.text="−"
-        zoom_out.custom_minimum_size=Vector2(42,32)
-        zoom_out.pressed.connect(func(): change_zoom(0.87))
-        zoom_row.add_child(zoom_out)
+# Compact centered feedback strip for help_label (same variable, same uses).
+func _build_help_strip() -> void:
+        help_strip=PanelContainer.new()
+        help_strip.name="HelpStrip"
+        help_strip.add_theme_stylebox_override("panel",make_chip_style())
+        help_strip.anchor_left=0.0
+        help_strip.anchor_right=0.0
+        help_strip.offset_left=6.0
+        help_strip.offset_right=440.0
+        help_strip.offset_top=86.0
+        help_strip.offset_bottom=110.0
+        help_strip.grow_horizontal=Control.GROW_DIRECTION_END
+        hud.add_child(help_strip)
+        hud_hit_panels.append(help_strip)
         help_label=Label.new()
         help_label.text="Tap unit, then tap destination. Drag empty map to pan."
         help_label.add_theme_font_size_override("font_size",11)
-        v.add_child(help_label)
+        help_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+        help_strip.add_child(help_label)
 
+# --- C. bottom-left: toggles, zoom and the minimap ---
+func _build_bottom_left() -> void:
+        bottom_left_panel=VBoxContainer.new()
+        bottom_left_panel.name="MinimapCluster"
+        bottom_left_panel.anchor_left=0.0
+        bottom_left_panel.anchor_right=0.0
+        bottom_left_panel.anchor_top=1.0
+        bottom_left_panel.anchor_bottom=1.0
+        bottom_left_panel.offset_left=8.0
+        bottom_left_panel.offset_right=232.0
+        bottom_left_panel.offset_top=-266.0
+        bottom_left_panel.offset_bottom=-8.0
+        bottom_left_panel.add_theme_constant_override("separation",4)
+        hud.add_child(bottom_left_panel)
+        hud_hit_panels.append(bottom_left_panel)
+        var toggles:=GridContainer.new()
+        toggles.name="PlayToggles"
+        toggles.columns=2
+        toggles.add_theme_constant_override("h_separation",4)
+        toggles.add_theme_constant_override("v_separation",4)
+        bottom_left_panel.add_child(toggles)
+        enemy_toggle_button=Button.new()
+        enemy_toggle_button.text="Enemy: ON"
+        enemy_toggle_button.custom_minimum_size=Vector2(110,32)
+        enemy_toggle_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        enemy_toggle_button.pressed.connect(toggle_enemy)
+        polish_hud_button(enemy_toggle_button,11)
+        toggles.add_child(enemy_toggle_button)
+        enemy_difficulty_button=Button.new()
+        enemy_difficulty_button.text="Difficulty: "+enemy_difficulty
+        enemy_difficulty_button.custom_minimum_size=Vector2(110,32)
+        enemy_difficulty_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        enemy_difficulty_button.pressed.connect(cycle_enemy_difficulty)
+        polish_hud_button(enemy_difficulty_button,11)
+        toggles.add_child(enemy_difficulty_button)
+        auto_attack_button=Button.new()
+        auto_attack_button.text="Auto-Attack: ON"
+        auto_attack_button.custom_minimum_size=Vector2(110,32)
+        auto_attack_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        auto_attack_button.pressed.connect(toggle_player_auto_attack)
+        polish_hud_button(auto_attack_button,11)
+        toggles.add_child(auto_attack_button)
+        fog_button=Button.new()
+        fog_button.text="Fog: ON"
+        fog_button.custom_minimum_size=Vector2(110,32)
+        fog_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        fog_button.pressed.connect(toggle_fog)
+        polish_hud_button(fog_button,11)
+        toggles.add_child(fog_button)
+        drag_select_button=Button.new()
+        drag_select_button.text=I18NScript.t("drag_select_off")
+        drag_select_button.custom_minimum_size=Vector2(224,32)
+        drag_select_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        drag_select_button.pressed.connect(toggle_drag_select)
+        polish_hud_button(drag_select_button,11)
+        toggles.add_child(drag_select_button)
+        var zoom_row:=HBoxContainer.new()
+        zoom_row.add_theme_constant_override("separation",4)
+        bottom_left_panel.add_child(zoom_row)
+        var zoom_in:=Button.new()
+        zoom_in.text="+"
+        zoom_in.custom_minimum_size=Vector2(42,30)
+        zoom_in.pressed.connect(func(): change_zoom(1.15))
+        polish_hud_button(zoom_in,14)
+        zoom_row.add_child(zoom_in)
+        var zoom_out:=Button.new()
+        zoom_out.text="−"
+        zoom_out.custom_minimum_size=Vector2(42,30)
+        zoom_out.pressed.connect(func(): change_zoom(0.87))
+        polish_hud_button(zoom_out,14)
+        zoom_row.add_child(zoom_out)
+        var flex:=Control.new()
+        flex.size_flags_vertical=Control.SIZE_EXPAND_FILL
+        bottom_left_panel.add_child(flex)
+        minimap=Control.new()
+        minimap.set_script(MinimapScript)
+        bottom_left_panel.add_child(minimap)
+        minimap.setup(self)
+
+# --- C. unit selection: idle-units button with a collapsible list ---
+func _build_unit_panel() -> void:
+        unit_panel=VBoxContainer.new()
+        unit_panel.name="UnitSelectPanel"
+        unit_panel.anchor_left=0.0
+        unit_panel.anchor_right=0.0
+        unit_panel.anchor_top=1.0
+        unit_panel.anchor_bottom=1.0
+        unit_panel.offset_left=236.0
+        unit_panel.offset_right=430.0
+        unit_panel.offset_top=-56.0
+        unit_panel.offset_bottom=-8.0
+        hud.add_child(unit_panel)
+        hud_hit_panels.append(unit_panel)
+        var select_idle_button:=Button.new()
+        select_idle_button.text=I18NScript.t("select_idle")
+        select_idle_button.custom_minimum_size=Vector2(188,44)
+        select_idle_button.pressed.connect(toggle_idle_unit_menu)
+        polish_hud_button(select_idle_button,12)
+        unit_panel.add_child(select_idle_button)
+        # The unit-type list opens as a floating scroll ABOVE its button so it
+        # never permanently covers the battlefield.
+        idle_menu_scroll=ScrollContainer.new()
+        idle_menu_scroll.name="IdleMenuScroll"
+        idle_menu_scroll.visible=false
+        idle_menu_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+        idle_menu_scroll.add_theme_stylebox_override("panel",make_hud_panel_style())
+        idle_menu_scroll.anchor_left=0.0
+        idle_menu_scroll.anchor_right=0.0
+        idle_menu_scroll.anchor_top=1.0
+        idle_menu_scroll.anchor_bottom=1.0
+        idle_menu_scroll.offset_left=236.0
+        idle_menu_scroll.offset_right=430.0
+        idle_menu_scroll.offset_top=-282.0
+        idle_menu_scroll.offset_bottom=-58.0
+        hud.add_child(idle_menu_scroll)
+        hud_hit_panels.append(idle_menu_scroll)
+        idle_unit_menu=VBoxContainer.new()
+        idle_unit_menu.name="IdleUnitMenu"
+        idle_unit_menu.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        idle_unit_menu.add_theme_constant_override("separation",3)
+        idle_menu_scroll.add_child(idle_unit_menu)
+        for entry in [["All Soldiers","all"],["Infantry","light_infantry"],["Heavy Infantry","heavy_infantry"],["Large Shield Bearers","large_shield_bearer"],["Spearmen","spearman"],["Archers","archer"],["Crossbowmen","crossbowman"],["Cavalry","cavalry"],["Light Cavalry","light_cavalry"],["Scouts","scout"],["Heavy Cavalry","heavy_cavalry"],["Medics","medic"],["Catapults","catapult"],["Battering Rams","battering_ram"],["Siege Towers","siege_tower"],["Idle Workers","workers"]]:
+                var idle_type_button:=Button.new()
+                idle_type_button.text=entry[0]
+                idle_type_button.custom_minimum_size=Vector2(178,36)
+                idle_type_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+                idle_type_button.pressed.connect(select_idle_units.bind(entry[1]))
+                polish_hud_button(idle_type_button,12)
+                idle_unit_menu.add_child(idle_type_button)
+
+# --- E. bottom-center: the main army command bar ---
+func _build_command_bar() -> void:
+        command_bar_panel=PanelContainer.new()
+        command_bar_panel.name="CommandBar"
+        command_bar_panel.add_theme_stylebox_override("panel",make_hud_panel_style())
+        command_bar_panel.anchor_left=0.5
+        command_bar_panel.anchor_right=0.5
+        command_bar_panel.anchor_top=1.0
+        command_bar_panel.anchor_bottom=1.0
+        command_bar_panel.offset_left=-208.0
+        command_bar_panel.offset_right=+358.0
+        command_bar_panel.offset_top=-72.0
+        command_bar_panel.offset_bottom=-8.0
+        command_bar_panel.grow_vertical=Control.GROW_DIRECTION_BEGIN
+        hud.add_child(command_bar_panel)
+        hud_hit_panels.append(command_bar_panel)
+        var row:=HBoxContainer.new()
+        row.name="CommandRow"
+        row.alignment=BoxContainer.ALIGNMENT_CENTER
+        row.add_theme_constant_override("separation",4)
+        command_bar_panel.add_child(row)
+        patrol_button=Button.new()
+        patrol_button.text=I18NScript.t("patrol_btn")
+        patrol_button.custom_minimum_size=Vector2(74,54)
+        patrol_button.icon=make_dot_icon(Color(0.35,0.80,0.95))
+        patrol_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        patrol_button.visible=false
+        patrol_button.pressed.connect(begin_patrol_targeting)
+        polish_hud_button(patrol_button,10)
+        row.add_child(patrol_button)
+        protect_building_button=Button.new()
+        protect_building_button.text=I18NScript.t("protect_building_btn")
+        protect_building_button.custom_minimum_size=Vector2(74,54)
+        protect_building_button.icon=make_dot_icon(Color(1.0,0.78,0.25))
+        protect_building_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        protect_building_button.visible=false
+        protect_building_button.pressed.connect(begin_protect_building_targeting)
+        polish_hud_button(protect_building_button,10)
+        row.add_child(protect_building_button)
+        defend_zone_button=Button.new()
+        defend_zone_button.text=I18NScript.t("defend_zone_btn")
+        defend_zone_button.custom_minimum_size=Vector2(74,54)
+        defend_zone_button.icon=make_dot_icon(Color(0.45,0.85,0.40))
+        defend_zone_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        defend_zone_button.visible=false
+        defend_zone_button.pressed.connect(begin_defend_zone_targeting)
+        polish_hud_button(defend_zone_button,10)
+        row.add_child(defend_zone_button)
+        hold_button=Button.new()
+        hold_button.text="Hold Position"
+        hold_button.custom_minimum_size=Vector2(74,54)
+        hold_button.icon=make_dot_icon(Color(0.95,0.60,0.20))
+        hold_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        hold_button.visible=false
+        hold_button.pressed.connect(toggle_selected_hold)
+        polish_hud_button(hold_button,10)
+        row.add_child(hold_button)
+        add_selection_mode_button=Button.new()
+        add_selection_mode_button.text="Add Units: OFF"
+        add_selection_mode_button.custom_minimum_size=Vector2(74,54)
+        add_selection_mode_button.icon=make_dot_icon(Color(0.90,0.90,0.90))
+        add_selection_mode_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        add_selection_mode_button.pressed.connect(toggle_add_selection_mode)
+        polish_hud_button(add_selection_mode_button,10)
+        row.add_child(add_selection_mode_button)
+        var sep:=ColorRect.new()
+        sep.color=Color(0.72,0.56,0.24,0.70)
+        sep.custom_minimum_size=Vector2(2,50)
+        sep.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+        row.add_child(sep)
+        shield_wall_button=Button.new()
+        shield_wall_button.text="Activate Shield Wall"
+        shield_wall_button.custom_minimum_size=Vector2(74,54)
+        shield_wall_button.icon=make_dot_icon(Color(0.35,0.60,1.0))
+        shield_wall_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        shield_wall_button.visible=false
+        shield_wall_button.pressed.connect(toggle_selected_shield_wall)
+        polish_hud_button(shield_wall_button,10)
+        row.add_child(shield_wall_button)
+        # UI-only entry point: reveals the tactic buttons that are currently
+        # eligible for the selection (existing buttons, existing logic). No
+        # dot icon here so the single-word label always fits without breaks.
+        formations_button=Button.new()
+        formations_button.text=I18NScript.t("formations_btn")
+        formations_button.custom_minimum_size=Vector2(74,54)
+        formations_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        formations_button.pressed.connect(toggle_formations_panel)
+        polish_hud_button(formations_button,10)
+        row.add_child(formations_button)
+
+# --- F. dynamic formations panel above the command bar ---
+func _build_formations_panel() -> void:
+        formations_panel=PanelContainer.new()
+        formations_panel.name="FormationsPanel"
+        formations_panel.add_theme_stylebox_override("panel",make_hud_panel_style())
+        formations_panel.anchor_left=0.5
+        formations_panel.anchor_right=0.5
+        formations_panel.anchor_top=1.0
+        formations_panel.anchor_bottom=1.0
+        formations_panel.offset_left=-208.0
+        formations_panel.offset_right=+358.0
+        formations_panel.offset_top=-238.0
+        formations_panel.offset_bottom=-76.0
+        formations_panel.grow_vertical=Control.GROW_DIRECTION_BEGIN
+        # The panel stays in the tree (visible) so its grid always lays out
+        # its buttons; closing parks it just above the viewport instead of
+        # hiding it, which keeps every button rect valid for the layout
+        # regression test and for tap hit-testing.
+        hud.add_child(formations_panel)
+        hud_hit_panels.append(formations_panel)
+        var box:=VBoxContainer.new()
+        box.add_theme_constant_override("separation",4)
+        formations_panel.add_child(box)
+        formations_header_label=Label.new()
+        formations_header_label.text=I18NScript.t("formations_title")
+        formations_header_label.add_theme_font_size_override("font_size",12)
+        box.add_child(formations_header_label)
+        formations_row=GridContainer.new()
+        formations_row.name="FormationsRow"
+        formations_row.columns=3
+        formations_row.add_theme_constant_override("h_separation",5)
+        formations_row.add_theme_constant_override("v_separation",5)
+        box.add_child(formations_row)
+        phalanx_button=Button.new()
+        phalanx_button.text="Phalanx (Brace)"
+        phalanx_button.custom_minimum_size=Vector2(160,42)
+        phalanx_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        phalanx_button.visible=false
+        phalanx_button.pressed.connect(activate_unbreakable_phalanx)
+        polish_hud_button(phalanx_button,11)
+        formations_row.add_child(phalanx_button)
+        pincer_flank_button=Button.new()
+        pincer_flank_button.text="Pincer Flank: OFF"
+        pincer_flank_button.custom_minimum_size=Vector2(160,42)
+        pincer_flank_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        pincer_flank_button.visible=false
+        pincer_flank_button.pressed.connect(toggle_pincer_flank)
+        polish_hud_button(pincer_flank_button,11)
+        formations_row.add_child(pincer_flank_button)
+        pincer_attack_area_button=Button.new()
+        pincer_attack_area_button.text="Pincer Area: SELECT"
+        pincer_attack_area_button.custom_minimum_size=Vector2(160,42)
+        pincer_attack_area_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        pincer_attack_area_button.visible=false
+        pincer_attack_area_button.pressed.connect(begin_pincer_area_targeting)
+        polish_hud_button(pincer_attack_area_button,11)
+        formations_row.add_child(pincer_attack_area_button)
+        volley_focus_button=Button.new()
+        volley_focus_button.text="Volley Focus (6+)"
+        volley_focus_button.custom_minimum_size=Vector2(160,42)
+        volley_focus_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        volley_focus_button.visible=false
+        volley_focus_button.pressed.connect(begin_volley_focus_targeting)
+        polish_hud_button(volley_focus_button,11)
+        formations_row.add_child(volley_focus_button)
+        shielded_advance_button=Button.new()
+        shielded_advance_button.text="Shielded Advance (2+2)"
+        shielded_advance_button.custom_minimum_size=Vector2(160,42)
+        shielded_advance_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        shielded_advance_button.visible=false
+        shielded_advance_button.pressed.connect(begin_shielded_advance_targeting)
+        polish_hud_button(shielded_advance_button,11)
+        formations_row.add_child(shielded_advance_button)
+        fighting_retreat_button=Button.new()
+        fighting_retreat_button.text="Fighting Retreat"
+        fighting_retreat_button.custom_minimum_size=Vector2(160,42)
+        fighting_retreat_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        fighting_retreat_button.visible=false
+        fighting_retreat_button.pressed.connect(activate_fighting_retreat)
+        polish_hud_button(fighting_retreat_button,11)
+        formations_row.add_child(fighting_retreat_button)
+        siege_escort_button=Button.new()
+        siege_escort_button.text="Siege Escort"
+        siege_escort_button.custom_minimum_size=Vector2(160,42)
+        siege_escort_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        siege_escort_button.visible=false
+        siege_escort_button.pressed.connect(activate_siege_escort)
+        polish_hud_button(siege_escort_button,11)
+        formations_row.add_child(siege_escort_button)
+        formations_empty_label=Label.new()
+        formations_empty_label.text=I18NScript.t("no_formations")
+        formations_empty_label.add_theme_font_size_override("font_size",11)
+        formations_empty_label.visible=false
+        box.add_child(formations_empty_label)
+        _set_formations_panel_docked(false)
+
+# Park/dock the formations panel. Docked: right above the command bar.
+# Parked: fully above the viewport (the design space is always 1280x720
+# under the canvas_items stretch, so -720 clears every window size).
+func _set_formations_panel_docked(open:bool) -> void:
+        if not is_instance_valid(formations_panel):return
+        if open:
+                formations_panel.offset_top=-238.0
+                formations_panel.offset_bottom=-76.0
+        else:
+                formations_panel.offset_top=-1560.0
+                formations_panel.offset_bottom=-1440.0
+
+func toggle_formations_panel() -> void:
+        formations_panel_open=not formations_panel_open
+        _set_formations_panel_docked(formations_panel_open)
+        refresh_formations_panel()
+
+# Keeps the formations panel in sync with the per-frame eligibility
+# refreshers: when open it lists only the tactic buttons that are currently
+# eligible and shows a hint when none are. When closed the panel is parked
+# off-screen without touching the buttons' own visibility logic (active
+# tactics keep their existing states). The contextual action stack collapses
+# to zero height while none of its buttons is visible.
+func refresh_formations_panel() -> void:
+        if not is_instance_valid(formations_panel):return
+        if formations_panel_open:
+                var any:=false
+                if is_instance_valid(formations_row):
+                        for child in formations_row.get_children():
+                                if child is Control and child.visible:any=true
+                if is_instance_valid(formations_empty_label):formations_empty_label.visible=not any
+        if is_instance_valid(context_stack):
+                var context_any:=false
+                for child in context_stack.get_children():
+                        if child is Control and child.visible:context_any=true
+                context_stack.visible=context_any
+
+# --- D. bottom-right: tabbed building construction panel ---
+func _build_building_panel() -> void:
+        building_panel_root=PanelContainer.new()
+        building_panel_root.name="BuildingPanel"
+        building_panel_root.add_theme_stylebox_override("panel",make_hud_panel_style())
+        building_panel_root.anchor_left=1.0
+        building_panel_root.anchor_right=1.0
+        building_panel_root.anchor_top=1.0
+        building_panel_root.anchor_bottom=1.0
+        building_panel_root.offset_left=-276.0
+        building_panel_root.offset_right=-8.0
+        building_panel_root.offset_top=-246.0
+        building_panel_root.offset_bottom=-8.0
+        building_panel_root.grow_vertical=Control.GROW_DIRECTION_BEGIN
+        hud.add_child(building_panel_root)
+        hud_hit_panels.append(building_panel_root)
+        building_panel_box=VBoxContainer.new()
+        building_panel_box.add_theme_constant_override("separation",4)
+        building_panel_root.add_child(building_panel_box)
+        var tab_row:=HBoxContainer.new()
+        tab_row.name="BuildingTabs"
+        tab_row.add_theme_constant_override("separation",4)
+        building_panel_box.add_child(tab_row)
+        var economy_tab:=Button.new()
+        economy_tab.text=I18NScript.t("tab_economy")
+        economy_tab.toggle_mode=true
+        economy_tab.custom_minimum_size=Vector2(80,34)
+        economy_tab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        economy_tab.pressed.connect(show_building_category.bind("economy"))
+        polish_hud_button(economy_tab,12)
+        tab_row.add_child(economy_tab)
+        var military_tab:=Button.new()
+        military_tab.text=I18NScript.t("tab_military")
+        military_tab.toggle_mode=true
+        military_tab.custom_minimum_size=Vector2(80,34)
+        military_tab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        military_tab.pressed.connect(show_building_category.bind("military"))
+        polish_hud_button(military_tab,12)
+        tab_row.add_child(military_tab)
+        var tech_tab:=Button.new()
+        tech_tab.text=I18NScript.t("tab_tech")
+        tech_tab.toggle_mode=true
+        tech_tab.custom_minimum_size=Vector2(80,34)
+        tech_tab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        tech_tab.pressed.connect(show_building_category.bind("science"))
+        polish_hud_button(tech_tab,12)
+        tab_row.add_child(tech_tab)
+        building_tab_buttons=[[economy_tab,"economy","tab_economy"],[military_tab,"military","tab_military"],[tech_tab,"science","tab_tech"]]
+        var scroll:=ScrollContainer.new()
+        scroll.name="BuildingGridScroll"
+        scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+        scroll.custom_minimum_size=Vector2(252,168)
+        building_panel_box.add_child(scroll)
+        building_category_panel=VBoxContainer.new()
+        building_category_panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        building_category_panel.add_theme_constant_override("separation",4)
+        scroll.add_child(building_category_panel)
+
+func refresh_building_tabs() -> void:
+        for entry in building_tab_buttons:
+                var tab:Button=entry[0]
+                if not is_instance_valid(tab):continue
+                tab.button_pressed=str(entry[1])==current_building_category
+                tab.text=I18NScript.t(str(entry[2]))
+
+# --- G. contextual actions (building site / siege tower) on the left ---
+func _build_context_stack() -> void:
+        context_stack=VBoxContainer.new()
+        context_stack.name="ContextStack"
+        context_stack.anchor_left=0.0
+        context_stack.anchor_right=0.0
+        context_stack.anchor_top=0.0
+        context_stack.anchor_bottom=0.0
+        context_stack.offset_left=8.0
+        context_stack.offset_right=250.0
+        context_stack.offset_top=156.0
+        context_stack.offset_bottom=560.0
+        context_stack.add_theme_constant_override("separation",4)
+        context_stack.visible=false
+        hud.add_child(context_stack)
+        hud_hit_panels.append(context_stack)
+        cancel_build_button=Button.new()
+        cancel_build_button.text=I18NScript.t("cancel_build")
+        cancel_build_button.custom_minimum_size=Vector2(200,40)
+        cancel_build_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        cancel_build_button.visible=false
+        cancel_build_button.pressed.connect(cancel_selected_construction)
+        polish_hud_button(cancel_build_button,12)
+        context_stack.add_child(cancel_build_button)
+        demolish_building_button=Button.new()
+        demolish_building_button.text=I18NScript.t("demolish")
+        demolish_building_button.custom_minimum_size=Vector2(200,40)
+        demolish_building_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        demolish_building_button.visible=false
+        demolish_building_button.pressed.connect(demolish_selected_building)
+        polish_hud_button(demolish_building_button,12)
+        context_stack.add_child(demolish_building_button)
+        upgrade_town_center_button=Button.new()
+        upgrade_town_center_button.text=I18NScript.t("upgrade_tc")
+        upgrade_town_center_button.custom_minimum_size=Vector2(200,40)
+        upgrade_town_center_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        upgrade_town_center_button.visible=false
+        upgrade_town_center_button.pressed.connect(upgrade_selected_town_center)
+        polish_hud_button(upgrade_town_center_button,12)
+        context_stack.add_child(upgrade_town_center_button)
+        upgrade_building_button=Button.new()
+        upgrade_building_button.text=I18NScript.t("upgrade_building")
+        upgrade_building_button.custom_minimum_size=Vector2(200,40)
+        upgrade_building_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        upgrade_building_button.visible=false
+        upgrade_building_button.pressed.connect(upgrade_selected_building)
+        polish_hud_button(upgrade_building_button,12)
+        context_stack.add_child(upgrade_building_button)
+        recall_workers_button=Button.new()
+        recall_workers_button.text=I18NScript.t("recall_workers")
+        recall_workers_button.custom_minimum_size=Vector2(200,40)
+        recall_workers_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        recall_workers_button.visible=false
+        recall_workers_button.pressed.connect(toggle_recall_workers)
+        polish_hud_button(recall_workers_button,12)
+        context_stack.add_child(recall_workers_button)
+        siege_tower_load_button=Button.new()
+        siege_tower_load_button.text="Load Selected Infantry"
+        siege_tower_load_button.custom_minimum_size=Vector2(200,44)
+        siege_tower_load_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        siege_tower_load_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        siege_tower_load_button.visible=false
+        siege_tower_load_button.pressed.connect(load_selected_soldiers_into_siege_tower)
+        polish_hud_button(siege_tower_load_button,12)
+        context_stack.add_child(siege_tower_load_button)
+        siege_tower_unload_button=Button.new()
+        siege_tower_unload_button.text="Choose Landing Point"
+        siege_tower_unload_button.custom_minimum_size=Vector2(200,44)
+        siege_tower_unload_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        siege_tower_unload_button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        siege_tower_unload_button.visible=false
+        siege_tower_unload_button.pressed.connect(begin_siege_tower_unload)
+        polish_hud_button(siege_tower_unload_button,12)
+        context_stack.add_child(siege_tower_unload_button)
 
 var building_category_panel:VBoxContainer
 var current_building_category: String = ""
@@ -4774,7 +5102,8 @@ func show_building_category(category:String)->void:
         for child in building_category_panel.get_children():child.queue_free()
         building_category_panel.visible=true
         var title:=Label.new()
-        title.text="Economy & Population" if category=="economy" else "Military & War" if category=="military" else "Science & Technology"
+        title.text=I18NScript.t("economy_cat") if category=="economy" else I18NScript.t("military_cat") if category=="military" else I18NScript.t("science_cat")
+        title.add_theme_font_size_override("font_size",12)
         building_category_panel.add_child(title)
         var names:Array[String]=[]
         if category=="economy":
@@ -4783,22 +5112,23 @@ func show_building_category(category:String)->void:
                 names=["Barracks","Tower","Watchtower","Archery","Stable","Siege","Blacksmith","Keep","Generals Hall","Trench","Bridge","Spike Trap","Pit Trap","Archers","Cannon","Beacon"]
         else:
                 names=["Healing Center","University"]
-        for i in range(0,names.size(),2):
-                var row:=HBoxContainer.new()
-                row.add_theme_constant_override("separation",3)
-                building_category_panel.add_child(row)
-                for j in range(i,min(i+2,names.size())):
-                        var display_name=names[j]
-                        var button:=Button.new()
-                        button.text=display_name
-                        button.custom_minimum_size=Vector2(112,36)
-                        button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-                        button.pressed.connect(begin_placement.bind(resolve_building_name(display_name)))
-                        row.add_child(button)
-        var back:=Button.new()
-        back.text="Back"
-        back.pressed.connect(close_building_category)
-        building_category_panel.add_child(back)
+        # The building list lives in the tabbed bottom-right panel: one clean
+        # 3-column grid per category, same buttons, same placement handler.
+        var grid:=GridContainer.new()
+        grid.columns=3
+        grid.add_theme_constant_override("h_separation",4)
+        grid.add_theme_constant_override("v_separation",4)
+        building_category_panel.add_child(grid)
+        for display_name in names:
+                var button:=Button.new()
+                button.text=display_name
+                button.custom_minimum_size=Vector2(78,48)
+                button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+                button.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+                button.pressed.connect(begin_placement.bind(resolve_building_name(display_name)))
+                polish_hud_button(button,11)
+                grid.add_child(button)
+        refresh_building_tabs()
 
 func resolve_building_name(display_name:String)->String:
         return {"Tower":"Guard Tower","Store":"Warehouse","Lumber":"Lumber Mill","Gold":"Gold Mine","Motivation":"Motivation Center","Archery":"Archery Range","Siege":"Siege Workshop","Archers":"Archer Tower","Cannon":"Cannon Tower","Beacon":"Beacon Tower"}.get(display_name,display_name)
@@ -4811,15 +5141,17 @@ func close_building_category()->void:
 
 func toggle_hud()->void:
         hud_collapsed=not hud_collapsed
-        status_label.visible=not hud_collapsed
-        if is_instance_valid(building_category_panel):building_category_panel.visible=not hud_collapsed and current_building_category!=""
-        for child in hud.get_child(0).get_child(0).get_children():
-                if child is HBoxContainer and child!=hud.get_child(0).get_child(0).get_child(0):
-                        child.visible=not hud_collapsed
-        var idle_menu:VBoxContainer=idle_unit_menu
-        if is_instance_valid(idle_menu) and hud_collapsed:
-                idle_menu.visible=false
-        help_label.visible=not hud_collapsed
+        # Master switch for the playfield furniture: everything except the
+        # top bar (and the always-contextual action stack) folds away.
+        if is_instance_valid(bottom_left_panel):bottom_left_panel.visible=not hud_collapsed
+        if is_instance_valid(unit_panel):unit_panel.visible=not hud_collapsed
+        if is_instance_valid(command_bar_panel):command_bar_panel.visible=not hud_collapsed
+        if is_instance_valid(building_panel_root):building_panel_root.visible=not hud_collapsed
+        if is_instance_valid(help_strip):help_strip.visible=not hud_collapsed
+        if hud_collapsed:
+                if is_instance_valid(idle_menu_scroll):idle_menu_scroll.visible=false
+                formations_panel_open=false
+                _set_formations_panel_docked(false)
 
 func change_zoom(factor:float)->void:
         zoom_level=clamp(zoom_level*factor,0.35,2.2)
@@ -6815,6 +7147,14 @@ func update_power_bar()->void:
 func update_status() -> void:
         if status_label:
                 status_label.text="Wood: %d  Food: %d  Gold: %d  Stone: %d\nPopulation: %d/%d  Selected: %d  Enemies: %d\nBuildings: %d  Enemy base: %d  Storage: %d" % [resources.wood,resources.food,resources.gold,resources.stone,population,population_cap,selected.size(),enemy_count(),buildings.size(),enemy_buildings.size(),storage_capacity]
+        # Compact top-bar chips: same live values as the full status text.
+        if is_instance_valid(chip_wood_label):chip_wood_label.text=I18NScript.t("chip_wood")+": "+str(resources.wood)
+        if is_instance_valid(chip_food_label):chip_food_label.text=I18NScript.t("chip_food")+": "+str(resources.food)
+        if is_instance_valid(chip_gold_label):chip_gold_label.text=I18NScript.t("chip_gold")+": "+str(resources.gold)
+        if is_instance_valid(chip_stone_label):chip_stone_label.text=I18NScript.t("chip_stone")+": "+str(resources.stone)
+        if is_instance_valid(chip_pop_label):chip_pop_label.text=I18NScript.t("chip_pop")+": %d/%d"%[population,population_cap]
+        if is_instance_valid(chip_selected_label):chip_selected_label.text=I18NScript.tf("chip_selected",[selected.size()])
+        if is_instance_valid(chip_enemies_label):chip_enemies_label.text=I18NScript.tf("chip_enemies",[enemy_count()])
 
 func _process(delta:float) -> void:
         # Phase 13: match lifecycle freeze - the result screen (HUD, ALWAYS
@@ -6915,6 +7255,7 @@ func _process(delta:float) -> void:
         refresh_fighting_retreat_button()
         refresh_siege_escort_button()
         refresh_siege_tower_buttons()
+        refresh_formations_panel()
         if enemy_enabled:
                 if enemy_worker_training_remaining>0.0:
                         enemy_worker_training_remaining-=delta
@@ -8480,7 +8821,9 @@ func build_start_menu()->void:
         start_seed_edit=LineEdit.new()
         start_seed_edit.custom_minimum_size=Vector2(120,34)
         start_seed_edit.placeholder_text="0"
-        start_seed_edit.input_filter=Callable(self,"_seed_input_filter")
+        # LineEdit has no input_filter property in Godot 4; the seed field
+        # stays digits-only through the text_changed signal instead.
+        start_seed_edit.text_changed.connect(_seed_text_changed)
         seed_row.add_child(start_seed_edit)
         start_daynight_check=CheckBox.new()
         start_daynight_check.text=I18NScript.t("start_daynight")
@@ -8495,8 +8838,13 @@ func build_start_menu()->void:
         get_tree().paused=true
         if is_instance_valid(pause_toggle_button):pause_toggle_button.text=I18NScript.t("resume")
 
-func _seed_input_filter(text:String)->bool:
-        return text.is_empty() or text.is_valid_int()
+func _seed_text_changed(new_text:String)->void:
+        if new_text.is_empty() or new_text.is_valid_int():return
+        var filtered:=""
+        for ch in new_text:
+                if ch>="0" and ch<="9":filtered+=ch
+        start_seed_edit.text=filtered
+        start_seed_edit.caret_column=filtered.length()
 
 func start_match_from_menu()->void:
         if is_instance_valid(start_difficulty_option):
@@ -8538,8 +8886,8 @@ func build_settings_panel()->void:
         settings_panel.anchor_right=1.0
         settings_panel.offset_left=-280.0
         settings_panel.offset_right=-8.0
-        settings_panel.offset_top=60.0
-        settings_panel.offset_bottom=260.0
+        settings_panel.offset_top=118.0
+        settings_panel.offset_bottom=318.0
         settings_panel.z_index=260
         settings_panel.visible=false
         hud.add_child(settings_panel)
@@ -8594,6 +8942,26 @@ func cycle_game_speed()->void:
 func refresh_phase13_texts()->void:
         if is_instance_valid(help_label):help_label.text=I18NScript.t("help_start")
         if is_instance_valid(pause_toggle_button):pause_toggle_button.text=I18NScript.t("resume") if game_paused else I18NScript.t("pause")
+        # The redesigned HUD re-reads its own labels from the translation layer.
+        update_status()
+        if is_instance_valid(tech_button):tech_button.text=I18NScript.t("btn_tech")
+        if is_instance_valid(lang_button):lang_button.text=I18NScript.t("lang_toggle")
+        if is_instance_valid(formations_button):formations_button.text=I18NScript.t("formations_btn")
+        if is_instance_valid(formations_header_label):formations_header_label.text=I18NScript.t("formations_title")
+        if is_instance_valid(formations_empty_label):formations_empty_label.text=I18NScript.t("no_formations")
+        # Army command and tactic buttons carry state-dependent texts; their
+        # standard refreshers re-read the active language here too.
+        refresh_command_buttons()
+        refresh_shield_wall_button()
+        refresh_shielded_advance_button()
+        refresh_volley_focus_button()
+        refresh_pincer_flank_button()
+        refresh_defend_zone_button()
+        refresh_protect_building_button()
+        refresh_patrol_button()
+        # Rebuild the open building grid so its title follows the language.
+        if current_building_category!="":show_building_category(current_building_category)
+        refresh_building_tabs()
 
 # --- C1: control groups ---
 func assign_control_group(group_index:int)->void:
@@ -8697,8 +9065,8 @@ func build_selection_panel()->void:
         selection_panel.anchor_right=1.0
         selection_panel.offset_left=-280.0
         selection_panel.offset_right=-8.0
-        selection_panel.offset_top=8.0
-        selection_panel.offset_bottom=64.0
+        selection_panel.offset_top=56.0
+        selection_panel.offset_bottom=112.0
         selection_panel.z_index=90
         hud.add_child(selection_panel)
         var box:=VBoxContainer.new()
@@ -8796,8 +9164,8 @@ func build_tech_panel()->void:
         tech_panel.anchor_right=1.0
         tech_panel.offset_left=-330.0
         tech_panel.offset_right=-8.0
-        tech_panel.offset_top=60.0
-        tech_panel.offset_bottom=330.0
+        tech_panel.offset_top=118.0
+        tech_panel.offset_bottom=388.0
         tech_panel.z_index=250
         tech_panel.visible=false
         hud.add_child(tech_panel)
@@ -8854,45 +9222,7 @@ func reset_general_managers()->void:
 
 # --- Phase 13 HUD additions (kept out of create_hud to isolate conflicts) ---
 func build_phase13_hud()->void:
-        # Top row extras: Settings, Tech, Save, Load, Replay, Language.
-        var row:=HBoxContainer.new()
-        row.add_theme_constant_override("separation",3)
-        # insert after the status label inside the main panel VBox
-        var main_panel:=hud.get_child(0)
-        var vbox:=main_panel.get_child(0)
-        vbox.add_child(row)
-        var settings_btn:=Button.new()
-        settings_btn.text=I18NScript.t("settings")
-        settings_btn.custom_minimum_size=Vector2(90,30)
-        settings_btn.pressed.connect(toggle_settings)
-        row.add_child(settings_btn)
-        tech_button=Button.new()
-        tech_button.text=I18NScript.t("tech_title")
-        tech_button.custom_minimum_size=Vector2(120,30)
-        tech_button.pressed.connect(toggle_tech_panel)
-        row.add_child(tech_button)
-        var save_btn:=Button.new()
-        save_btn.text=I18NScript.t("btn_save")
-        save_btn.custom_minimum_size=Vector2(70,30)
-        save_btn.pressed.connect(ui_save_game)
-        row.add_child(save_btn)
-        var load_btn:=Button.new()
-        load_btn.text=I18NScript.t("btn_load")
-        load_btn.custom_minimum_size=Vector2(80,30)
-        load_btn.pressed.connect(ui_load_game)
-        row.add_child(load_btn)
-        var replay_btn:=Button.new()
-        replay_btn.text="Replay"
-        replay_btn.custom_minimum_size=Vector2(80,30)
-        replay_btn.pressed.connect(replay_last_match)
-        row.add_child(replay_btn)
-        lang_button=Button.new()
-        lang_button.text=I18NScript.t("lang_toggle")
-        lang_button.custom_minimum_size=Vector2(90,30)
-        lang_button.pressed.connect(func():
-                I18NScript.toggle_language()
-                lang_button.text=I18NScript.t("lang_toggle")
-                refresh_phase13_texts())
-        row.add_child(lang_button)
-        # Selection panel (label + rally button built together).
+        # Settings, Tech, Save/Load, Replay and Language now live in the
+        # redesigned top bar (see _build_top_bar); only the selection info
+        # panel (label + rally button) is built here.
         build_selection_panel()

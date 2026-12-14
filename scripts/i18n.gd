@@ -169,6 +169,23 @@ const STRINGS := {
         "msg_loaded": {"en": "Battle loaded - orders cleared, state restored.", "ar": "حُمّلت المعركة - مُسحت الأوامر واستعيدت الحالة."},
         "msg_no_save": {"en": "No saved battle found.", "ar": "لا توجد معركة محفوظة."},
         "msg_replay": {"en": "Replaying last battle seed %d", "ar": "إعادة آخر معركة ببذرة %d"},
+        # HUD redesign (layout-only): compact top-bar chips, building tabs,
+        # the formations entry point and the replay button label.
+        "chip_wood": {"en": "Wood", "ar": "الخشب"},
+        "chip_food": {"en": "Food", "ar": "الغذاء"},
+        "chip_gold": {"en": "Gold", "ar": "الذهب"},
+        "chip_stone": {"en": "Stone", "ar": "الحجر"},
+        "chip_pop": {"en": "Pop", "ar": "السكان"},
+        "chip_selected": {"en": "Selected: %d", "ar": "المُحدد: %d"},
+        "chip_enemies": {"en": "Enemies: %d", "ar": "الأعداء: %d"},
+        "tab_economy": {"en": "Economy", "ar": "الاقتصاد"},
+        "tab_military": {"en": "Military", "ar": "الجيش"},
+        "tab_tech": {"en": "Tech", "ar": "التقنية"},
+        "formations_btn": {"en": "Formations", "ar": "التشكيلات"},
+        "formations_title": {"en": "Formations & tactics", "ar": "التشكيلات والتكتيكات"},
+        "no_formations": {"en": "No formation available for the current selection.", "ar": "لا توجد تشكيلة متاحة للتحديد الحالي."},
+        "btn_replay": {"en": "Replay", "ar": "الإعادة"},
+        "btn_tech": {"en": "Tech", "ar": "التقنية"},
 }
 
 static func t(key: String) -> String:
