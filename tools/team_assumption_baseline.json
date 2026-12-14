@@ -1,0 +1,92 @@
+{
+  "scripts/alert_center.gd": {},
+  "scripts/ambush_cover.gd": {},
+  "scripts/audio_manager.gd": {},
+  "scripts/bait_flank_hammer.gd": {},
+  "scripts/battle_flow_monitor.gd": {
+    "team_comparison": 1
+  },
+  "scripts/breach_storm.gd": {},
+  "scripts/building.gd": {
+    "enemy_decl": 3,
+    "team_comparison": 19
+  },
+  "scripts/citadel_bastion.gd": {},
+  "scripts/debug_mode.gd": {
+    "team_comparison": 2
+  },
+  "scripts/deep_raid.gd": {},
+  "scripts/defend_zone_overlay.gd": {},
+  "scripts/double_front_pressure.gd": {},
+  "scripts/enemy_ai.gd": {
+    "enemy_decl": 1,
+    "team_comparison": 8
+  },
+  "scripts/enemy_orders.gd": {},
+  "scripts/fighting_retreat.gd": {},
+  "scripts/fog_of_war.gd": {
+    "enemy_decl": 1,
+    "team_comparison": 2
+  },
+  "scripts/formation_layouts.gd": {
+    "team_comparison": 1
+  },
+  "scripts/formation_overlay.gd": {},
+  "scripts/game.gd": {
+    "enemy_decl": 64,
+    "player_decl": 9,
+    "team_comparison": 111
+  },
+  "scripts/general_data.gd": {},
+  "scripts/general_leadership.gd": {},
+  "scripts/general_manager.gd": {},
+  "scripts/heavy_lancers.gd": {},
+  "scripts/i18n.gd": {},
+  "scripts/landmark.gd": {
+    "team_comparison": 4
+  },
+  "scripts/last_stand.gd": {},
+  "scripts/minimap.gd": {
+    "team_comparison": 1
+  },
+  "scripts/modifier_manager.gd": {},
+  "scripts/oil_pool.gd": {},
+  "scripts/patrol_route_overlay.gd": {},
+  "scripts/pincer_attack_area.gd": {
+    "enemy_decl": 1
+  },
+  "scripts/pincer_attack_area_overlay.gd": {},
+  "scripts/pincer_flank_formation.gd": {},
+  "scripts/pincer_flank_monitor.gd": {
+    "enemy_decl": 1
+  },
+  "scripts/player_bot.gd": {
+    "player_decl": 1,
+    "team_comparison": 17
+  },
+  "scripts/power_bar.gd": {},
+  "scripts/projectile.gd": {},
+  "scripts/resource_node.gd": {},
+  "scripts/sanity_monitor.gd": {},
+  "scripts/save_system.gd": {
+    "team_comparison": 6
+  },
+  "scripts/selection_overlay.gd": {},
+  "scripts/shielded_advance_formation.gd": {},
+  "scripts/siege_escort.gd": {},
+  "scripts/soldier_data.gd": {},
+  "scripts/tactic_definitions.gd": {},
+  "scripts/tactic_manager.gd": {},
+  "scripts/tactic_requirement_validator.gd": {},
+  "scripts/terrain_chunk.gd": {},
+  "scripts/tower_support.gd": {},
+  "scripts/unbreakable_phalanx.gd": {},
+  "scripts/unit.gd": {
+    "enemy_decl": 5,
+    "player_decl": 1,
+    "team_comparison": 21
+  },
+  "scripts/vanguard_perimeter_hold.gd": {},
+  "scripts/volley_focus_area_overlay.gd": {},
+  "scripts/volley_focus_formation.gd": {}
+}
