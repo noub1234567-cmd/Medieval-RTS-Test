@@ -71,12 +71,18 @@ func _draw()->void:
         for resource in game.resource_nodes:
                 if is_instance_valid(resource) and resource.amount>0 and (fog==null or fog.is_explored_at(resource.position)):
                         draw_rect(Rect2(world_to_minimap(resource.position)-Vector2(1,1),Vector2(2,2)),Color(0.8,0.7,0.25))
-        for structure in game.buildings:
-                if is_instance_valid(structure) and structure.health>0 and not structure.is_terrain_work():
-                        draw_rect(Rect2(world_to_minimap(structure.position)-Vector2(2,2),Vector2(4,4)),PLAYER_COLOR)
-        for structure in game.enemy_buildings:
-                if is_instance_valid(structure) and structure.health>0 and structure.visible and not structure.is_trap():
-                        draw_rect(Rect2(world_to_minimap(structure.position)-Vector2(2,2),Vector2(4,4)),ENEMY_COLOR)
+        for team in [0,1]:
+                # Team-identity colors: team 0 renders exactly as the classic
+                # player view did; team 1 as the enemy view. The LOCAL team's
+                # structures are always shown, the hostile team's only when
+                # visible/explored through the fog.
+                var team_color:=PLAYER_COLOR if team==0 else ENEMY_COLOR
+                var own_team:bool=(game.get("local_player_team") if game.get("local_player_team")!=null else 0)==team
+                for structure in game.team_buildings(team):
+                        if not is_instance_valid(structure) or structure.health<=0 or structure.is_terrain_work():continue
+                        if not own_team:
+                                if not structure.visible or structure.is_trap():continue
+                        draw_rect(Rect2(world_to_minimap(structure.position)-Vector2(2,2),Vector2(4,4)),team_color)
         for unit in game.units:
                 if not is_instance_valid(unit) or unit.health<=0:continue
                 if unit.team==0:

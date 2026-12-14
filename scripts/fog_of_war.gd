@@ -20,6 +20,10 @@ const DEFAULT_BUILDING_VISION:=210.0
 
 var game:Node=null
 var enabled:=true
+# The team whose knowledge this fog represents (PvP prep): reveal circles the
+# LOCAL team's units/buildings and hides the hostile team. Default 0 keeps the
+# classic PvE view byte-identical.
+var perspective_team:int=0
 var grid:Vector2i=Vector2i(40,40)
 var state:PackedByteArray=PackedByteArray()
 var explored:PackedByteArray=PackedByteArray()
@@ -67,6 +71,11 @@ func set_enabled(value:bool)->void:
         enabled=value
         update_fog()
 
+func set_perspective(team:int)->void:
+        if team==perspective_team:return
+        perspective_team=team
+        update_fog()
+
 func vision_radius_for_unit(unit:Node2D)->float:
         var radius:=0.0
         if unit.soldier_data==null:radius=WORKER_VISION
@@ -105,8 +114,8 @@ func update_fog()->void:
         for i in state.size():state[i]=EXPLORED if explored[i]==1 else HIDDEN
         var seen:={}
         for unit in game.units:
-                if is_instance_valid(unit) and unit.team==0 and unit.health>0:reveal(unit.position,vision_radius_for_unit(unit),seen)
-        for structure in game.buildings:
+                if is_instance_valid(unit) and unit.team==perspective_team and unit.health>0:reveal(unit.position,vision_radius_for_unit(unit),seen)
+        for structure in game.team_buildings(perspective_team):
                 if is_instance_valid(structure) and structure.health>0 and structure.is_complete and not structure.is_terrain_work():
                         reveal(structure.position,float(BUILDING_VISION.get(structure.building_type,DEFAULT_BUILDING_VISION))*vision_multiplier,seen)
         if previous!=state or mesh==null:
@@ -115,8 +124,8 @@ func update_fog()->void:
 
 func apply_enemy_visibility()->void:
         for unit in game.units:
-                if is_instance_valid(unit) and unit.team==1:unit.visible=is_visible_at(unit.position)
-        for structure in game.enemy_buildings:
+                if is_instance_valid(unit) and unit.team!=perspective_team:unit.visible=is_visible_at(unit.position)
+        for structure in game.team_buildings(1-perspective_team):
                 # Traps manage their own camouflage visibility.
                 if is_instance_valid(structure) and not structure.is_trap():structure.visible=is_explored_at(structure.position)
 

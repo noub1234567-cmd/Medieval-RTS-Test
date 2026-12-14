@@ -364,6 +364,10 @@ var motivation_activate_button:Button
 var motivation_upgrade_button:Button
 var motivation_time_remaining:=0.0
 var motivation_production_multiplier:=1.0
+# Legacy team-0 motivation vars kept for save/debug compatibility; the live
+# per-team state lives in motivation_time_by_team / motivation_multiplier_by_team.
+var motivation_time_by_team:Dictionary={0:0.0,1:0.0}
+var motivation_multiplier_by_team:Dictionary={0:1.0,1:1.0}
 const MOTIVATION_DURATION_L1:=180.0
 const MOTIVATION_DURATION_L2:=240.0
 const MARKET_PRICES:Dictionary={"food":1.0,"wood":1.0,"stone":1.5,"gold":2.0}
@@ -460,6 +464,120 @@ var enemy_tower_order_cooldown := 0.0
 var enemy_enabled := true
 var enemy_difficulty:="Normal"
 var player_auto_attack:=true
+
+# ============================================================
+# PvP PREPARATION: team identity vs controller type vs local perspective.
+# Team identity stays the integer gameplay key (0 / 1). The controller layer is
+# separate state: which team an AI script drives (team_controllers) and which
+# team the ONE local human controls (local_player_team - the single screen,
+# camera, selection and HUD follow it). Defaults reproduce classic PvE exactly:
+# Team 0 = local human, Team 1 = AI. No networking is introduced here; this is
+# the foundation that later lets a human drive either team through the SAME
+# gameplay systems (no duplicated per-team systems were created for this).
+# ============================================================
+const TEAM_CONTROLLER_HUMAN:="human"
+const TEAM_CONTROLLER_AI:="ai"
+var team_controllers:Dictionary={0:TEAM_CONTROLLER_HUMAN,1:TEAM_CONTROLLER_AI}
+var local_player_team:int=0
+# Auto-attack flag per team. Team 0 keeps the legacy player_auto_attack var in
+# sync; team 1 gets its own flag so a human-controlled team 1 can toggle too.
+var team_auto_attack:Dictionary={1:true}
+# The team that initiated the current building placement (placement HUD is a
+# local-human flow; recorded so place_building pays from the right stock).
+var pending_building_team:int=0
+# Per-team worker-training channel used by the local-human paths. Team 0 keeps
+# the legacy worker_training_remaining semantics; team 1 only uses its entry
+# when a human controls it (the AI driver keeps its own separate channel).
+var team_worker_training_remaining:Dictionary={0:0.0,1:0.0}
+var team_worker_training_center:Dictionary={0:null,1:null}
+
+func controller_of(team:int)->String:
+        return str(team_controllers.get(team,TEAM_CONTROLLER_AI))
+
+func is_team_human(team:int)->bool:
+        return controller_of(team)==TEAM_CONTROLLER_HUMAN
+
+func is_team_ai(team:int)->bool:
+        return controller_of(team)==TEAM_CONTROLLER_AI
+
+# Attaches/detaches an AI controller for a team. For team 1 this drives the
+# legacy enemy_enabled flag (the AI driver) WITHOUT the freeze semantics that
+# toggle_enemy uses for tests: a human-controlled team 1 keeps acting (its
+# units use the same idle auto-attack and orders the local UI issues).
+func set_team_controller(team:int,controller:String)->void:
+        if team not in [0,1] or controller not in [TEAM_CONTROLLER_HUMAN,TEAM_CONTROLLER_AI]:return
+        team_controllers[team]=controller
+        if team==1:
+                enemy_enabled=is_team_ai(1)
+                for u in units:
+                        if is_instance_valid(u) and u.team==1:
+                                u.acquire_timer=0.0
+        clear_selection()
+        update_status()
+
+# Switches the local perspective (the single camera/selection/HUD/fog view).
+func set_local_player_team(team:int)->void:
+        if team not in [0,1] or team==local_player_team:return
+        local_player_team=team
+        clear_selection()
+        _update_tactic_own_teams()
+        if fog!=null and fog.has_method("set_perspective"):
+                fog.set_perspective(team)
+        if minimap!=null:minimap.queue_redraw()
+        update_status()
+        if is_instance_valid(help_label):
+                help_label.text="Local control switched to Team %d" % team
+
+func other_team(team:int)->int:
+        return 1-team
+
+func hostile_team_of(team:int)->int:
+        return 1-team
+
+# ---- Team state accessors: route shared/team-parameterized code through
+# these instead of hardcoding team 0 or team 1. They expose the EXISTING
+# per-team state (no duplicated systems): resources stay the resources /
+# enemy_resources dictionaries (mutable references), populations stay the
+# population / enemy_population ints via helper mutators. ----
+func team_resources(team:int)->Dictionary:
+        return resources if team==0 else enemy_resources
+
+func team_population(team:int)->int:
+        return population if team==0 else enemy_population
+
+func team_population_cap(team:int)->int:
+        return population_cap if team==0 else enemy_population_cap
+
+func team_add_population(team:int,amount:int)->void:
+        if team==0:population=max(0,population+amount)
+        else:enemy_population=max(0,enemy_population+amount)
+
+func team_add_population_cap(team:int,amount:int)->void:
+        if team==0:population_cap=max(8,population_cap+amount)
+        else:enemy_population_cap=max(8,enemy_population_cap+amount)
+
+func team_storage_capacity(team:int)->int:
+        return storage_capacity if team==0 else enemy_storage_capacity
+
+func team_auto_attack_enabled(team:int)->bool:
+        return player_auto_attack if team==0 else bool(team_auto_attack.get(team,true))
+
+# Living soldiers of the hostile team (team-relative mirror of living_enemy_units()).
+func living_hostile_soldiers(team:int)->Array:
+        var hostile:=hostile_team_of(team)
+        var result:Array=[]
+        for unit in units:
+                if is_instance_valid(unit) and unit.team==hostile and unit.health>0 and unit.soldier_data!=null:
+                        result.append(unit)
+        return result
+
+# Team-relative count of living units of the hostile team (update_status chip).
+func hostile_count(team:int)->int:
+        var hostile:=hostile_team_of(team)
+        var count:=0
+        for u in units:
+                if is_instance_valid(u) and u.team==hostile:count+=1
+        return count
 var hold_button:Button=null
 var rally_setting_building:Node2D=null
 var fog:Node2D=null
@@ -515,6 +633,7 @@ func _ready() -> void:
         create_resource_nodes()
         spawn_landmarks()
         create_player_storage()
+        _update_tactic_own_teams()
         for i in range(8):
                 var u: Node2D = UnitScene.instantiate()
                 add_child(u)
@@ -750,15 +869,16 @@ func get_nearest_resource_node(pos:Vector2,resource_type:String)->Node2D:
                         if d<best:best=d;nearest=node
         return nearest
 
-func reduce_resources_to_capacity()->void:
+func reduce_resources_to_capacity(team:int=0)->void:
+        var stock:Dictionary=team_resources(team)
         var total_resources:=0
-        for amount in resources.values():
+        for amount in stock.values():
                 total_resources+=int(amount)
-        var excess=max(0,total_resources-storage_capacity)
+        var excess=max(0,total_resources-team_storage_capacity(team))
         var removal_per_resource=int(floor(float(excess)/4.0))
         for resource_type in ["wood","food","gold","stone"]:
-                var removed=min(removal_per_resource,int(resources.get(resource_type,0)))
-                resources[resource_type]-=removed;economy_ledger_spend(0,resource_type,int(removed))
+                var removed=min(removal_per_resource,int(stock.get(resource_type,0)))
+                stock[resource_type]=int(stock[resource_type])-removed;economy_ledger_spend(team,resource_type,int(removed))
 
 func deliver_resource(resource_type:String, quantity:int, team:int=0)->int:
         if team==1:
@@ -879,9 +999,9 @@ func on_landmark_captured(landmark:Node2D,previous_team:int)->void:
         var kind:String=str(landmark.get("landmark_kind"))
         var team_id:int=int(landmark.get("team"))
         decision_log.append({"t":snappedf(sim_time,0.1),"type":"landmark_captured","landmark":kind,"team":team_id,"previous":previous_team})
-        if team_id==0:
+        if team_id==local_player_team:
                 alert_center.push(I18NScript.tf("alert_landmark_captured",[kind]),landmark.position,Color(0.45,0.75,1.0),"landmark_%d"%landmark.get_instance_id(),10.0,sim_time)
-        elif previous_team==0:
+        elif previous_team==local_player_team:
                 alert_center.push(I18NScript.tf("alert_landmark_lost",[kind]),landmark.position,Color(1.0,0.5,0.35),"landmark_%d"%landmark.get_instance_id(),10.0,sim_time)
         for unit in units:
                 if is_instance_valid(unit) and unit.get("landmark_capture_target")==landmark:
@@ -1160,18 +1280,18 @@ func _input(event:InputEvent) -> void:
 
 func find_player_unit_at(pos:Vector2)->Node2D:
         for unit in units:
-                if is_instance_valid(unit) and unit.team==0 and unit.health>0 and not unit.sheltered:
+                if is_instance_valid(unit) and unit.team==local_player_team and unit.health>0 and not unit.sheltered:
                         if Rect2(unit.position-Vector2(11,15),Vector2(22,30)).has_point(pos):return unit
         return null
 
 func find_town_center_at(pos:Vector2)->Node2D:
-        for b in buildings:
-                if is_instance_valid(b) and b.team==0 and b.building_type=="Town Center" and b.health>0 and Rect2(b.position-Vector2(36,42),Vector2(72,84)).has_point(pos):return b
+        for b in team_buildings(local_player_team):
+                if is_instance_valid(b) and b.team==local_player_team and b.building_type=="Town Center" and b.health>0 and Rect2(b.position-Vector2(36,42),Vector2(72,84)).has_point(pos):return b
         return null
 
 func find_player_building_at(pos:Vector2)->Node2D:
-        for b in buildings:
-                if is_instance_valid(b) and b.team==0 and b.building_type!="Town Center" and b.health>0 and b.is_complete and Rect2(b.position-Vector2(26,30),Vector2(52,60)).has_point(pos):return b
+        for b in team_buildings(local_player_team):
+                if is_instance_valid(b) and b.team==local_player_team and b.building_type!="Town Center" and b.health>0 and b.is_complete and Rect2(b.position-Vector2(26,30),Vector2(52,60)).has_point(pos):return b
         return null
 
 func find_resource_node_at(pos:Vector2)->Node2D:
@@ -1245,7 +1365,7 @@ func touch_tap(pos:Vector2)->void:
                         var assigned_workers:=0
                         var moved_soldiers:=0
                         for unit in selected:
-                                if is_instance_valid(unit) and unit.team==0:
+                                if is_instance_valid(unit) and unit.team==local_player_team:
                                         if unit.soldier_data==null:
                                                 unit.harvest_target(resource_hit)
                                                 assigned_workers+=1
@@ -1276,7 +1396,7 @@ func touch_tap(pos:Vector2)->void:
         if site!=null and not selected.is_empty():
                 var assigned:=false
                 for worker in selected:
-                        if is_instance_valid(worker) and worker.team==0:
+                        if is_instance_valid(worker) and worker.team==local_player_team:
                                 if site.building_type=="Wall" and wall_build_batch.has(site) and wall_batch_index<wall_build_batch.size():
                                         worker.build_target(wall_build_batch[wall_batch_index])
                                         if not wall_batch_workers.has(worker):
@@ -1397,7 +1517,7 @@ func update_box_preview() -> void:
         var box=Rect2(drag_start,drag_current-drag_start).abs()
         var in_box: Array[Node2D] = []
         for u in units:
-                if is_instance_valid(u) and u.team==0 and u.health>0 and not u.sheltered and box.has_point(u.position):
+                if is_instance_valid(u) and u.team==local_player_team and u.health>0 and not u.sheltered and box.has_point(u.position):
                         in_box.append(u)
                         if not u.selected:u.set_selected(true)
         for u in box_preview_units:
@@ -1415,7 +1535,7 @@ func finish_selection(end_pos:Vector2,add_mode:=false) -> void:
                 if not add_mode:clear_selection()
                 var picked:=0
                 for u in units:
-                        if is_instance_valid(u) and u.team==0 and u.health>0 and not u.sheltered and box.has_point(u.position):
+                        if is_instance_valid(u) and u.team==local_player_team and u.health>0 and not u.sheltered and box.has_point(u.position):
                                 add_selection(u);picked+=1
                 if picked>0:
                         help_label.text=("Added %d units to selection — %d selected"%[picked,selected.size()]) if add_mode else ("%d units selected"%selected.size())
@@ -1423,7 +1543,7 @@ func finish_selection(end_pos:Vector2,add_mode:=false) -> void:
 
 func toggle_recall_workers()->void:
         var tc:=selected_building
-        if not is_instance_valid(tc) or tc.team!=0 or tc.building_type!="Town Center" or tc.health<=0:
+        if not is_instance_valid(tc) or tc.team!=local_player_team or tc.building_type!="Town Center" or tc.health<=0:
                 return
         if workers_recalled:
                 release_sheltered_workers(tc)
@@ -1437,7 +1557,7 @@ func toggle_recall_workers()->void:
 
 func recall_workers_into_tc(tc:Node2D)->void:
         for worker in units:
-                if not is_instance_valid(worker) or worker.team!=0 or worker.soldier_data!=null or worker.health<=0 or worker.sheltered or worker.shelter_pending or worker.shelter_cooldown>0.0:
+                if not is_instance_valid(worker) or worker.team!=tc.team or worker.soldier_data!=null or worker.health<=0 or worker.sheltered or worker.shelter_pending or worker.shelter_cooldown>0.0:
                         continue
                 var active_harvest=worker.harvest_target_node if is_instance_valid(worker.harvest_target_node) else worker.resume_harvest_node
                 var saved:Dictionary={
@@ -1475,7 +1595,7 @@ func recall_workers_into_tc(tc:Node2D)->void:
 
 func release_sheltered_workers(tc:Node2D)->void:
         for worker in units:
-                if not is_instance_valid(worker) or worker.team!=0 or worker.soldier_data!=null or worker.shelter_tc!=tc or (not worker.sheltered and not worker.shelter_pending):
+                if not is_instance_valid(worker) or worker.team!=tc.team or worker.soldier_data!=null or worker.shelter_tc!=tc or (not worker.sheltered and not worker.shelter_pending):
                         continue
                 worker.shelter_pending=false
                 worker.shelter_tc=null
@@ -1516,9 +1636,12 @@ func release_sheltered_workers(tc:Node2D)->void:
 
 func town_center_destroyed(tc:Node2D)->void:
         if not is_instance_valid(tc):return
-        # A1 (phase 13): the player's Town Center falling ends the match.
+        # A1 (phase 13): a Town Center falling ends the match. The result is
+        # judged from the LOCAL team's perspective: its own TC is defeat, the
+        # hostile TC is victory (default local team 0 keeps the classic PvE
+        # semantics: player TC = defeat, enemy TC handled in enemy_building_destroyed).
         if match_end_enabled and not match_over:
-                end_match("defeat")
+                end_match("defeat" if tc.team==local_player_team else "victory")
         if workers_recalled:
                 release_sheltered_workers(tc)
                 workers_recalled=false
@@ -1534,7 +1657,7 @@ func clear_selection() -> void:
         # Force-hide selection rings for every player worker, not only the selected list.
         # This prevents stale visual selection if the list and unit state become desynchronized.
         for u in units:
-                if is_instance_valid(u) and u.team==0 and u.has_method("set_selected"):
+                if is_instance_valid(u) and u.team==local_player_team and u.has_method("set_selected"):
                         u.set_selected(false)
         selected.clear()
         add_selection_mode=false
@@ -1585,7 +1708,7 @@ func toggle_idle_unit_menu()->void:
 func select_idle_units(unit_type:String)->void:
         clear_selection()
         for u in units:
-                if not is_instance_valid(u) or u.team!=0 or u.health<=0 or u.sheltered or u.shelter_pending:
+                if not is_instance_valid(u) or u.team!=local_player_team or u.health<=0 or u.sheltered or u.shelter_pending:
                         continue
                 if u.moving or u.path_pending:
                         continue
@@ -1633,7 +1756,7 @@ func add_selection(u:Node2D) -> void:
         update_status()
 
 func get_selected_volley_focus_units()->Array[Node2D]:
-        return VolleyFocusFormationScript.collect_ranged_units(selected,0)
+        return VolleyFocusFormationScript.collect_ranged_units(selected,local_player_team)
 
 func refresh_volley_focus_button()->void:
         if not is_instance_valid(volley_focus_button):return
@@ -1645,7 +1768,7 @@ func refresh_volley_focus_button()->void:
 
 func get_volley_focus_targeting_units()->Array[Node2D]:
         if not pending_volley_focus.is_empty():
-                return VolleyFocusFormationScript.collect_ranged_units(pending_volley_focus.get("participants",[]),0)
+                return VolleyFocusFormationScript.collect_ranged_units(pending_volley_focus.get("participants",[]),local_player_team)
         return get_selected_volley_focus_units()
 
 func begin_volley_focus_targeting()->void:
@@ -1668,13 +1791,14 @@ func issue_volley_focus(center:Vector2)->void:
                 return
         var explicit_target:Node2D=null
         var nearest_target_distance:=58.0
+        var volley_hostile:=hostile_team_of(local_player_team)
         for candidate in units:
-                if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0:
+                if is_instance_valid(candidate) and candidate.team==volley_hostile and candidate.health>0:
                         var candidate_distance:=candidate.position.distance_to(center)
                         if candidate_distance<nearest_target_distance:
                                 nearest_target_distance=candidate_distance
                                 explicit_target=candidate
-        for structure in enemy_buildings:
+        for structure in team_buildings(volley_hostile):
                 if is_instance_valid(structure) and structure.health>0:
                         var structure_distance:=structure.position.distance_to(center)
                         if structure_distance<nearest_target_distance:
@@ -2110,8 +2234,9 @@ func zone_command_allocate_engagements(alive:Array,rect:Rect2)->void:
         for unit in alive:
                 var fight_target:Node2D=unit.target
                 if fight_target!=null and is_instance_valid(fight_target) and fight_target.health>0:engaged[fight_target]=true
+        var zone_hostile:=hostile_team_of(local_player_team)
         for enemy in units:
-                if not is_instance_valid(enemy) or enemy.team!=1 or enemy.health<=0 or enemy.sheltered:continue
+                if not is_instance_valid(enemy) or enemy.team!=zone_hostile or enemy.health<=0 or enemy.sheltered:continue
                 if not rect.has_point(enemy.position):continue
                 if engaged.has(enemy):continue
                 var best:Node2D=null
@@ -2134,8 +2259,9 @@ func zone_command_settle_fired(state:Dictionary,delta:float,alive:Array,rect:Rec
         # defender has settled, the idle window completes and the caller runs
         # its own reorganize (square block vs four-side guard ring).
         var enemies_inside:=false
+        var settle_hostile:=hostile_team_of(local_player_team)
         for enemy in units:
-                if is_instance_valid(enemy) and enemy.team==1 and enemy.health>0 and not enemy.sheltered and rect.has_point(enemy.position):
+                if is_instance_valid(enemy) and enemy.team==settle_hostile and enemy.health>0 and not enemy.sheltered and rect.has_point(enemy.position):
                         enemies_inside=true
                         break
         var all_idle:=not enemies_inside
@@ -2639,7 +2765,7 @@ func get_selected_shielded_advance_units()->Dictionary:
         var shields:Array[Node2D]=[]
         var ranged:Array[Node2D]=[]
         for unit in selected:
-                if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null:
+                if not is_instance_valid(unit) or unit.team!=local_player_team or unit.health<=0 or unit.soldier_data==null:
                         continue
                 if unit.soldier_data.unit_id=="large_shield_bearer":
                         shields.append(unit)
@@ -3191,12 +3317,12 @@ func process_formation_maintenance(delta:float)->void:
         for unit in stale:
                 formation_slot_book.erase(unit)
 
-func nearest_tower_for_defenders(defenders:Array) -> Vector2:
+func nearest_tower_for_defenders(defenders:Array,team:int=0) -> Vector2:
         var anchor: Vector2 = FormationLayoutsScript.centroid(defenders)
         var best := INF
         var best_pos: Vector2 = anchor
-        for structure in buildings:
-                if not is_instance_valid(structure) or structure.team != 0 or structure.health <= 0 or not structure.is_complete:
+        for structure in team_buildings(team):
+                if not is_instance_valid(structure) or structure.team != team or structure.health <= 0 or not structure.is_complete:
                         continue
                 if not TowerSupportScript.TOWER_TYPES.has(str(structure.building_type)):
                         continue
@@ -3206,11 +3332,11 @@ func nearest_tower_for_defenders(defenders:Array) -> Vector2:
                         best_pos = structure.position
         return best_pos
 
-func nearest_damaged_gate_for_defenders(defenders:Array) -> Vector2:
+func nearest_damaged_gate_for_defenders(defenders:Array,team:int=0) -> Vector2:
         var anchor: Vector2 = FormationLayoutsScript.centroid(defenders)
         var best := INF
         var best_pos: Vector2 = anchor
-        for structure in buildings:
+        for structure in team_buildings(team):
                 if not is_instance_valid(structure) or structure.health <= 0:
                         continue
                 if not last_stand.is_damaged_gate(structure):
@@ -3221,12 +3347,12 @@ func nearest_damaged_gate_for_defenders(defenders:Array) -> Vector2:
                         best_pos = structure.position
         return best_pos
 
-func nearest_keep_for_defenders(defenders:Array) -> Vector2:
+func nearest_keep_for_defenders(defenders:Array,team:int=0) -> Vector2:
         var anchor: Vector2 = FormationLayoutsScript.centroid(defenders)
         var best := INF
         var best_pos: Vector2 = anchor
-        for structure in buildings:
-                if not is_instance_valid(structure) or structure.team != 0 or structure.health <= 0 or not structure.is_complete:
+        for structure in team_buildings(team):
+                if not is_instance_valid(structure) or structure.team != team or structure.health <= 0 or not structure.is_complete:
                         continue
                 if str(structure.building_type) != CitadelBastionScript.KEEP_TYPE:
                         continue
@@ -3236,17 +3362,26 @@ func nearest_keep_for_defenders(defenders:Array) -> Vector2:
                         best_pos = structure.position
         return best_pos
 
+func _update_tactic_own_teams()->void:
+        # The player-side tactic monitors are per-team detectors; keep their
+        # own_team in sync with the locally controlled team.
+        last_stand.own_team=local_player_team
+        citadel_bastion.own_team=local_player_team
+        ambush_cover.own_team=local_player_team
+        double_front_pressure.own_team=local_player_team
+
 func activate_unbreakable_phalanx()->void:
         if not phalanx_units.is_empty():return
-        var members:Array=PhalanxScript.collect_members(selected)
+        var own:=local_player_team
+        var members:Array=PhalanxScript.collect_members(selected,own)
         if not PhalanxScript.can_brace(members):
                 help_label.text="Phalanx needs selected Spearmen and Large Shield Bearers."
                 return
-        if PhalanxScript.cavalry_too_close(members,units):
+        if PhalanxScript.cavalry_too_close(members,units,hostile_team_of(own)):
                 help_label.text="Too late: enemy cavalry are already on the formation."
                 return
         var definition:Dictionary=TacticDefinitionsScript.get_definition("unbreakable_phalanx")
-        if not tactic_manager.start_tactic_with_requirements("unbreakable_phalanx",definition,0,members,float(definition.get("duration",10.0)),{}):
+        if not tactic_manager.start_tactic_with_requirements("unbreakable_phalanx",definition,own,members,float(definition.get("duration",10.0)),{}):
                 help_label.text="Phalanx could not form (units are busy with another tactic)."
                 return
         phalanx_units=members
@@ -3257,7 +3392,7 @@ func activate_unbreakable_phalanx()->void:
         for unit in members:
                 if str(unit.soldier_data.unit_id)==PhalanxScript.SPEARMAN_ID:spearmen.append(unit)
                 else:shield_wall.append(unit)
-        var slots:Dictionary=FormationLayoutsScript.phalanx_layout(spearmen,shield_wall,living_enemy_units())
+        var slots:Dictionary=FormationLayoutsScript.phalanx_layout(spearmen,shield_wall,living_hostile_soldiers(own))
         arrange_tactic_units("unbreakable_phalanx",slots)
         for unit in members:
                 unit.hold_position=true
@@ -3270,13 +3405,14 @@ func process_tower_support(delta:float)->void:
         tower_support_timer-=delta
         if tower_support_timer>0.0:return
         tower_support_timer=0.5
-        if tactic_manager.is_tactic_active("tower_support_defense",0):return
-        var defenders:Array=tower_support.detect(buildings,units)
+        var own:=local_player_team
+        if tactic_manager.is_tactic_active("tower_support_defense",own):return
+        var defenders:Array=tower_support.detect(team_buildings(own),units)
         if defenders.is_empty():return
         var definition:Dictionary=TacticDefinitionsScript.get_definition("tower_support_defense")
         var modifiers_by_unit:Dictionary={}
         for unit in defenders:modifiers_by_unit[unit]=tower_support.defender_modifiers()
-        if tactic_manager.start_tactic_with_requirements("tower_support_defense",definition,0,defenders,float(definition.get("duration",10.0)),modifiers_by_unit):
+        if tactic_manager.start_tactic_with_requirements("tower_support_defense",definition,own,defenders,float(definition.get("duration",10.0)),modifiers_by_unit):
                 # Deployment drawing 8: spearmen and heavy infantry hold the line in
                 # front of the tower, archers split on both sides of it.
                 var tower_line:Array=[]
@@ -3284,7 +3420,7 @@ func process_tower_support(delta:float)->void:
                 for unit in defenders:
                         if str(unit.soldier_data.unit_id)=="archer":tower_archers.append(unit)
                         else:tower_line.append(unit)
-                var slots:Dictionary=FormationLayoutsScript.tower_support_layout(tower_line,tower_archers,living_enemy_units(),nearest_tower_for_defenders(defenders))
+                var slots:Dictionary=FormationLayoutsScript.tower_support_layout(tower_line,tower_archers,living_hostile_soldiers(own),nearest_tower_for_defenders(defenders,own))
                 arrange_tactic_units("tower_support_defense",slots)
                 help_label.text="Tower Support: the line holds in front of the tower while the archers flank it (+15% damage reduction, +10% attack speed)."
 
@@ -3292,13 +3428,14 @@ func process_last_stand(delta:float)->void:
         last_stand_timer-=delta
         if last_stand_timer>0.0:return
         last_stand_timer=0.5
-        if tactic_manager.is_tactic_active("last_stand_at_the_gate",0):return
-        var defenders:Array=last_stand.detect(buildings,units)
+        var own:=local_player_team
+        if tactic_manager.is_tactic_active("last_stand_at_the_gate",own):return
+        var defenders:Array=last_stand.detect(team_buildings(own),units)
         if defenders.is_empty():return
         var definition:Dictionary=TacticDefinitionsScript.get_definition("last_stand_at_the_gate")
         var modifiers_by_unit:Dictionary={}
         for unit in defenders:modifiers_by_unit[unit]=last_stand.modifiers_for(unit)
-        if tactic_manager.start_tactic_with_requirements("last_stand_at_the_gate",definition,0,defenders,float(definition.get("duration",10.0)),modifiers_by_unit):
+        if tactic_manager.start_tactic_with_requirements("last_stand_at_the_gate",definition,own,defenders,float(definition.get("duration",10.0)),modifiers_by_unit):
                 # Deployment drawing 9: shield bearers lock the gate line, heavy
                 # infantry rank up right behind them.
                 var stand_shields:Array=[]
@@ -3306,7 +3443,7 @@ func process_last_stand(delta:float)->void:
                 for unit in defenders:
                         if str(unit.soldier_data.unit_id)==LastStandScript.SHIELD_ID:stand_shields.append(unit)
                         elif str(unit.soldier_data.unit_id)==LastStandScript.INFANTRY_ID:stand_infantry.append(unit)
-                var slots:Dictionary=FormationLayoutsScript.last_stand_layout(stand_shields,stand_infantry,living_enemy_units(),nearest_damaged_gate_for_defenders(defenders))
+                var slots:Dictionary=FormationLayoutsScript.last_stand_layout(stand_shields,stand_infantry,living_hostile_soldiers(own),nearest_damaged_gate_for_defenders(defenders,own))
                 arrange_tactic_units("last_stand_at_the_gate",slots)
                 help_label.text="Last Stand: shields lock the gate line, heavy infantry hold the second rank (+30% attack speed, +20% damage reduction)."
 
@@ -3314,13 +3451,14 @@ func process_citadel_bastion(delta:float)->void:
         citadel_bastion_timer-=delta
         if citadel_bastion_timer>0.0:return
         citadel_bastion_timer=0.5
-        if tactic_manager.is_tactic_active("citadel_last_bastion",0):return
-        var defenders:Array=citadel_bastion.detect(buildings,units)
+        var own:=local_player_team
+        if tactic_manager.is_tactic_active("citadel_last_bastion",own):return
+        var defenders:Array=citadel_bastion.detect(team_buildings(own),units)
         if defenders.is_empty():return
         var definition:Dictionary=TacticDefinitionsScript.get_definition("citadel_last_bastion")
         var modifiers_by_unit:Dictionary={}
         for unit in defenders:modifiers_by_unit[unit]=citadel_bastion.modifiers_for(unit)
-        if tactic_manager.start_tactic_with_requirements("citadel_last_bastion",definition,0,defenders,float(definition.get("duration",12.0)),modifiers_by_unit):
+        if tactic_manager.start_tactic_with_requirements("citadel_last_bastion",definition,own,defenders,float(definition.get("duration",12.0)),modifiers_by_unit):
                 # Deployment drawing 10: infantry and spearmen hold the front line
                 # toward the enemy, archers split on both sides of the keep.
                 var keep_front:Array=[]
@@ -3328,24 +3466,24 @@ func process_citadel_bastion(delta:float)->void:
                 for unit in defenders:
                         if str(unit.soldier_data.unit_id)=="archer":keep_archers.append(unit)
                         else:keep_front.append(unit)
-                var slots:Dictionary=FormationLayoutsScript.citadel_layout(keep_front,keep_archers,living_enemy_units(),nearest_keep_for_defenders(defenders))
+                var slots:Dictionary=FormationLayoutsScript.citadel_layout(keep_front,keep_archers,living_hostile_soldiers(own),nearest_keep_for_defenders(defenders,own))
                 arrange_tactic_units("citadel_last_bastion",slots)
                 help_label.text="Citadel Last Bastion: the front line faces the enemy while archers flank the keep (+25% archer speed, temporary shield)."
 
 func process_ambush_cover(delta:float)->void:
-        if not ambush_first_strike.is_empty() and not tactic_manager.is_tactic_active("ambush_cover",0):
+        if not ambush_first_strike.is_empty() and not tactic_manager.is_tactic_active("ambush_cover",local_player_team):
                 ambush_first_strike={}
         ambush_check_timer-=delta
         if ambush_check_timer>0.0:return
         ambush_check_timer=0.4
-        if tactic_manager.is_tactic_active("ambush_cover",0):return
+        if tactic_manager.is_tactic_active("ambush_cover",local_player_team):return
         var ambushers:Array=ambush_cover.detect(units,tree_positions)
         if ambushers.is_empty():return
         var definition:Dictionary=TacticDefinitionsScript.get_definition("ambush_cover")
-        var validation:Dictionary=TacticRequirementValidatorScript.validate(definition,ambushers,0)
+        var validation:Dictionary=TacticRequirementValidatorScript.validate(definition,ambushers,local_player_team)
         if not bool(validation.get("valid",false)):return
         var participants:Array=validation.get("participants",[])
-        if tactic_manager.start_tactic("ambush_cover",0,participants,float(definition.get("duration",6.0)),{}):
+        if tactic_manager.start_tactic("ambush_cover",local_player_team,participants,float(definition.get("duration",6.0)),{}):
                 for unit in participants:ambush_first_strike[unit.get_instance_id()]=true
                 # Deployment drawing 11: the infantry ambush line waits in front,
                 # the archer line stands behind them at the forest edge.
@@ -3355,7 +3493,7 @@ func process_ambush_cover(delta:float)->void:
                         if str(unit.soldier_data.unit_id)=="archer":ambush_archers.append(unit)
                         else:ambush_infantry.append(unit)
                 var anchor:Vector2=FormationLayoutsScript.centroid(participants)
-                var slots:Dictionary=FormationLayoutsScript.ambush_layout(ambush_infantry,ambush_archers,living_enemy_units(),anchor)
+                var slots:Dictionary=FormationLayoutsScript.ambush_layout(ambush_infantry,ambush_archers,living_hostile_soldiers(local_player_team),anchor)
                 arrange_tactic_units("ambush_cover",slots)
                 help_label.text="Ambush sprung! The infantry line strikes first while the archers cover from behind."
 
@@ -3369,13 +3507,14 @@ func process_bait_flank(delta:float)->void:
         pending_bait_flank["window"]=remaining
 
 func arm_bait_flank_from_selection(target_pos:Vector2)->void:
-        if tactic_manager.is_tactic_active("bait_and_flank_hammer",0) or not pending_bait_flank.is_empty():return
+        var own:=local_player_team
+        if tactic_manager.is_tactic_active("bait_and_flank_hammer",own) or not pending_bait_flank.is_empty():return
         var bait:Array=[]
         var retreating_shield:=false
         for unit in selected:
-                if not bait_flank.is_bait_unit(unit):continue
+                if not bait_flank.is_bait_unit(unit,own):continue
                 var target:Variant=unit.get("target")
-                if target==null or not is_instance_valid(target) or not (target is Node2D) or int(target.get("team"))!=1:continue
+                if target==null or not is_instance_valid(target) or not (target is Node2D) or int(target.get("team"))!=hostile_team_of(own):continue
                 if bait_flank.is_retreat_order(unit,target_pos):
                         bait.append(unit)
                         if str(unit.soldier_data.unit_id)=="large_shield_bearer":retreating_shield=true
@@ -3400,7 +3539,8 @@ func arm_bait_flank_from_selection(target_pos:Vector2)->void:
         help_label.text="The bait pulls back! Strike the exposed enemy with light cavalry within 5 seconds."
 
 func process_vanguard_hold(delta:float)->void:
-        if tactic_manager.is_tactic_active("vanguard_perimeter_hold",0):
+        var own:=local_player_team
+        if tactic_manager.is_tactic_active("vanguard_perimeter_hold",own):
                 if vanguard_hold_units.is_empty():return
                 vanguard_regen_timer+=delta
                 if vanguard_regen_timer<2.0:return
@@ -3412,20 +3552,20 @@ func process_vanguard_hold(delta:float)->void:
                                         unit.set("health",mini(max_hp,int(unit.get("health"))+maxi(1,roundi(float(max_hp)*VanguardHoldScript.REGEN_FRACTION_PER_TICK))))
                 return
         vanguard_hold_units=[]
-        var holders:Array=vanguard_hold.holding_group(units,map_center())
-        if holders.is_empty() or not vanguard_hold.under_combat(holders,units):
+        var holders:Array=vanguard_hold.holding_group(units,map_center(),own)
+        if holders.is_empty() or not vanguard_hold.under_combat(holders,units,hostile_team_of(own)):
                 vanguard_hold_progress=0.0
                 return
         vanguard_hold_progress+=delta
         if vanguard_hold_progress<VanguardHoldScript.HOLD_TIME:return
         vanguard_hold_progress=0.0
         var definition:Dictionary=TacticDefinitionsScript.get_definition("vanguard_perimeter_hold")
-        var validation:Dictionary=TacticRequirementValidatorScript.validate(definition,holders,0)
+        var validation:Dictionary=TacticRequirementValidatorScript.validate(definition,holders,own)
         if not bool(validation.get("valid",false)):return
         var participants:Array=validation.get("participants",[])
         var modifiers_by_unit:Dictionary={}
         for unit in participants:modifiers_by_unit[unit]=vanguard_hold.perimeter_modifiers()
-        if tactic_manager.start_tactic("vanguard_perimeter_hold",0,participants,float(definition.get("duration",10.0)),modifiers_by_unit):
+        if tactic_manager.start_tactic("vanguard_perimeter_hold",own,participants,float(definition.get("duration",10.0)),modifiers_by_unit):
                 vanguard_hold_units=participants.duplicate()
                 vanguard_regen_timer=0.0
                 # Deployment drawing 13: three defensive ranks — shields in front,
@@ -3438,7 +3578,7 @@ func process_vanguard_hold(delta:float)->void:
                         if holder_id=="large_shield_bearer":hold_shields.append(unit)
                         elif holder_id=="spearman":hold_spears.append(unit)
                         else:hold_archers.append(unit)
-                var slots:Dictionary=FormationLayoutsScript.vanguard_layout(hold_shields,hold_spears,hold_archers,living_enemy_units())
+                var slots:Dictionary=FormationLayoutsScript.vanguard_layout(hold_shields,hold_spears,hold_archers,living_hostile_soldiers(own))
                 arrange_tactic_units("vanguard_perimeter_hold",slots)
                 for unit in participants:unit.hold_position=true
                 help_label.text="Vanguard perimeter held! Shields front the line, spearmen and archers rank behind it."
@@ -3447,11 +3587,12 @@ func map_center()->Vector2:
         return grid_to_screen(Vector2i(GRID.x/2,GRID.y/2))
 
 func activate_fighting_retreat()->void:
-        if tactic_manager.is_tactic_active("fighting_retreat",0):return
+        var own:=local_player_team
+        if tactic_manager.is_tactic_active("fighting_retreat",own):return
         var archers:Array=[]
         var shields:Array=[]
         for unit in selected:
-                if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null:continue
+                if not is_instance_valid(unit) or unit.team!=own or unit.health<=0 or unit.soldier_data==null:continue
                 var unit_id:String=str(unit.soldier_data.unit_id)
                 if unit_id==FightingRetreatScript.ARCHER_ID:archers.append(unit)
                 elif unit_id==FightingRetreatScript.SHIELD_ID:shields.append(unit)
@@ -3459,10 +3600,10 @@ func activate_fighting_retreat()->void:
                 help_label.text="Fighting Retreat needs archers and shield bearers together."
                 return
         var candidates:Array=archers+shields
-        if not FightingRetreatScript.in_combat(candidates,units):
+        if not FightingRetreatScript.in_combat(candidates,units,hostile_team_of(own)):
                 help_label.text="Fighting Retreat can only be ordered during combat."
                 return
-        var pressing:Array=FightingRetreatScript.nearby_enemies(candidates,units)
+        var pressing:Array=FightingRetreatScript.nearby_enemies(candidates,units,hostile_team_of(own))
         var destination:Vector2=FightingRetreatScript.retreat_destination(candidates,pressing)
         var group_center:Vector2=Vector2.ZERO
         for unit in candidates:group_center+=unit.position
@@ -3478,7 +3619,7 @@ func activate_fighting_retreat()->void:
         for unit in archers:modifiers_by_unit[unit]=FightingRetreatScript.archer_modifiers()
         for unit in shields:modifiers_by_unit[unit]=FightingRetreatScript.rearguard_modifiers()
         var definition:Dictionary=TacticDefinitionsScript.get_definition("fighting_retreat")
-        if not tactic_manager.start_tactic_with_requirements("fighting_retreat",definition,0,candidates,float(definition.get("duration",8.0)),modifiers_by_unit):
+        if not tactic_manager.start_tactic_with_requirements("fighting_retreat",definition,own,candidates,float(definition.get("duration",8.0)),modifiers_by_unit):
                 help_label.text="Fighting Retreat could not start (units busy with another tactic)."
                 return
         # Deployment drawing 14: shields form the covering rear-guard line facing the
@@ -3490,7 +3631,7 @@ func activate_fighting_retreat()->void:
         help_label.text="Fighting Retreat! Archers fall back behind the shield cover line."
 
 func process_fighting_retreat()->void:
-        if fighting_retreat_shields.is_empty() or tactic_manager.is_tactic_active("fighting_retreat",0):return
+        if fighting_retreat_shields.is_empty() or tactic_manager.is_tactic_active("fighting_retreat",local_player_team):return
         for unit in fighting_retreat_shields:
                 if is_instance_valid(unit):unit.hold_position=false
         fighting_retreat_shields=[]
@@ -3500,19 +3641,20 @@ func refresh_fighting_retreat_button()->void:
         var has_archer:=false
         var has_shield:=false
         for unit in selected:
-                if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null:continue
+                if not is_instance_valid(unit) or unit.team!=local_player_team or unit.health<=0 or unit.soldier_data==null:continue
                 var unit_id:String=str(unit.soldier_data.unit_id)
                 if unit_id==FightingRetreatScript.ARCHER_ID:has_archer=true
                 elif unit_id==FightingRetreatScript.SHIELD_ID:has_shield=true
         fighting_retreat_button.visible=has_archer and has_shield
 
 func activate_siege_escort()->void:
-        if tactic_manager.is_tactic_active("siege_escort",0):return
+        var own:=local_player_team
+        if tactic_manager.is_tactic_active("siege_escort",own):return
         var siege_units:Array=[]
         var spearmen:Array=[]
         var shields:Array=[]
         for unit in selected:
-                if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null:continue
+                if not is_instance_valid(unit) or unit.team!=own or unit.health<=0 or unit.soldier_data==null:continue
                 var unit_id:String=str(unit.soldier_data.unit_id)
                 if SiegeEscortScript.SIEGE_IDS.has(unit_id):siege_units.append(unit)
                 elif unit_id==SiegeEscortScript.SPEARMAN_ID:spearmen.append(unit)
@@ -3521,7 +3663,7 @@ func activate_siege_escort()->void:
                 help_label.text="Siege Escort needs a siege engine, spearmen and shield bearers."
                 return
         var siege:Node2D=siege_units[0]
-        if not SiegeEscortScript.has_hostile_target(siege):
+        if not SiegeEscortScript.has_hostile_target(siege,hostile_team_of(own)):
                 help_label.text="Order the siege engine toward a hostile target before forming the escort."
                 return
         var escorts:Array=spearmen+shields
@@ -3530,7 +3672,7 @@ func activate_siege_escort()->void:
         var modifiers_by_unit:Dictionary={}
         modifiers_by_unit[siege]=SiegeEscortScript.siege_modifiers()
         var definition:Dictionary=TacticDefinitionsScript.get_definition("siege_escort")
-        if not tactic_manager.start_tactic_with_requirements("siege_escort",definition,0,candidates,float(definition.get("duration",10.0)),modifiers_by_unit):
+        if not tactic_manager.start_tactic_with_requirements("siege_escort",definition,own,candidates,float(definition.get("duration",10.0)),modifiers_by_unit):
                 help_label.text="Siege Escort could not form (units busy with another tactic)."
                 return
         # Deployment drawing 15: shield bearers form the front rank toward the
@@ -3551,7 +3693,7 @@ func activate_siege_escort()->void:
         help_label.text="Siege formation! Shields lead toward the target, spearmen flank the engine."
 
 func process_siege_escort(delta:float)->void:
-        if not tactic_manager.is_tactic_active("siege_escort",0):
+        if not tactic_manager.is_tactic_active("siege_escort",local_player_team):
                 siege_escort_slots={}
                 siege_escort_unit=null
                 return
@@ -3573,7 +3715,7 @@ func refresh_siege_escort_button()->void:
         var has_spear:=false
         var has_shield:=false
         for unit in selected:
-                if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null:continue
+                if not is_instance_valid(unit) or unit.team!=local_player_team or unit.health<=0 or unit.soldier_data==null:continue
                 var unit_id:String=str(unit.soldier_data.unit_id)
                 if SiegeEscortScript.SIEGE_IDS.has(unit_id):has_siege=true
                 elif unit_id==SiegeEscortScript.SPEARMAN_ID:has_spear=true
@@ -3584,23 +3726,24 @@ func process_double_front_pressure(delta:float)->void:
         double_front_check_timer-=delta
         if double_front_check_timer>0.0:return
         double_front_check_timer=0.5
-        if tactic_manager.is_tactic_active("double_front_pressure",0):return
+        var own:=local_player_team
+        if tactic_manager.is_tactic_active("double_front_pressure",own):return
         var fronts:Array=double_front_pressure.detect(units)
         if fronts.is_empty():return
         var candidates:Array=fronts[0]+fronts[1]
         var modifiers_by_unit:Dictionary={}
         for unit in candidates:modifiers_by_unit[unit]=double_front_pressure.group_modifiers()
         var definition:Dictionary=TacticDefinitionsScript.get_definition("double_front_pressure")
-        if tactic_manager.start_tactic_with_requirements("double_front_pressure",definition,0,candidates,float(definition.get("duration",10.0)),modifiers_by_unit):
+        if tactic_manager.start_tactic_with_requirements("double_front_pressure",definition,own,candidates,float(definition.get("duration",10.0)),modifiers_by_unit):
                 # Deployment drawing 16: each front keeps its own internal shape —
                 # the infantry front ranks up, the cavalry front rides abreast.
                 for front in fronts:
-                        var slots:Dictionary=FormationLayoutsScript.double_front_layout(front,living_enemy_units())
+                        var slots:Dictionary=FormationLayoutsScript.double_front_layout(front,living_hostile_soldiers(own))
                         arrange_tactic_units("double_front_pressure",slots)
                 help_label.text="Double-Front Pressure! Both fronts rank up while the enemy defense is split in two."
 
 func process_phalanx()->void:
-        if phalanx_units.is_empty() or tactic_manager.is_tactic_active("unbreakable_phalanx",0):return
+        if phalanx_units.is_empty() or tactic_manager.is_tactic_active("unbreakable_phalanx",local_player_team):return
         for unit in phalanx_units:
                 if is_instance_valid(unit):unit.hold_position=false
         phalanx_units=[]
@@ -3863,14 +4006,14 @@ func finish_setting_rally_point(pos:Vector2)->void:
 func selected_combat_units()->Array[Node2D]:
         var result:Array[Node2D]=[]
         for unit in selected:
-                if is_instance_valid(unit) and unit.team==0 and unit.health>0 and unit.soldier_data!=null and unit.soldier_data.unit_id not in ["siege_tower","battering_ram"]:
+                if is_instance_valid(unit) and unit.team==local_player_team and unit.health>0 and unit.soldier_data!=null and unit.soldier_data.unit_id not in ["siege_tower","battering_ram"]:
                         result.append(unit)
         return result
 
 func refresh_command_buttons()->void:
         if not is_instance_valid(hold_button):return
         if is_instance_valid(phalanx_button):
-                var members:Array=PhalanxScript.collect_members(selected)
+                var members:Array=PhalanxScript.collect_members(selected,local_player_team)
                 phalanx_button.visible=PhalanxScript.can_brace(members) or not phalanx_units.is_empty()
                 phalanx_button.text="Phalanx: BRACED" if not phalanx_units.is_empty() else "Phalanx (Brace)"
         var combat:=selected_combat_units()
@@ -3907,7 +4050,7 @@ func refresh_shield_wall_button()->void:
         if not is_instance_valid(shield_wall_button):return
         var shield_units:Array[Node2D]=[]
         for unit in selected:
-                if is_instance_valid(unit) and unit.team==0 and unit.health>0 and unit.has_method("is_large_shield_bearer") and unit.is_large_shield_bearer():
+                if is_instance_valid(unit) and unit.team==local_player_team and unit.health>0 and unit.has_method("is_large_shield_bearer") and unit.is_large_shield_bearer():
                         shield_units.append(unit)
         shield_wall_button.visible=not shield_units.is_empty()
         if shield_units.is_empty():return
@@ -3921,7 +4064,7 @@ func refresh_shield_wall_button()->void:
 func toggle_selected_shield_wall()->void:
         var shield_units:Array[Node2D]=[]
         for unit in selected:
-                if is_instance_valid(unit) and unit.team==0 and unit.health>0 and unit.has_method("is_large_shield_bearer") and unit.is_large_shield_bearer():
+                if is_instance_valid(unit) and unit.team==local_player_team and unit.health>0 and unit.has_method("is_large_shield_bearer") and unit.is_large_shield_bearer():
                         shield_units.append(unit)
         if shield_units.is_empty():return
         var activate:=false
@@ -3949,7 +4092,7 @@ func refresh_siege_tower_buttons()->void:
         if tower!=null:
                 for unit in selected:
                         if unit==tower or not is_instance_valid(unit) or unit.soldier_data==null:continue
-                        if unit.soldier_data.role_ids.has("infantry") and unit.team==0 and not unit.sheltered and not unit.shelter_pending:
+                        if unit.soldier_data.role_ids.has("infantry") and unit.team==tower.team and not unit.sheltered and not unit.shelter_pending:
                                 selected_infantry+=1
         siege_tower_load_button.visible=tower!=null and selected_infantry>0 and tower.transported_units.size()<SIEGE_TOWER_CAPACITY
         siege_tower_unload_button.visible=tower!=null and not tower.transported_units.is_empty()
@@ -3958,10 +4101,10 @@ func refresh_siege_tower_buttons()->void:
 
 func load_selected_soldiers_into_siege_tower()->void:
         var tower:=get_selected_siege_tower()
-        if not is_instance_valid(tower) or tower.team!=0:return
+        if not is_instance_valid(tower) or tower.team!=local_player_team:return
         var loaded:=0
         for unit in selected.duplicate():
-                if unit==tower or not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null:continue
+                if unit==tower or not is_instance_valid(unit) or unit.team!=tower.team or unit.health<=0 or unit.soldier_data==null:continue
                 if not unit.soldier_data.role_ids.has("infantry"):continue
                 if unit.sheltered or unit.shelter_pending or unit.position.distance_to(tower.position)>80.0:continue
                 if tower.transported_units.size()>=SIEGE_TOWER_CAPACITY:break
@@ -4018,10 +4161,11 @@ func unload_siege_tower_at(landing_pos:Vector2)->void:
         if not is_position_inside_map(landing_pos) or tower.position.distance_to(landing_pos)>SIEGE_TOWER_MAX_UNLOAD_DISTANCE:
                 help_label.text="Landing point must be on the map and within 260 of the Siege Tower."
                 return
-        if not siege_tower_crosses_enemy_wall(tower.position,landing_pos):
+        var defender_team:=hostile_team_of(tower.team)
+        if not siege_tower_crosses_wall_of_team(tower.position,landing_pos,defender_team):
                 help_label.text="Choose a landing point on the other side of an enemy wall or closed gate."
                 return
-        unload_siege_tower_passengers_for_team(tower,landing_pos,1)
+        unload_siege_tower_passengers_for_team(tower,landing_pos,defender_team)
         siege_tower_unload_mode=false
         active_siege_tower=null
         help_label.text="Unloaded %d soldier(s) beyond the wall. %d remain aboard." % [_last_siege_unload_count,tower.transported_units.size()]
@@ -4163,7 +4307,7 @@ func attack_or_move(target_pos:Vector2) -> void:
                         var commanded_enemy:Node2D=null
                         var enemy_distance:=55.0
                         for candidate in units:
-                                if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0:
+                                if is_instance_valid(candidate) and candidate.team==hostile_team_of(local_player_team) and candidate.health>0:
                                         var distance:=candidate.position.distance_to(target_pos)
                                         if distance<enemy_distance:enemy_distance=distance;commanded_enemy=candidate
                         if commanded_enemy!=null:
@@ -4182,7 +4326,7 @@ func attack_or_move(target_pos:Vector2) -> void:
         if resource_node!=null:
                 var has_selected_worker:=false
                 for worker in selected:
-                        if is_instance_valid(worker) and worker.team==0 and worker.soldier_data==null:
+                        if is_instance_valid(worker) and worker.team==local_player_team and worker.soldier_data==null:
                                 worker.harvest_target(resource_node)
                                 has_selected_worker=true
                 if has_selected_worker:
@@ -4207,14 +4351,15 @@ func attack_or_move(target_pos:Vector2) -> void:
                         return
         var enemy:Node2D=null
         var best_distance:=55.0
+        var hostile_team:=hostile_team_of(local_player_team)
         for u in units:
-                if is_instance_valid(u) and u.team==1:
+                if is_instance_valid(u) and u.team==hostile_team:
                         var d=u.position.distance_to(target_pos)
                         if d<best_distance:
                                 best_distance=d
                                 enemy=u
         if enemy==null:
-                for structure in enemy_buildings:
+                for structure in team_buildings(hostile_team):
                         if is_instance_valid(structure) and structure.health>0:
                                 var d=structure.position.distance_to(target_pos)
                                 if d<best_distance:
@@ -5170,59 +5315,61 @@ func make_panel_style() -> StyleBoxFlat:
         return s
 
 # Production uses the building the player selected when it matches the required type;
-# otherwise it falls back to the first matching player building.
-func find_production_building(building_type:String,require_complete:bool=true)->Node2D:
+# otherwise it falls back to the first matching building of the given team.
+func find_production_building(building_type:String,require_complete:bool=true,team:int=-1)->Node2D:
+        var owner_team:=local_player_team if team<0 else team
         var chosen:=selected_building
-        if is_instance_valid(chosen) and chosen.team==0 and chosen.building_type==building_type and chosen.health>0 and (chosen.is_complete or not require_complete):
+        if is_instance_valid(chosen) and chosen.team==owner_team and chosen.building_type==building_type and chosen.health>0 and (chosen.is_complete or not require_complete):
                 return chosen
-        for b in buildings:
-                if is_instance_valid(b) and b.team==0 and b.building_type==building_type and b.health>0 and (b.is_complete or not require_complete):
+        for b in team_buildings(owner_team):
+                if is_instance_valid(b) and b.team==owner_team and b.building_type==building_type and b.health>0 and (b.is_complete or not require_complete):
                         return b
         return null
 
 var worker_training_center:Node2D=null
 
-func start_worker_training()->void:
-        if worker_training_remaining>0.0:
+func start_worker_training(team:int=-1)->void:
+        var owner_team:=local_player_team if team<0 else team
+        if float(team_worker_training_remaining.get(owner_team,0.0))>0.0:
                 return
-        if population>=population_cap:
+        if team_population(owner_team)>=team_population_cap(owner_team):
                 help_label.text="Population limit reached — build Houses"
                 return
-        if resources.food<50:
+        if int(team_resources(owner_team).get("food",0))<50:
                 help_label.text="Worker recruitment costs 50 Food"
                 return
-        var tc:Node2D=find_production_building("Town Center",false)
+        var tc:Node2D=find_production_building("Town Center",false,owner_team)
         if tc==null:
                 help_label.text="Town Center unavailable"
                 return
-        worker_training_center=tc
-        resources.food-=50;economy_ledger_spend(0,"food",50)
-        worker_training_remaining=WORKER_TRAINING_TIME
+        team_worker_training_center[owner_team]=tc
+        team_resources(owner_team)["food"]=int(team_resources(owner_team)["food"])-50;economy_ledger_spend(owner_team,"food",50)
+        team_worker_training_remaining[owner_team]=WORKER_TRAINING_TIME
         if is_instance_valid(recruit_worker_button):
                 recruit_worker_button.disabled=true
                 recruit_worker_button.text="Training: 10s"
         help_label.text="Worker training started (10 seconds)"
         update_status()
 
-func complete_worker_training()->void:
-        var tc:Node2D=worker_training_center
+func complete_worker_training(team:int=-1)->void:
+        var owner_team:=local_player_team if team<0 else team
+        var tc:Node2D=team_worker_training_center.get(owner_team)
         if not is_instance_valid(tc) or tc.health<=0:
-                tc=find_production_building("Town Center",false)
-        worker_training_center=null
+                tc=find_production_building("Town Center",false,owner_team)
+        team_worker_training_center[owner_team]=null
+        team_worker_training_remaining[owner_team]=0.0
         if tc==null:
                 help_label.text="Worker training cancelled — Town Center destroyed"
-                worker_training_remaining=0.0
                 if is_instance_valid(recruit_worker_button):
                         recruit_worker_button.disabled=false
                         recruit_worker_button.text="Worker (50 Food)"
                 return
         var worker:Node2D=UnitScene.instantiate()
         add_child(worker)
-        worker.set_team(0)
+        worker.set_team(owner_team)
         worker.position=find_spawn_position(tc.position)
         units.append(worker)
-        population+=1
-        worker_training_remaining=0.0
+        team_add_population(owner_team,1)
         if is_instance_valid(recruit_worker_button):
                 recruit_worker_button.disabled=false
                 recruit_worker_button.text="Worker (50 Food)"
@@ -5290,30 +5437,34 @@ func purchase_enemy_blacksmith_upgrade(key:String)->bool:
                 if str(BLACKSMITH_GROUP_BY_UNIT.get(unit.soldier_data.unit_id,""))==group:apply_blacksmith_bonuses(unit,group)
         return true
 
-func find_blacksmith_level()->int:
-        for b in buildings:
-                if is_instance_valid(b) and b.team==0 and b.building_type=="Blacksmith" and b.is_complete and b.health>0:return b.building_upgrade_level
+func find_blacksmith_level(team:int=-1)->int:
+        var owner_team:=local_player_team if team<0 else team
+        for b in team_buildings(owner_team):
+                if is_instance_valid(b) and b.team==owner_team and b.building_type=="Blacksmith" and b.is_complete and b.health>0:return b.building_upgrade_level
         return 1
 
 func activate_blacksmith_upgrade(key:String)->void:
-        var current_tier=int(blacksmith_upgrades.get(key,0))
+        var owner_team:=local_player_team
+        var tiers:Dictionary=blacksmith_upgrades if owner_team==0 else enemy_blacksmith_upgrades
+        var current_tier=int(tiers.get(key,0))
         if current_tier>=2:return
-        var smith_level=find_blacksmith_level()
+        var smith_level=find_blacksmith_level(owner_team)
         if current_tier==1 and smith_level<2:
                 help_label.text="Upgrade Blacksmith to Level 2 first"
                 return
         if current_tier==0 and smith_level<1:return
         var cost_gold:=100
         var cost_stone:=80
-        if resources.gold<cost_gold or resources.stone<cost_stone:
+        var stock:Dictionary=team_resources(owner_team)
+        if int(stock.get("gold",0))<cost_gold or int(stock.get("stone",0))<cost_stone:
                 help_label.text="Upgrade requires 100 gold and 80 stone"
                 return
-        resources.gold-=cost_gold;economy_ledger_spend(0,"gold",cost_gold)
-        resources.stone-=cost_stone;economy_ledger_spend(0,"stone",cost_stone)
-        blacksmith_upgrades[key]=current_tier+1
+        stock["gold"]=int(stock["gold"])-cost_gold;economy_ledger_spend(owner_team,"gold",cost_gold)
+        stock["stone"]=int(stock["stone"])-cost_stone;economy_ledger_spend(owner_team,"stone",cost_stone)
+        tiers[key]=current_tier+1
         var group=key.trim_suffix("_attack").trim_suffix("_defense")
         for unit in units:
-                if not is_instance_valid(unit) or unit.team!=0 or unit.soldier_data==null:continue
+                if not is_instance_valid(unit) or unit.team!=owner_team or unit.soldier_data==null:continue
                 var unit_group:String=str(BLACKSMITH_GROUP_BY_UNIT.get(unit.soldier_data.unit_id,""))
                 if unit_group!=group:continue
                 apply_blacksmith_bonuses(unit,group)
@@ -5325,7 +5476,9 @@ func refresh_blacksmith_window()->void:
 
 func open_blacksmith_window()->void:
         if is_instance_valid(building_action_panel) or not is_instance_valid(selected_building):return
-        var smith_level=find_blacksmith_level()
+        var owner_team:=local_player_team
+        var tiers:Dictionary=blacksmith_upgrades if owner_team==0 else enemy_blacksmith_upgrades
+        var smith_level=find_blacksmith_level(owner_team)
         building_action_panel=PanelContainer.new()
         building_action_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
         building_action_panel.position=Vector2(-190,-215)
@@ -5345,7 +5498,7 @@ func open_blacksmith_window()->void:
         note.text="Level 1: +50% / Level 2: +100% upgrade strength"
         note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
         v.add_child(note)
-        if blacksmith_path=="":
+        if blacksmith_path=="" and owner_team==0:
                 var choice_note:=Label.new()
                 choice_note.text="Choose ONE permanent upgrade path:"
                 choice_note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -5361,7 +5514,7 @@ func open_blacksmith_window()->void:
                                 open_blacksmith_window()
                         )
                         v.add_child(choice)
-        else:
+        elif owner_team==0:
                 var path_label:=Label.new()
                 path_label.text="Permanent Path: %s" % blacksmith_path.capitalize()
                 path_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -5373,7 +5526,27 @@ func open_blacksmith_window()->void:
                         var can_upgrade_tier2=tier==1 and smith_level>=2
                         var upgrade_label="Upgrade Level 1 (100 Gold, 80 Stone)" if tier==0 else "Upgrade Level 2 (100 Gold, 80 Stone)" if can_upgrade_tier2 else "Level 2 requires Blacksmith Level 2" if tier==1 else "Fully Upgraded"
                         button.text=key.replace("_"," ").capitalize()+" — "+upgrade_label
-                        button.disabled=tier>=2 or (tier==1 and smith_level<2) or resources.gold<100 or resources.stone<80
+                        button.disabled=tier>=2 or (tier==1 and smith_level<2) or int(team_resources(owner_team).get("gold",0))<100 or int(team_resources(owner_team).get("stone",0))<80
+                        button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+                        button.pressed.connect(func():
+                                activate_blacksmith_upgrade(key)
+                                call_deferred("refresh_blacksmith_window")
+                        )
+                        v.add_child(button)
+        else:
+                # Team 1 keeps both paths purchasable: the AI never locks a permanent
+                # path, so the parity window mirrors that rule for its human owner.
+                var keys:=[]
+                for group in ["barracks","archery","stable"]:
+                        keys.append(group+"_attack")
+                        keys.append(group+"_defense")
+                for key in keys:
+                        var button:=Button.new()
+                        var tier=int(tiers.get(key,0))
+                        var can_upgrade_tier2=tier==1 and smith_level>=2
+                        var upgrade_label="Upgrade Level 1 (100 Gold, 80 Stone)" if tier==0 else "Upgrade Level 2 (100 Gold, 80 Stone)" if can_upgrade_tier2 else "Level 2 requires Blacksmith Level 2" if tier==1 else "Fully Upgraded"
+                        button.text=key.replace("_"," ").capitalize()+" — "+upgrade_label
+                        button.disabled=tier>=2 or (tier==1 and smith_level<2) or int(team_resources(owner_team).get("gold",0))<100 or int(team_resources(owner_team).get("stone",0))<80
                         button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
                         button.pressed.connect(func():
                                 activate_blacksmith_upgrade(key)
@@ -5398,29 +5571,32 @@ func open_blacksmith_window()->void:
         close_button.pressed.connect(close_building_action_window)
         v.add_child(close_button)
 
-func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_group:String, label:String)->void:
+func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_group:String, label:String, team:int=-1)->void:
         if data==null:return
-        var source_building:Node2D=find_production_building(required_building_type)
+        var owner_team:=local_player_team if team<0 else team
+        var source_building:Node2D=find_production_building(required_building_type,true,owner_team)
         if source_building==null:
                 help_label.text="Build and complete a %s first" % required_building_type
                 return
-        if population+data.population_cost>population_cap:
+        if team_population(owner_team)+data.population_cost>team_population_cap(owner_team):
                 help_label.text="Population limit reached"
                 return
-        if resources.food<data.food_cost or resources.gold<data.gold_cost:
+        var stock:Dictionary=team_resources(owner_team)
+        if int(stock.get("food",0))<data.food_cost or int(stock.get("gold",0))<data.gold_cost:
                 help_label.text="%s costs %d food and %d gold" % [label,data.food_cost,data.gold_cost]
                 return
-        resources.food-=data.food_cost;economy_ledger_spend(0,"food",int(data.food_cost))
-        resources.gold-=data.gold_cost;economy_ledger_spend(0,"gold",int(data.gold_cost))
-        population+=data.population_cost
+        stock["food"]=int(stock["food"])-data.food_cost;economy_ledger_spend(owner_team,"food",int(data.food_cost))
+        stock["gold"]=int(stock["gold"])-data.gold_cost;economy_ledger_spend(owner_team,"gold",int(data.gold_cost))
+        team_add_population(owner_team,data.population_cost)
         var unit:Node2D=UnitScene.instantiate()
         add_child(unit)
-        unit.set_team(0)
+        unit.set_team(owner_team)
         unit.apply_soldier_data(data)
         unit.position=find_spawn_position(source_building.position)
         units.append(unit)
-        # A1 stats + A2 audio (phase 13): every player soldier recruit path funnels here.
-        stat_recruits+=1
+        # A1 stats + A2 audio (phase 13): every human recruit path funnels here.
+        if owner_team==0:stat_recruits+=1
+        else:stat_enemy_recruits+=1
         if audio!=null:audio.play("recruit")
         apply_rally_point(unit,source_building)
         if blacksmith_group!="":apply_blacksmith_bonuses(unit,blacksmith_group)
@@ -5428,31 +5604,33 @@ func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_
         help_label.text="%s recruited!" % label
 
 
-func recruit_general(general_id:String,hall:Node2D)->void:
-        if not is_instance_valid(hall) or hall.team!=0 or hall.building_type!="Generals Hall" or not hall.is_complete or hall.health<=0:
+func recruit_general(general_id:String,hall:Node2D,team:int=-1)->void:
+        var owner_team:=local_player_team if team<0 else team
+        var pool=general_manager if owner_team==0 else enemy_general_manager
+        if not is_instance_valid(hall) or hall.team!=owner_team or hall.building_type!="Generals Hall" or not hall.is_complete or hall.health<=0:
                 help_label.text="Select a completed Generals Hall first"
                 return
-        var data:Resource=general_manager.get_general(general_id)
-        if data==null or general_manager.get_general_state(general_id)!=GeneralManagerScript.STATE_AVAILABLE:
+        var data:Resource=pool.get_general(general_id)
+        if data==null or pool.get_general_state(general_id)!=GeneralManagerScript.STATE_AVAILABLE:
                 help_label.text="This general is no longer available"
                 return
-        if population+int(data.population_cost)>population_cap:
+        if team_population(owner_team)+int(data.population_cost)>team_population_cap(owner_team):
                 help_label.text="Population limit reached — each general uses 1 population"
                 return
         var general:Node2D=UnitScene.instantiate()
         add_child(general)
-        general.set_team(0)
+        general.set_team(owner_team)
         if not general.apply_general_data(data):
                 general.queue_free()
                 help_label.text="General data is invalid"
                 return
         general.position=find_spawn_position(hall.position)
-        if not general_manager.recruit_general(general_id):
+        if not pool.recruit_general(general_id):
                 general.queue_free()
                 help_label.text="This general has already been recruited"
                 return
         units.append(general)
-        population+=int(data.population_cost)
+        team_add_population(owner_team,int(data.population_cost))
         update_status()
         help_label.text=data.display_name+" recruited! (1 population; free during testing)"
         close_building_action_window()
@@ -5571,21 +5749,23 @@ func recruit_crossbowman()->void:
         recruit_data_unit(CROSSBOWMAN_DATA,"Archery Range","archery","Crossbowman")
 
 func recruit_medic(center:Node2D)->void:
-        if not is_instance_valid(center) or center.team!=0 or center.building_type!="Healing Center" or not center.is_complete or center.health<=0 or center.building_upgrade_level<2:
+        if not is_instance_valid(center) or center.team not in [0,1] or center.building_type!="Healing Center" or not center.is_complete or center.health<=0 or center.building_upgrade_level<2:
                 help_label.text="Healing Center Level 2 required"
                 return
-        if population+MEDIC_DATA.population_cost>population_cap:
+        var owner_team:int=center.team
+        if team_population(owner_team)+MEDIC_DATA.population_cost>team_population_cap(owner_team):
                 help_label.text="Population limit reached"
                 return
-        if resources.food<MEDIC_DATA.food_cost or resources.gold<MEDIC_DATA.gold_cost:
+        var stock:Dictionary=team_resources(owner_team)
+        if int(stock.get("food",0))<MEDIC_DATA.food_cost or int(stock.get("gold",0))<MEDIC_DATA.gold_cost:
                 help_label.text="Medic costs %d food and %d gold" % [MEDIC_DATA.food_cost,MEDIC_DATA.gold_cost]
                 return
-        resources.food-=MEDIC_DATA.food_cost;economy_ledger_spend(0,"food",int(MEDIC_DATA.food_cost))
-        resources.gold-=MEDIC_DATA.gold_cost;economy_ledger_spend(0,"gold",int(MEDIC_DATA.gold_cost))
-        population+=MEDIC_DATA.population_cost
+        stock["food"]=int(stock["food"])-MEDIC_DATA.food_cost;economy_ledger_spend(owner_team,"food",int(MEDIC_DATA.food_cost))
+        stock["gold"]=int(stock["gold"])-MEDIC_DATA.gold_cost;economy_ledger_spend(owner_team,"gold",int(MEDIC_DATA.gold_cost))
+        team_add_population(owner_team,MEDIC_DATA.population_cost)
         var medic:Node2D=UnitScene.instantiate()
         add_child(medic)
-        medic.set_team(0)
+        medic.set_team(owner_team)
         medic.apply_soldier_data(MEDIC_DATA)
         medic.position=find_spawn_position(center.position)
         units.append(medic)
@@ -5595,22 +5775,24 @@ func recruit_medic(center:Node2D)->void:
 
 func recruit_soldier() -> void:
         var data:Resource=LIGHT_INFANTRY_DATA
-        var barracks:Node2D=find_production_building("Barracks")
+        var owner_team:=local_player_team
+        var barracks:Node2D=find_production_building("Barracks",true,owner_team)
         if barracks==null:
                 help_label.text="Build a Barracks first"
                 return
-        if population>=population_cap:
+        if team_population(owner_team)>=team_population_cap(owner_team):
                 help_label.text="Population limit reached"
                 return
-        if resources.food<data.food_cost or resources.gold<data.gold_cost:
+        var stock:Dictionary=team_resources(owner_team)
+        if int(stock.get("food",0))<data.food_cost or int(stock.get("gold",0))<data.gold_cost:
                 help_label.text="Recruitment costs %d food and %d gold" % [data.food_cost,data.gold_cost]
                 return
-        resources.food-=data.food_cost;economy_ledger_spend(0,"food",int(data.food_cost))
-        resources.gold-=data.gold_cost;economy_ledger_spend(0,"gold",int(data.gold_cost))
-        population+=1
+        stock["food"]=int(stock["food"])-data.food_cost;economy_ledger_spend(owner_team,"food",int(data.food_cost))
+        stock["gold"]=int(stock["gold"])-data.gold_cost;economy_ledger_spend(owner_team,"gold",int(data.gold_cost))
+        team_add_population(owner_team,1)
         var soldier:Node2D=UnitScene.instantiate()
         add_child(soldier)
-        soldier.set_team(0)
+        soldier.set_team(owner_team)
         soldier.apply_soldier_data(data)
         soldier.position=find_spawn_position(barracks.position)
         units.append(soldier)
@@ -5620,23 +5802,26 @@ func recruit_soldier() -> void:
         help_label.text="Soldier recruited!"
 
 func recruit_archer() -> void:
-        var archery_range:Node2D=find_production_building("Archery Range")
+        var data:Resource=ARCHER_DATA
+        var owner_team:=local_player_team
+        var archery_range:Node2D=find_production_building("Archery Range",true,owner_team)
         if archery_range==null:
                 help_label.text="Build and complete an Archery Range first"
                 return
-        if population+ARCHER_DATA.population_cost>population_cap:
+        if team_population(owner_team)+data.population_cost>team_population_cap(owner_team):
                 help_label.text="Population limit reached"
                 return
-        if resources.food<ARCHER_DATA.food_cost or resources.gold<ARCHER_DATA.gold_cost:
-                help_label.text="Archer costs %d food and %d gold" % [ARCHER_DATA.food_cost,ARCHER_DATA.gold_cost]
+        var stock:Dictionary=team_resources(owner_team)
+        if int(stock.get("food",0))<data.food_cost or int(stock.get("gold",0))<data.gold_cost:
+                help_label.text="Archer costs %d food and %d gold" % [data.food_cost,data.gold_cost]
                 return
-        resources.food-=ARCHER_DATA.food_cost;economy_ledger_spend(0,"food",int(ARCHER_DATA.food_cost))
-        resources.gold-=ARCHER_DATA.gold_cost;economy_ledger_spend(0,"gold",int(ARCHER_DATA.gold_cost))
-        population+=ARCHER_DATA.population_cost
+        stock["food"]=int(stock["food"])-data.food_cost;economy_ledger_spend(owner_team,"food",int(data.food_cost))
+        stock["gold"]=int(stock["gold"])-data.gold_cost;economy_ledger_spend(owner_team,"gold",int(data.gold_cost))
+        team_add_population(owner_team,data.population_cost)
         var archer:Node2D=UnitScene.instantiate()
         add_child(archer)
-        archer.set_team(0)
-        archer.apply_soldier_data(ARCHER_DATA)
+        archer.set_team(owner_team)
+        archer.apply_soldier_data(data)
         archer.position=find_spawn_position(archery_range.position)
         units.append(archer)
         apply_rally_point(archer,archery_range)
@@ -5645,23 +5830,26 @@ func recruit_archer() -> void:
         help_label.text="Archer recruited!"
 
 func recruit_cavalry() -> void:
-        var stable:Node2D=find_production_building("Stable")
+        var data:Resource=CAVALRY_DATA
+        var owner_team:=local_player_team
+        var stable:Node2D=find_production_building("Stable",true,owner_team)
         if stable==null:
                 help_label.text="Build and complete a Stable first"
                 return
-        if population+CAVALRY_DATA.population_cost>population_cap:
+        if team_population(owner_team)+data.population_cost>team_population_cap(owner_team):
                 help_label.text="Population limit reached"
                 return
-        if resources.food<CAVALRY_DATA.food_cost or resources.gold<CAVALRY_DATA.gold_cost:
-                help_label.text="Cavalry costs %d food and %d gold" % [CAVALRY_DATA.food_cost,CAVALRY_DATA.gold_cost]
+        var stock:Dictionary=team_resources(owner_team)
+        if int(stock.get("food",0))<data.food_cost or int(stock.get("gold",0))<data.gold_cost:
+                help_label.text="Cavalry costs %d food and %d gold" % [data.food_cost,data.gold_cost]
                 return
-        resources.food-=CAVALRY_DATA.food_cost;economy_ledger_spend(0,"food",int(CAVALRY_DATA.food_cost))
-        resources.gold-=CAVALRY_DATA.gold_cost;economy_ledger_spend(0,"gold",int(CAVALRY_DATA.gold_cost))
-        population+=CAVALRY_DATA.population_cost
+        stock["food"]=int(stock["food"])-data.food_cost;economy_ledger_spend(owner_team,"food",int(data.food_cost))
+        stock["gold"]=int(stock["gold"])-data.gold_cost;economy_ledger_spend(owner_team,"gold",int(data.gold_cost))
+        team_add_population(owner_team,data.population_cost)
         var cavalry:Node2D=UnitScene.instantiate()
         add_child(cavalry)
-        cavalry.set_team(0)
-        cavalry.apply_soldier_data(CAVALRY_DATA)
+        cavalry.set_team(owner_team)
+        cavalry.apply_soldier_data(data)
         cavalry.position=find_spawn_position(stable.position)
         units.append(cavalry)
         apply_rally_point(cavalry,stable)
@@ -5676,23 +5864,26 @@ func recruit_heavy_cavalry()->void:
         recruit_data_unit(HEAVY_CAVALRY_DATA,"Stable","stable","Heavy Cavalry")
 
 func recruit_heavy_infantry() -> void:
-        var barracks:Node2D=find_production_building("Barracks")
+        var data:Resource=HEAVY_INFANTRY_DATA
+        var owner_team:=local_player_team
+        var barracks:Node2D=find_production_building("Barracks",true,owner_team)
         if barracks==null:
                 help_label.text="Build and complete a Barracks first"
                 return
-        if population+HEAVY_INFANTRY_DATA.population_cost>population_cap:
+        if team_population(owner_team)+data.population_cost>team_population_cap(owner_team):
                 help_label.text="Population limit reached"
                 return
-        if resources.food<HEAVY_INFANTRY_DATA.food_cost or resources.gold<HEAVY_INFANTRY_DATA.gold_cost:
-                help_label.text="Heavy Infantry costs %d food and %d gold" % [HEAVY_INFANTRY_DATA.food_cost,HEAVY_INFANTRY_DATA.gold_cost]
+        var stock:Dictionary=team_resources(owner_team)
+        if int(stock.get("food",0))<data.food_cost or int(stock.get("gold",0))<data.gold_cost:
+                help_label.text="Heavy Infantry costs %d food and %d gold" % [data.food_cost,data.gold_cost]
                 return
-        resources.food-=HEAVY_INFANTRY_DATA.food_cost;economy_ledger_spend(0,"food",int(HEAVY_INFANTRY_DATA.food_cost))
-        resources.gold-=HEAVY_INFANTRY_DATA.gold_cost;economy_ledger_spend(0,"gold",int(HEAVY_INFANTRY_DATA.gold_cost))
-        population+=HEAVY_INFANTRY_DATA.population_cost
+        stock["food"]=int(stock["food"])-data.food_cost;economy_ledger_spend(owner_team,"food",int(data.food_cost))
+        stock["gold"]=int(stock["gold"])-data.gold_cost;economy_ledger_spend(owner_team,"gold",int(data.gold_cost))
+        team_add_population(owner_team,data.population_cost)
         var heavy_infantry:Node2D=UnitScene.instantiate()
         add_child(heavy_infantry)
-        heavy_infantry.set_team(0)
-        heavy_infantry.apply_soldier_data(HEAVY_INFANTRY_DATA)
+        heavy_infantry.set_team(owner_team)
+        heavy_infantry.apply_soldier_data(data)
         heavy_infantry.position=find_spawn_position(barracks.position)
         units.append(heavy_infantry)
         apply_rally_point(heavy_infantry,barracks)
@@ -5709,24 +5900,26 @@ func recruit_battering_ram() -> void:
 func recruit_siege_tower() -> void:
         recruit_siege_unit(SIEGE_TOWER_DATA,250,150,200,"Siege Tower")
 
-func recruit_siege_unit(data:Resource,wood_cost:int,gold_cost:int,stone_cost:int,unit_name:String)->void:
-        var workshop:Node2D=find_production_building("Siege Workshop")
+func recruit_siege_unit(data:Resource,wood_cost:int,gold_cost:int,stone_cost:int,unit_name:String,team:int=-1)->void:
+        var owner_team:=local_player_team if team<0 else team
+        var workshop:Node2D=find_production_building("Siege Workshop",true,owner_team)
         if workshop==null:
                 help_label.text="Build and complete a Siege Workshop first"
                 return
-        if population+data.population_cost>population_cap:
+        if team_population(owner_team)+data.population_cost>team_population_cap(owner_team):
                 help_label.text="Population limit reached"
                 return
-        if int(resources.get("wood",0))<wood_cost or int(resources.get("gold",0))<gold_cost or int(resources.get("stone",0))<stone_cost:
+        var stock:Dictionary=team_resources(owner_team)
+        if int(stock.get("wood",0))<wood_cost or int(stock.get("gold",0))<gold_cost or int(stock.get("stone",0))<stone_cost:
                 help_label.text="%s costs %d Wood, %d Gold and %d Stone" % [unit_name,wood_cost,gold_cost,stone_cost]
                 return
-        resources.wood-=wood_cost;economy_ledger_spend(0,"wood",wood_cost)
-        resources.gold-=gold_cost;economy_ledger_spend(0,"gold",gold_cost)
-        resources.stone-=stone_cost;economy_ledger_spend(0,"stone",stone_cost)
-        population+=data.population_cost
+        stock["wood"]=int(stock["wood"])-wood_cost;economy_ledger_spend(owner_team,"wood",wood_cost)
+        stock["gold"]=int(stock["gold"])-gold_cost;economy_ledger_spend(owner_team,"gold",gold_cost)
+        stock["stone"]=int(stock["stone"])-stone_cost;economy_ledger_spend(owner_team,"stone",stone_cost)
+        team_add_population(owner_team,data.population_cost)
         var siege_unit:Node2D=UnitScene.instantiate()
         add_child(siege_unit)
-        siege_unit.set_team(0)
+        siege_unit.set_team(owner_team)
         siege_unit.apply_soldier_data(data)
         siege_unit.position=find_spawn_position(workshop.position)
         units.append(siege_unit)
@@ -5752,11 +5945,13 @@ func enemy_count() -> int:
         return count
 
 func begin_placement(building_name:String) -> void:
+        var owner_team:=local_player_team
         if building_name=="Wall":
                 if placing_building or wall_preview_mode:
                         help_label.text="Cancel the current placement before choosing another building";return
                 if not wall_build_batch.is_empty():
                         help_label.text="Finish or cancel the current wall construction before starting another wall";return
+                pending_building_team=owner_team
                 wall_preview_mode=true
                 wall_preview_has_start=false
                 wall_preview_nodes.clear()
@@ -5766,13 +5961,15 @@ func begin_placement(building_name:String) -> void:
         if placing_building:
                 help_label.text="Cancel the current placement before choosing another building";return
         if building_name=="Motivation Center":
-                for existing in buildings:
+                for existing in team_buildings(owner_team):
                         if is_instance_valid(existing) and existing.health>0 and existing.building_type=="Motivation Center":
                                 help_label.text="Only one Motivation Center can be built";return
         if not building_cost.has(building_name):help_label.text="Unknown building type";return
+        var stock:Dictionary=team_resources(owner_team)
         for key in building_cost[building_name]:
-                if resources.get(key,0)<building_cost[building_name][key]:
+                if int(stock.get(key,0))<int(building_cost[building_name][key]):
                         help_label.text="Not enough resources to build %s" % building_name;return
+        pending_building_team=owner_team
         placing_building=true;pending_building=building_name;preview_initialized=false
         if not is_instance_valid(building_ghost):
                 building_ghost=Node2D.new();building_ghost.name="BuildingPlacementGhost";building_ghost.z_index=20
@@ -5836,10 +6033,11 @@ func is_placement_spot_valid(building_type:String,pos:Vector2,allow_unit_overlap
 
 func is_building_placement_valid(pos:Vector2)->bool:
         if not is_placement_spot_valid(pending_building,pos):return false
-        # Placement also requires the currently selected building's full cost.
+        # Placement also requires the initiating team's full cost.
         if not building_cost.has(pending_building):return false
+        var stock:Dictionary=team_resources(pending_building_team)
         for key in building_cost[pending_building]:
-                if resources.get(key,0)<building_cost[pending_building][key]:return false
+                if int(stock.get(key,0))<int(building_cost[pending_building][key]):return false
         return true
 
 func create_placement_buttons()->void:
@@ -5900,8 +6098,9 @@ func find_wall_anchor(pos:Vector2)->Dictionary:
         var radius:=WALL_SNAP_RADIUS/maxf(zoom_level,0.5)
         var best:Dictionary={}
         var best_distance:=INF
-        for wall in buildings:
-                if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or wall.health<=0:continue
+        var preview_team:=pending_building_team if pending_building_team!=0 else local_player_team
+        for wall in team_buildings(preview_team):
+                if not is_instance_valid(wall) or wall.team!=preview_team or wall.building_type!="Wall" or wall.health<=0:continue
                 var axis:=Vector2.RIGHT.rotated(wall.rotation)
                 var wall_start:Vector2=wall.position-axis*WALL_HALF_LENGTH
                 var wall_end:Vector2=wall.position+axis*WALL_HALF_LENGTH
@@ -5911,8 +6110,8 @@ func find_wall_anchor(pos:Vector2)->Dictionary:
                                 best_distance=end_distance
                                 best={"pos":end_point,"wall":wall,"is_end":true}
         if not best.is_empty():return best
-        for wall in buildings:
-                if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or wall.health<=0:continue
+        for wall in team_buildings(preview_team):
+                if not is_instance_valid(wall) or wall.team!=preview_team or wall.building_type!="Wall" or wall.health<=0:continue
                 var wall_axis:=Vector2.RIGHT.rotated(wall.rotation)
                 var a:Vector2=wall.position-wall_axis*WALL_HALF_LENGTH
                 var b:Vector2=wall.position+wall_axis*WALL_HALF_LENGTH
@@ -5972,7 +6171,7 @@ func calculate_wall_preview_positions()->Array[Vector2]:
         return positions
 
 func wall_connection_is_valid(wall_center:Vector2,wall_angle:float,existing_wall:Node2D)->bool:
-        if not is_instance_valid(existing_wall) or existing_wall.health<=0 or existing_wall.building_type!="Wall" or existing_wall.team!=0:
+        if not is_instance_valid(existing_wall) or existing_wall.health<=0 or existing_wall.building_type!="Wall" or existing_wall.team!=pending_building_team:
                 return false
         var candidate_axis:=Vector2.RIGHT.rotated(wall_angle).normalized()
         var existing_axis:=Vector2.RIGHT.rotated(existing_wall.rotation).normalized()
@@ -6209,13 +6408,15 @@ func confirm_wall_preview()->void:
                 help_label.text="Wall placement invalid: preview must be clear; redraw it"
                 update_wall_preview()
                 return
+        var wall_team:=pending_building_team
+        var wall_stock:Dictionary=team_resources(wall_team)
         for key in total_cost:
-                if int(resources.get(key,0))<int(total_cost[key]):
+                if int(wall_stock.get(key,0))<int(total_cost[key]):
                         help_label.text="Not enough %s for the entire wall" % key
                         return
         # Deduct only after all positions and the full cost pass validation.
         for key in total_cost:
-                resources[key]-=int(total_cost[key]);economy_ledger_spend(0,key,int(total_cost[key]))
+                wall_stock[key]=int(wall_stock[key])-int(total_cost[key]);economy_ledger_spend(wall_team,key,int(total_cost[key]))
         wall_build_batch.clear()
         wall_batch_workers.clear()
         wall_batch_index=0
@@ -6226,10 +6427,10 @@ func confirm_wall_preview()->void:
                 var site:=create_wall_construction_site(pos,angle)
                 if site==null:
                         # Defensive rollback if creation unexpectedly fails.
-                        for key in total_cost:resources[key]+=int(total_cost[key]);economy_ledger_gain(0,key,int(total_cost[key]))
+                        for key in total_cost:wall_stock[key]=int(wall_stock[key])+int(total_cost[key]);economy_ledger_gain(wall_team,key,int(total_cost[key]))
                         for created in wall_build_batch:
                                 if is_instance_valid(created):
-                                        construction_sites.erase(created);buildings.erase(created);created.queue_free()
+                                        construction_sites.erase(created);team_buildings(created.team).erase(created);created.queue_free()
                         wall_build_batch.clear()
                         help_label.text="Wall creation failed; resources refunded"
                         return
@@ -6245,10 +6446,11 @@ func confirm_wall_preview()->void:
         update_status()
         help_label.text="Wall construction started: %d segments. Select other workers and assign them manually to help." % wall_build_batch.size()
 
-func get_completed_player_wall_segments()->Array[Dictionary]:
+func get_completed_player_wall_segments(team:int=-1)->Array[Dictionary]:
+        var owner_team:=local_player_team if team<0 else team
         var segments:Array[Dictionary]=[]
-        for wall in buildings:
-                if not is_instance_valid(wall) or wall.team!=0 or wall.building_type!="Wall" or not wall.is_complete or wall.health<=0:
+        for wall in team_buildings(owner_team):
+                if not is_instance_valid(wall) or wall.team!=owner_team or wall.building_type!="Wall" or not wall.is_complete or wall.health<=0:
                         continue
                 var direction:=Vector2(33.0,0.0).rotated(wall.rotation)
                 segments.append({"a":wall.position-direction,"b":wall.position+direction})
@@ -6328,12 +6530,20 @@ func update_wall_connection_visuals()->void:
                 add_child(overlay)
                 wall_junction_overlays.append(overlay)
 
-func get_wall_level()->int:
-        return int(building_upgrade_levels.get("Wall",1))
+# Wall upgrade level per team. Team 0 keeps the legacy building_upgrade_levels
+# map (save format v1) in sync; team 1 has its own entry for human control.
+var wall_levels_by_team:Dictionary={0:1,1:1}
 
-func is_wall_group_upgrading()->bool:
-        for wall in buildings:
-                if is_instance_valid(wall) and wall.team==0 and wall.building_type=="Wall" and wall.health>0 and wall.is_upgrading:
+func get_wall_level(team:int=-1)->int:
+        var owner_team:=local_player_team if team<0 else team
+        if owner_team==0:
+                wall_levels_by_team[0]=int(building_upgrade_levels.get("Wall",1))
+        return int(wall_levels_by_team.get(owner_team,1))
+
+func is_wall_group_upgrading(team:int=-1)->bool:
+        var owner_team:=local_player_team if team<0 else team
+        for wall in team_buildings(owner_team):
+                if is_instance_valid(wall) and wall.team==owner_team and wall.building_type=="Wall" and wall.health>0 and wall.is_upgrading:
                         return true
         return false
 
@@ -6353,16 +6563,19 @@ func apply_wall_level_two(wall:Node2D)->void:
         if name_label!=null:
                 name_label.text="Gate Level 2" if wall.is_gate else "Wall Level 2"
 
-func upgrade_all_walls_to_level_two()->void:
-        building_upgrade_levels["Wall"]=2
-        for wall in buildings:
-                if is_instance_valid(wall) and wall.team==0 and wall.building_type=="Wall" and wall.health>0:
+func upgrade_all_walls_to_level_two(team:int=-1)->void:
+        var owner_team:=local_player_team if team<0 else team
+        wall_levels_by_team[owner_team]=2
+        if owner_team==0:
+                building_upgrade_levels["Wall"]=2
+        for wall in team_buildings(owner_team):
+                if is_instance_valid(wall) and wall.team==owner_team and wall.building_type=="Wall" and wall.health>0:
                         apply_wall_level_two(wall)
 
 func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
         var structure:=Node2D.new()
         structure.set_script(BuildingScript)
-        structure.team=0
+        structure.team=pending_building_team
         structure.max_health=WALL_HEALTH_L1
         structure.health=WALL_HEALTH_L1
         structure.building_type="Wall"
@@ -6383,10 +6596,10 @@ func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
         label.scale=Vector2(0.8,0.8)
         structure.add_child(label)
         add_child(structure)
-        buildings.append(structure)
+        team_buildings(structure.team).append(structure)
         construction_sites.append(structure)
         # Walls built after the group upgrade start at Level 2 automatically.
-        if get_wall_level()>=2:
+        if get_wall_level(structure.team)>=2:
                 apply_wall_level_two(structure)
         return structure
 
@@ -6400,7 +6613,7 @@ func batch_assign_worker(worker:Node2D,site:Node2D)->void:
 
 func assign_wall_batch_worker()->void:
         if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():return
-        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==local_player_team and w.soldier_data==null)
         if not wall_batch_workers.is_empty():return
         var nearest:Node2D=null
         var best_distance:=INF
@@ -6466,7 +6679,7 @@ func prune_wall_batch()->void:
         if active_removed:
                 wall_batch_stall_tracking.clear()
                 var next_site:Node2D=wall_build_batch[wall_batch_index]
-                wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+                wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==local_player_team and w.soldier_data==null)
                 for worker in wall_batch_workers.duplicate():
                         batch_assign_worker(worker,next_site)
 
@@ -6476,7 +6689,7 @@ func monitor_wall_batch_stalled_workers(delta:float)->void:
                 return
         var current_site:Node2D=wall_build_batch[wall_batch_index]
         for worker in wall_batch_workers.duplicate():
-                if not is_instance_valid(worker) or worker.health<=0 or worker.team!=0 or worker.soldier_data!=null:
+                if not is_instance_valid(worker) or worker.health<=0 or worker.team!=local_player_team or worker.soldier_data!=null:
                         wall_batch_stall_tracking.erase(worker)
                         continue
                 if worker.build_target_site!=current_site or worker.path_pending or worker.position.distance_to(worker.destination)<=12.0:
@@ -6509,7 +6722,7 @@ func advance_wall_batch(site:Node2D)->void:
                 help_label.text="Wall batch construction completed"
                 return
         var next_site:Node2D=wall_build_batch[wall_batch_index]
-        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==local_player_team and w.soldier_data==null)
         for worker in wall_batch_workers.duplicate():
                 batch_assign_worker(worker,next_site)
         if wall_batch_workers.is_empty():
@@ -6572,12 +6785,14 @@ func place_building(pos:Vector2) -> void:
         if not is_building_placement_valid(pos):
                 help_label.text="Invalid placement: red preview cannot be placed"
                 return
+        var owner_team:=pending_building_team
         var cost:Dictionary=building_cost[pending_building]
-        for key in cost: resources[key]-=cost[key];economy_ledger_spend(0,key,int(cost[key]))
-        var structure:=create_team_building(pending_building,pos,0,false)
-        buildings.append(structure)
+        var stock:Dictionary=team_resources(owner_team)
+        for key in cost: stock[key]=int(stock[key])-int(cost[key]);economy_ledger_spend(owner_team,key,int(cost[key]))
+        var structure:=create_team_building(pending_building,pos,owner_team,false)
+        team_buildings(owner_team).append(structure)
         construction_sites.append(structure)
-        if pending_building=="Wall" and get_wall_level()>=2:
+        if pending_building=="Wall" and get_wall_level(owner_team)>=2:
                 apply_wall_level_two(structure)
         assign_builder_to_site(structure)
         placing_building=false;preview_initialized=false
@@ -6590,8 +6805,8 @@ func place_building(pos:Vector2) -> void:
 
 
 func find_upgrading_building_at(pos:Vector2)->Node2D:
-        for structure in buildings:
-                if is_instance_valid(structure) and structure.team==0 and structure.is_upgrading and Rect2(structure.position-Vector2(26,30),Vector2(52,60)).has_point(pos):return structure
+        for structure in team_buildings(local_player_team):
+                if is_instance_valid(structure) and structure.team==local_player_team and structure.is_upgrading and Rect2(structure.position-Vector2(26,30),Vector2(52,60)).has_point(pos):return structure
         return null
 
 func assign_selected_workers_to_upgrade(structure:Node2D)->void:
@@ -6599,7 +6814,7 @@ func assign_selected_workers_to_upgrade(structure:Node2D)->void:
         var assigned:=0
         var rejected:=0
         for worker in selected:
-                if not is_instance_valid(worker) or worker.team!=0:continue
+                if not is_instance_valid(worker) or worker.team!=structure.team:continue
                 if worker.upgrade_target_building==structure:continue
                 if structure.get_upgrade_worker_count()>=8:
                         rejected+=1
@@ -6616,7 +6831,7 @@ func assign_selected_workers_to_upgrade(structure:Node2D)->void:
 
 func find_unfinished_building_at(pos:Vector2)->Node2D:
         for site in construction_sites:
-                if is_instance_valid(site) and site.team==0 and not site.is_complete and Rect2(site.position-Vector2(26,30),Vector2(52,60)).has_point(pos):return site
+                if is_instance_valid(site) and site.team==local_player_team and not site.is_complete and Rect2(site.position-Vector2(26,30),Vector2(52,60)).has_point(pos):return site
         return null
 
 func cancel_selected_construction()->void:
@@ -6624,9 +6839,11 @@ func cancel_selected_construction()->void:
         if not is_instance_valid(site) or site.is_complete or not construction_sites.has(site):
                 help_label.text="Select an unfinished building first"
                 return
+        var refund_team:=site.team
         var cost:Dictionary=building_cost.get(site.building_type,{})
+        var refund_stock:Dictionary=team_resources(refund_team)
         for key in cost:
-                resources[key]+=int(floor(float(cost[key])*0.6));economy_ledger_gain(0,key,int(floor(float(cost[key])*0.6)))
+                refund_stock[key]=int(refund_stock.get(key,0))+int(floor(float(cost[key])*0.6));economy_ledger_gain(refund_team,key,int(floor(float(cost[key])*0.6)))
         # If this is a wall-batch segment, remove it from the queue before
         # releasing builders so the batch index never points at a cancelled site.
         var cancelled_wall_batch_index:=-1
@@ -6652,13 +6869,13 @@ func cancel_selected_construction()->void:
                         wall_batch_workers.clear()
                 else:
                         var next_wall_site:Node2D=wall_build_batch[wall_batch_index]
-                        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+                        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==local_player_team and w.soldier_data==null)
                         for worker in wall_batch_workers.duplicate():
                                 batch_assign_worker(worker,next_wall_site)
                         if wall_batch_workers.is_empty():
                                 assign_wall_batch_worker()
         construction_sites.erase(site)
-        buildings.erase(site)
+        team_buildings(site.team).erase(site)
         storage_points.erase(site)
         if is_instance_valid(site):site.queue_free()
         selected_building=null
@@ -6668,21 +6885,26 @@ func cancel_selected_construction()->void:
 
 func demolish_selected_building()->void:
         var structure=selected_building
-        if not is_instance_valid(structure) or structure.team!=0 or not structure.is_complete or structure.building_type=="Town Center" or not buildings.has(structure):
+        if not is_instance_valid(structure) or structure.team!=local_player_team or not structure.is_complete or structure.building_type=="Town Center" or not team_buildings(structure.team).has(structure):
                 help_label.text="Select a completed building to demolish"
                 return
+        var refund_team:=structure.team
         var cost:Dictionary=building_cost.get(structure.building_type,{})
+        var refund_stock:Dictionary=team_resources(refund_team)
         for key in cost:
-                resources[key]+=int(floor(float(cost[key])*0.15));economy_ledger_gain(0,key,int(floor(float(cost[key])*0.15)))
+                refund_stock[key]=int(refund_stock.get(key,0))+int(floor(float(cost[key])*0.15));economy_ledger_gain(refund_team,key,int(floor(float(cost[key])*0.15)))
         if structure.building_type=="Motivation Center":
-                stop_motivation_effect()
+                stop_motivation_effect(refund_team)
         elif structure.building_type=="Warehouse":
                 storage_points.erase(structure)
         if structure.population_bonus>0:
-                population_cap=max(8,population_cap-structure.population_bonus)
+                team_add_population_cap(refund_team,-structure.population_bonus)
                 structure.population_bonus=0
         if structure.storage_bonus>0:
-                storage_capacity=max(4000,storage_capacity-structure.storage_bonus)
+                if structure.team==0:
+                        storage_capacity=max(4000,storage_capacity-structure.storage_bonus)
+                else:
+                        enemy_storage_capacity=max(4000,enemy_storage_capacity-structure.storage_bonus)
                 structure.storage_bonus=0
                 reduce_resources_to_capacity()
         if structure.building_type=="Healing Center":
@@ -6691,7 +6913,7 @@ func demolish_selected_building()->void:
                 release_keep_units(structure)
         if structure.is_gate:
                 gate_state_changed(structure)
-        buildings.erase(structure)
+        team_buildings(structure.team).erase(structure)
         if structure.building_type=="Wall":
                 update_wall_connection_visuals()
         if structure.building_type=="Motivation Center":close_motivation_center_window()
@@ -6777,9 +6999,10 @@ func upgrade_enemy_building(structure:Node2D)->bool:
 
 func enemy_building_destroyed(b:Node2D)->void:
         if not is_instance_valid(b) or b.team!=1 or not b.is_complete:return
-        # A1 (phase 13): the enemy Town Center falling ends the match in victory.
+        # A1 (phase 13): a Town Center of the NON-local team falling ends the
+        # match in victory (defeat when the local team itself controls team 1).
         if b.building_type=="Town Center" and match_end_enabled and not match_over:
-                end_match("victory")
+                end_match("victory" if b.team!=local_player_team else "defeat")
         if b.population_bonus>0:
                 enemy_population_cap=maxi(8,enemy_population_cap-b.population_bonus)
                 b.population_bonus=0
@@ -6835,79 +7058,78 @@ func player_building_destroyed(b:Node2D)->void:
                 update_wall_connection_visuals()
         update_status()
 
+# Shared upgrade core for BOTH teams (same rules, same costs): pays from the
+# team's stock, assigns an idle worker OF THE STRUCTURE'S OWN TEAM, starts the
+# upgrade and refunds on failure. tc_upgrade=true uses the Town Center path.
+func _begin_team_structure_upgrade(structure:Node2D,cost:Dictionary,tc_upgrade:bool)->bool:
+        if not is_instance_valid(structure):return false
+        var owner_team:int=structure.team
+        var stock:Dictionary=team_resources(owner_team)
+        for key in cost:
+                if int(stock.get(key,0))<int(cost[key]):return false
+        var worker:Node2D=null
+        var nearest=INF
+        for w in units:
+                if is_worker_idle(w) and w.team==owner_team:
+                        var d=w.position.distance_to(structure.position)
+                        if d<nearest:nearest=d;worker=w
+        if worker==null:return false
+        for key in cost:stock[key]=int(stock[key])-int(cost[key]);economy_ledger_spend(owner_team,key,int(cost[key]))
+        if tc_upgrade:structure.begin_upgrade()
+        else:structure.begin_building_upgrade()
+        if not worker.upgrade_target(structure):
+                structure.cancel_upgrade()
+                for key in cost:stock[key]=int(stock[key])+int(cost[key]);economy_ledger_gain(owner_team,key,int(cost[key]))
+                return false
+        return true
+
 func upgrade_selected_town_center()->void:
         var tc=selected_building
-        if not is_instance_valid(tc) or tc.building_type!="Town Center" or tc.town_center_level>=2 or tc.is_upgrading:
+        if not is_instance_valid(tc) or tc.team!=local_player_team or tc.building_type!="Town Center" or tc.town_center_level>=2 or tc.is_upgrading:
                 help_label.text="Town Center is already upgrading or cannot be upgraded"
                 return
         var cost={"wood":200,"gold":150,"stone":100}
-        for key in cost:
-                if resources.get(key,0)<cost[key]:
-                        help_label.text="Town Center upgrade requires 200 wood, 150 gold and 100 stone"
-                        return
-        for key in cost:resources[key]-=cost[key];economy_ledger_spend(0,key,int(cost[key]))
-        var builder:Node2D=null
-        var nearest=INF
-        for worker in units:
-                if is_worker_idle(worker):
-                        var d=worker.position.distance_to(tc.position)
-                        if d<nearest:nearest=d;builder=worker
-        if builder==null:
-                for key in cost:resources[key]+=cost[key];economy_ledger_gain(0,key,int(cost[key]))
+        if not _begin_team_structure_upgrade(tc,cost,true):
+                var stock:Dictionary=team_resources(tc.team)
+                for key in cost:
+                        if int(stock.get(key,0))<int(cost[key]):
+                                help_label.text="Town Center upgrade requires 200 wood, 150 gold and 100 stone"
+                                return
                 help_label.text="No available worker to upgrade Town Center"
-                return
-        tc.begin_upgrade()
-        if not builder.upgrade_target(tc):
-                tc.cancel_upgrade()
-                for key in cost:resources[key]+=cost[key];economy_ledger_gain(0,key,int(cost[key]))
-                help_label.text="Could not assign a worker; upgrade cancelled and resources refunded"
-                update_status()
                 return
         if is_instance_valid(upgrade_town_center_button):upgrade_town_center_button.visible=false
         help_label.text="Town Center upgrade started — Level 2"
         update_status()
 
-func find_town_center_level()->int:
-        for b in buildings:
-                if is_instance_valid(b) and b.team==0 and b.building_type=="Town Center":return b.town_center_level
+func find_town_center_level(team:int=-1)->int:
+        var owner_team:=local_player_team if team<0 else team
+        for b in team_buildings(owner_team):
+                if is_instance_valid(b) and b.team==owner_team and b.building_type=="Town Center":return b.town_center_level
         return 1
 
 func upgrade_selected_building()->void:
         var b=selected_building
-        if not is_instance_valid(b) or b.team!=0 or not b.is_complete or b.building_type=="Town Center" or b.is_upgrading or b.building_upgrade_level>=2:
+        if not is_instance_valid(b) or b.team!=local_player_team or not b.is_complete or b.building_type=="Town Center" or b.is_upgrading or b.building_upgrade_level>=2:
                 help_label.text="Select an eligible completed building"
                 return
         if b.building_type=="Wall":
-                if get_wall_level()>=2:
+                if get_wall_level(b.team)>=2:
                         help_label.text="Walls are already Level 2"
                         return
-                if is_wall_group_upgrading():
+                if is_wall_group_upgrading(b.team):
                         help_label.text="A wall upgrade is already in progress"
                         return
-        if find_town_center_level()<2:
+        if find_town_center_level(b.team)<2:
                 help_label.text="Upgrade Town Center to Level 2 first"
                 return
         var cost={"wood":120,"gold":80,"stone":60}
+        var stock:Dictionary=team_resources(b.team)
         for key in cost:
-                if resources.get(key,0)<cost[key]:
+                if int(stock.get(key,0))<int(cost[key]):
                         help_label.text="Building upgrade requires 120 wood, 80 gold and 60 stone"
                         return
-        var worker:Node2D=null
-        var nearest=INF
-        for w in units:
-                if is_worker_idle(w):
-                        var d=w.position.distance_to(b.position)
-                        if d<nearest:nearest=d;worker=w
-        if worker==null:
+        if not _begin_team_structure_upgrade(b,cost,false):
                 help_label.text="No available worker to upgrade this building"
-                return
-        for key in cost:resources[key]-=cost[key];economy_ledger_spend(0,key,int(cost[key]))
-        b.begin_building_upgrade()
-        if not worker.upgrade_target(b):
-                b.cancel_upgrade()
-                for key in cost:resources[key]+=cost[key];economy_ledger_gain(0,key,int(cost[key]))
-                help_label.text="Could not assign a worker; upgrade cancelled and resources refunded"
-                update_status()
                 return
         clear_selection()
         if is_instance_valid(upgrade_building_button):upgrade_building_button.visible=false
@@ -6916,7 +7138,7 @@ func upgrade_selected_building()->void:
 
 
 func fortify_selected_keep(b:Node2D)->void:
-        if not is_instance_valid(b) or b.team!=0 or b.building_type!="Keep" or not b.is_complete:
+        if not is_instance_valid(b) or b.team!=local_player_team or b.building_type!="Keep" or not b.is_complete:
                 return
         if b.building_upgrade_level<2:
                 help_label.text="Keep Level 2 required for fortification"
@@ -6925,26 +7147,13 @@ func fortify_selected_keep(b:Node2D)->void:
                 help_label.text="Keep is already fortified or fortifying"
                 return
         var cost={"wood":150,"stone":200,"gold":100}
+        var stock:Dictionary=team_resources(b.team)
         for key in cost:
-                if resources.get(key,0)<cost[key]:
+                if int(stock.get(key,0))<int(cost[key]):
                         help_label.text="Fortification requires 150 wood, 200 stone and 100 gold"
                         return
-        var worker:Node2D=null
-        var nearest=INF
-        for w in units:
-                if is_worker_idle(w):
-                        var d=w.position.distance_to(b.position)
-                        if d<nearest:nearest=d;worker=w
-        if worker==null:
+        if not _begin_team_structure_upgrade(b,cost,false):
                 help_label.text="No available worker to fortify the Keep"
-                return
-        for key in cost:resources[key]-=cost[key];economy_ledger_spend(0,key,int(cost[key]))
-        b.begin_keep_fortification()
-        if not worker.upgrade_target(b):
-                b.cancel_upgrade()
-                for key in cost:resources[key]+=cost[key];economy_ledger_gain(0,key,int(cost[key]))
-                help_label.text="Could not assign a worker; fortification cancelled and resources refunded"
-                update_status()
                 return
         close_building_action_window()
         clear_selection()
@@ -6952,16 +7161,17 @@ func fortify_selected_keep(b:Node2D)->void:
         update_status()
 
 func building_upgrade_completed(b:Node2D)->void:
-        building_upgrade_levels[b.building_type]=2
-        # A5 alert (phase 13).
-        if b.team==0:
+        if b.team==0:building_upgrade_levels[b.building_type]=2
+        # A5 alert (phase 13) — pushed for the locally controlled team only.
+        if b.team==local_player_team:
                 alert_center.push(I18NScript.tf("alert_upgraded",[b.building_type]),b.position,Color(0.5,0.7,1.0),"",0.0,sim_time)
                 if audio!=null:audio.play("upgrade")
         if b.building_type=="House":
-                population_cap+=3
+                team_add_population_cap(b.team,3)
                 b.population_bonus+=3
         elif b.building_type=="Warehouse":
-                storage_capacity+=1000
+                if b.team==0:storage_capacity+=1000
+                else:enemy_storage_capacity+=1000
                 b.storage_bonus+=1000
         elif b.building_type=="Watchtower":
                 b.update_range_indicator_geometry()
@@ -6979,12 +7189,13 @@ func building_upgrade_completed(b:Node2D)->void:
         elif b.building_type=="Healing Center":
                 b.update_range_indicator_geometry()
         elif b.building_type=="Wall":
-                # One upgrade levels up every wall (built or still under construction).
-                upgrade_all_walls_to_level_two()
+                # One upgrade levels up every wall OF THE SAME TEAM (built or still under construction).
+                upgrade_all_walls_to_level_two(b.team)
                 help_label.text="All walls upgraded to Level 2 (+100 HP each)"
         update_status()
 
 func beacon_ignited(_beacon:Node2D,enemy_count_detected:int)->void:
+        if is_instance_valid(_beacon) and _beacon.team!=local_player_team:return
         if is_instance_valid(help_label):
                 help_label.text="BEACON LIT: %d enemy unit(s) near — nearby towers and wall weapons fire faster!" % enemy_count_detected
 
@@ -7000,11 +7211,12 @@ func pour_boiling_oil(wall:Node2D)->void:
 func install_wall_attachment(wall:Node2D,kind:String)->void:
         if not is_instance_valid(wall) or wall.building_type!="Wall" or not wall.is_complete or wall.wall_attachment!="":return
         var cost:Dictionary=WALL_ATTACHMENT_COSTS.get(kind,{})
+        var stock:Dictionary=team_resources(local_player_team)
         for key in cost:
-                if resources.get(key,0)<int(cost[key]):
+                if int(stock.get(key,0))<int(cost[key]):
                         help_label.text="Not enough resources for %s" % wall.WALL_ATTACHMENTS[kind]["label"]
                         return
-        for key in cost:resources[key]-=int(cost[key]);economy_ledger_spend(0,key,int(cost[key]))
+        for key in cost:stock[key]=int(stock[key])-int(cost[key]);economy_ledger_spend(local_player_team,key,int(cost[key]))
         wall.set_wall_attachment(kind)
         help_label.text="%s installed" % wall.WALL_ATTACHMENTS[kind]["label"]
         update_status()
@@ -7019,6 +7231,8 @@ const WALL_ATTACHMENT_COSTS:={
 }
 
 func watchtower_alert(tower:Node2D, enemy_count_detected:int)->void:
+        # Only the locally controlled team's towers raise player-facing alerts.
+        if is_instance_valid(tower) and tower.team!=local_player_team:return
         if watchtower_alert_cooldown>0.0:
                 return
         watchtower_alert_cooldown=15.0
@@ -7035,10 +7249,14 @@ func building_completed(b:Node2D)->void:
         # A1 stats + A5 alert (phase 13).
         if b.team==0:
                 stat_buildings_built+=1
-                alert_center.push(I18NScript.tf("alert_built",[b.building_type]),b.position,Color(0.4,0.85,0.5),"",0.0,sim_time)
-                if audio!=null:audio.play("build_done")
+                if b.team==local_player_team:
+                        alert_center.push(I18NScript.tf("alert_built",[b.building_type]),b.position,Color(0.4,0.85,0.5),"",0.0,sim_time)
+                        if audio!=null:audio.play("build_done")
         elif b.team==1:
                 stat_enemy_buildings_built+=1
+                if b.team==local_player_team:
+                        alert_center.push(I18NScript.tf("alert_built",[b.building_type]),b.position,Color(0.4,0.85,0.5),"",0.0,sim_time)
+                        if audio!=null:audio.play("build_done")
         if b.team==0:
                 if b.building_type=="House":
                         var house_bonus:=8 if b.building_upgrade_level>=2 else 5
@@ -7089,10 +7307,15 @@ func toggle_fog()->void:
         help_label.text="Fog of war enabled — scouts and towers reveal the map" if fog.enabled else "Fog of war disabled"
 
 func toggle_player_auto_attack()->void:
-        player_auto_attack=not player_auto_attack
+        var owner_team:=local_player_team
+        if owner_team==0:
+                player_auto_attack=not player_auto_attack
+        else:
+                team_auto_attack[owner_team]=not team_auto_attack_enabled(owner_team)
+        var enabled:=team_auto_attack_enabled(owner_team)
         if is_instance_valid(auto_attack_button):
-                auto_attack_button.text="Auto-Attack: ON" if player_auto_attack else "Auto-Attack: OFF"
-        help_label.text="Your idle soldiers will %s enemies in range" % ("attack" if player_auto_attack else "ignore")
+                auto_attack_button.text="Auto-Attack: ON" if enabled else "Auto-Attack: OFF"
+        help_label.text="Your idle soldiers will %s enemies in range" % ("attack" if enabled else "ignore")
 
 func cycle_enemy_difficulty()->void:
         var order:Array=EnemyAIScript.DIFFICULTY_ORDER
@@ -7145,16 +7368,17 @@ func update_power_bar()->void:
         power_bar.call("update_strengths",strength0,strength1)
 
 func update_status() -> void:
+        var view:Dictionary=team_resources(local_player_team)
         if status_label:
-                status_label.text="Wood: %d  Food: %d  Gold: %d  Stone: %d\nPopulation: %d/%d  Selected: %d  Enemies: %d\nBuildings: %d  Enemy base: %d  Storage: %d" % [resources.wood,resources.food,resources.gold,resources.stone,population,population_cap,selected.size(),enemy_count(),buildings.size(),enemy_buildings.size(),storage_capacity]
+                status_label.text="Wood: %d  Food: %d  Gold: %d  Stone: %d\nPopulation: %d/%d  Selected: %d  Enemies: %d\nBuildings: %d  Enemy base: %d  Storage: %d" % [int(view.get("wood",0)),int(view.get("food",0)),int(view.get("gold",0)),int(view.get("stone",0)),team_population(local_player_team),team_population_cap(local_player_team),selected.size(),hostile_count(local_player_team),team_buildings(local_player_team).size(),team_buildings(hostile_team_of(local_player_team)).size(),team_storage_capacity(local_player_team)]
         # Compact top-bar chips: same live values as the full status text.
-        if is_instance_valid(chip_wood_label):chip_wood_label.text=I18NScript.t("chip_wood")+": "+str(resources.wood)
-        if is_instance_valid(chip_food_label):chip_food_label.text=I18NScript.t("chip_food")+": "+str(resources.food)
-        if is_instance_valid(chip_gold_label):chip_gold_label.text=I18NScript.t("chip_gold")+": "+str(resources.gold)
-        if is_instance_valid(chip_stone_label):chip_stone_label.text=I18NScript.t("chip_stone")+": "+str(resources.stone)
-        if is_instance_valid(chip_pop_label):chip_pop_label.text=I18NScript.t("chip_pop")+": %d/%d"%[population,population_cap]
+        if is_instance_valid(chip_wood_label):chip_wood_label.text=I18NScript.t("chip_wood")+": "+str(int(view.get("wood",0)))
+        if is_instance_valid(chip_food_label):chip_food_label.text=I18NScript.t("chip_food")+": "+str(int(view.get("food",0)))
+        if is_instance_valid(chip_gold_label):chip_gold_label.text=I18NScript.t("chip_gold")+": "+str(int(view.get("gold",0)))
+        if is_instance_valid(chip_stone_label):chip_stone_label.text=I18NScript.t("chip_stone")+": "+str(int(view.get("stone",0)))
+        if is_instance_valid(chip_pop_label):chip_pop_label.text=I18NScript.t("chip_pop")+": %d/%d"%[team_population(local_player_team),team_population_cap(local_player_team)]
         if is_instance_valid(chip_selected_label):chip_selected_label.text=I18NScript.tf("chip_selected",[selected.size()])
-        if is_instance_valid(chip_enemies_label):chip_enemies_label.text=I18NScript.tf("chip_enemies",[enemy_count()])
+        if is_instance_valid(chip_enemies_label):chip_enemies_label.text=I18NScript.tf("chip_enemies",[hostile_count(local_player_team)])
 
 func _process(delta:float) -> void:
         # Phase 13: match lifecycle freeze - the result screen (HUD, ALWAYS
@@ -7193,7 +7417,7 @@ func _process(delta:float) -> void:
         process_last_stand(delta)
         process_citadel_bastion(delta)
         # Phase 14: the player-side ambush setup window follows leadership too.
-        ambush_cover.setup_time=general_leadership.ambush_setup_time(0,AmbushCoverScript.SETUP_TIME)
+        ambush_cover.setup_time=general_leadership.ambush_setup_time(local_player_team,AmbushCoverScript.SETUP_TIME)
         ambush_cover.update(units,tree_positions,delta,tree_bucket)
         process_ambush_cover(delta)
         process_bait_flank(delta)
@@ -7205,25 +7429,27 @@ func _process(delta:float) -> void:
         process_fighting_retreat()
         process_traps(delta)
         if placing_building and is_instance_valid(building_ghost):update_building_ghost()
-        if worker_training_remaining>0.0:
-                worker_training_remaining=max(0.0,worker_training_remaining-delta)
-                if is_instance_valid(recruit_worker_button):
-                        recruit_worker_button.text="Training: %ds" % ceili(worker_training_remaining)
-                if worker_training_remaining<=0.0:
-                        complete_worker_training()
+        for training_team in [0,1]:
+                var remaining:float=float(team_worker_training_remaining.get(training_team,0.0))
+                if remaining>0.0:
+                        remaining=max(0.0,remaining-delta)
+                        team_worker_training_remaining[training_team]=remaining
+                        if is_instance_valid(recruit_worker_button):
+                                recruit_worker_button.text="Training: %ds" % ceili(remaining)
+                        if remaining<=0.0:
+                                complete_worker_training(training_team)
         watchtower_alert_cooldown=max(0.0,watchtower_alert_cooldown-delta)
-        if motivation_time_remaining>0.0:
+        for motivation_team in [0,1]:
+                if motivation_time_remaining_for(motivation_team)<=0.0:continue
                 var center_exists:=false
-                for building in buildings:
-                        if is_instance_valid(building) and building.health>0 and building.team==0 and building.building_type=="Motivation Center" and building.is_complete:
+                for building in team_buildings(motivation_team):
+                        if is_instance_valid(building) and building.health>0 and building.team==motivation_team and building.building_type=="Motivation Center" and building.is_complete:
                                 center_exists=true
                                 break
                 if center_exists:
-                        motivation_time_remaining=max(0.0,motivation_time_remaining-delta)
+                        motivation_time_by_team[motivation_team]=max(0.0,motivation_time_remaining_for(motivation_team)-delta)
                 else:
-                        stop_motivation_effect()
-                if motivation_time_remaining<=0.0:
-                        motivation_time_remaining=0.0
+                        stop_motivation_effect(motivation_team)
                 update_motivation_center_display()
         # M10: muster countdown in simulation time (see the field comment).
         if enemy_muster_pending:
@@ -7237,7 +7463,7 @@ func _process(delta:float) -> void:
                 prune_wall_batch()
         if not wall_build_batch.is_empty():
                 monitor_wall_batch_stalled_workers(delta)
-                wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==0 and w.soldier_data==null)
+                wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==local_player_team and w.soldier_data==null)
                 if wall_batch_workers.is_empty():
                         assign_wall_batch_worker()
         units=units.filter(func(u): return is_instance_valid(u) and u.health>0)
@@ -7275,10 +7501,12 @@ func _process(delta:float) -> void:
         income_timer+=delta
         if income_timer>=5.0:
                 income_timer=0.0
-                # A5: storage-full watchdog - workers keep hauling into a full depot.
-                var total_stored:=0
-                for amount in resources.values():total_stored+=int(amount)
-                if storage_capacity>0 and total_stored>=storage_capacity:
+                # A5: storage-full watchdog - workers keep hauling into a full depot
+                # (watched for the locally controlled team's stock).
+                var local_stock:Dictionary=team_resources(local_player_team)
+                var local_stored:=0
+                for amount in local_stock.values():local_stored+=int(amount)
+                if team_storage_capacity(local_player_team)>0 and local_stored>=team_storage_capacity(local_player_team):
                         alert_center.push(I18NScript.tf("alert_storage_full",[]),grid_to_screen(Vector2i(11,11)),Color(0.95,0.8,0.3),"storage_full",20.0,sim_time)
                 for owner_team in [0,1]:
                         for b in team_buildings(owner_team):
@@ -7517,6 +7745,9 @@ var blocked_cell_cache:Dictionary={}
 var blocked_cell_cache_frame:=-1
 # Cells around revealed enemy traps: the player's units path around them (traps cannot hurt their owner).
 var trap_danger_cache:Dictionary={}
+# Revealed team-0 traps that team-1 movers must avoid (PvP prep; team 0's own
+# danger cache stays the legacy trap_danger_cache).
+var hostile_trap_danger_cache:Dictionary={}
 const TRAP_AVOID_RADIUS:=40.0
 
 func stamp_blocked_cells(center_pos:Vector2,radius:float,into=null)->void:
@@ -7536,8 +7767,13 @@ func refresh_blocked_cell_cache()->void:
         blocked_cell_cache_frame=frame
         blocked_cell_cache.clear()
         trap_danger_cache.clear()
+        hostile_trap_danger_cache.clear()
         for b in buildings+enemy_buildings:
-                if is_instance_valid(b) and b.health>0 and b.team!=0 and b.is_trap() and b.trap_revealed:stamp_blocked_cells(b.position,TRAP_AVOID_RADIUS,trap_danger_cache)
+                if is_instance_valid(b) and b.health>0 and b.is_trap() and b.trap_revealed:
+                        # Team-relative danger caches: team 0 avoids revealed team-1
+                        # traps, team 1 avoids revealed team-0 traps (PvP prep).
+                        if b.team==1:stamp_blocked_cells(b.position,TRAP_AVOID_RADIUS,trap_danger_cache)
+                        else:stamp_blocked_cells(b.position,TRAP_AVOID_RADIUS,hostile_trap_danger_cache)
         for b in buildings:
                 if is_instance_valid(b) and b.health>0 and not b.is_passable():stamp_blocked_cells(b.position,42.0)
         for b in enemy_buildings:
@@ -7549,7 +7785,9 @@ func is_cell_blocked(cell:Vector2i,mover:Node2D)->bool:
         if cell.x<0 or cell.y<0 or cell.x>=GRID.x or cell.y>=GRID.y:return true
         refresh_blocked_cell_cache()
         if blocked_cell_cache.has(cell):return true
-        if mover!=null and mover.team==0 and trap_danger_cache.has(cell):return true
+        if mover!=null:
+                if mover.team==0 and trap_danger_cache.has(cell):return true
+                if mover.team==1 and hostile_trap_danger_cache.has(cell):return true
         # Units are dynamic: do not bake their temporary positions into A* paths.
         # Soft separation and local steering are handled during movement instead.
         return false
@@ -7630,10 +7868,10 @@ func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D,reserve_gate:bool=
         var base_clear:=is_route_clear(start_pos,base_route,mover)
         var best_route:=base_route if base_clear else PackedVector2Array()
         var best_gate:Node2D=null
-        if not base_clear and mover!=null and mover.team==0:
+        if not base_clear and mover!=null and mover.team in [0,1]:
                 var gate_candidates:Array[Node2D]=[]
-                for gate in buildings:
-                        if not is_instance_valid(gate) or not gate.is_gate or gate.team!=0 or gate.health<=0 or not gate.is_complete or gate.gate_mode=="closed":
+                for gate in team_buildings(mover.team):
+                        if not is_instance_valid(gate) or not gate.is_gate or gate.team!=mover.team or gate.health<=0 or not gate.is_complete or gate.gate_mode=="closed":
                                 continue
                         var start_local:Vector2=(start_pos-gate.position).rotated(-gate.rotation)
                         var end_local:Vector2=(end_pos-gate.position).rotated(-gate.rotation)
@@ -7670,9 +7908,9 @@ func find_path(start_pos:Vector2,end_pos:Vector2,mover:Node2D,reserve_gate:bool=
                                         best_route.append(point)
                                 best_gate=gate
                                 break
-        if reserve_gate and mover!=null and mover.team==0:
+        if reserve_gate and mover!=null and mover.team in [0,1]:
                 if best_gate==null and base_clear:
-                        best_gate=find_gate_crossed_by_route(start_pos,best_route)
+                        best_gate=find_gate_crossed_by_route(start_pos,best_route,mover.team)
                 if best_gate!=null:
                         mover.planned_gate=best_gate
                         if best_gate.gate_mode=="automatic":
@@ -7737,20 +7975,22 @@ func process_traps(delta:float)->void:
                 if is_instance_valid(structure) and structure.health>0 and structure.is_trap():traps.append(structure)
         if traps.is_empty():return
         for trap in traps:
-                # Enemy traps stay hidden until a Watchtower, Guard Tower or Light Cavalry scout is close.
+                # Traps of one team stay hidden until a tower or light scout of the
+                # OTHER team comes close (symmetric for both teams).
                 var was_revealed:bool=trap.trap_revealed
-                if trap.team!=0 and not trap.trap_revealed:
-                        for detector in buildings:
+                var detector_team:int=hostile_team_of(trap.team)
+                if trap.team!=detector_team and not trap.trap_revealed:
+                        for detector in team_buildings(detector_team):
                                 if is_instance_valid(detector) and detector.health>0 and detector.is_complete and detector.is_tower() and detector.building_type!="Keep" and trap.position.distance_to(detector.position)<=TRAP_DETECTION_TOWER_RANGE:
                                         trap.trap_revealed=true
                                         break
                         if not trap.trap_revealed:
                                 for scout in units:
-                                        if is_instance_valid(scout) and scout.team==0 and scout.health>0 and scout.soldier_data!=null and scout.soldier_data.unit_id in ["light_cavalry","scout"] and trap.position.distance_to(scout.position)<=(TRAP_DETECTION_SCOUT_RANGE*1.5 if scout.soldier_data.unit_id=="scout" else TRAP_DETECTION_SCOUT_RANGE):
+                                        if is_instance_valid(scout) and scout.team==detector_team and scout.health>0 and scout.soldier_data!=null and scout.soldier_data.unit_id in ["light_cavalry","scout"] and trap.position.distance_to(scout.position)<=(TRAP_DETECTION_SCOUT_RANGE*1.5 if scout.soldier_data.unit_id=="scout" else TRAP_DETECTION_SCOUT_RANGE):
                                                 trap.trap_revealed=true
                                                 break
                 if trap.trap_revealed and not was_revealed:
-                        replan_moving_player_units()
+                        replan_moving_player_units(detector_team)
                 trap.update_trap_visibility()
                 if not trap.is_complete:continue
                 for victim in units:
@@ -7758,15 +7998,16 @@ func process_traps(delta:float)->void:
                         if victim.position.distance_to(trap.position)>TRAP_TRIGGER_RADIUS:continue
                         victim.take_damage(SPIKE_TRAP_DAMAGE if trap.building_type=="Spike Trap" else PIT_TRAP_DAMAGE)
                         if trap.building_type=="Pit Trap" and victim.health>0:victim.stunned_timer=PIT_TRAP_STUN
-                        help_label.text="Your %s caught an enemy!" % trap.building_type if trap.team==0 else "A hidden %s caught your unit!" % trap.building_type
+                        help_label.text="Your %s caught an enemy!" % trap.building_type if trap.team==local_player_team else "A hidden %s caught your unit!" % trap.building_type
                         trap.take_damage(9999)
                         break
 
 # A newly revealed trap changes safe routes: units already walking recompute their path.
-func replan_moving_player_units()->void:
+func replan_moving_player_units(team:int=-1)->void:
+        var owner_team:=local_player_team if team<0 else team
         blocked_cell_cache_frame=-1
         for unit in units:
-                if is_instance_valid(unit) and unit.team==0 and unit.moving and unit.health>0:unit.set_route(unit.destination)
+                if is_instance_valid(unit) and unit.team==owner_team and unit.moving and unit.health>0:unit.set_route(unit.destination)
 
 func has_trenches()->bool:
         var frame:=Engine.get_process_frames()
@@ -7799,11 +8040,11 @@ func route_length(start_pos:Vector2,points:PackedVector2Array)->float:
                 previous=waypoint
         return total
 
-func find_gate_crossed_by_route(start_pos:Vector2,points:PackedVector2Array)->Node2D:
+func find_gate_crossed_by_route(start_pos:Vector2,points:PackedVector2Array,gate_team:int=0)->Node2D:
         var previous:=start_pos
         for waypoint in points:
-                for gate in buildings:
-                        if not is_instance_valid(gate) or not gate.is_gate or gate.team!=0 or gate.health<=0:
+                for gate in team_buildings(gate_team):
+                        if not is_instance_valid(gate) or not gate.is_gate or gate.team!=gate_team or gate.health<=0:
                                 continue
                         var local_start:Vector2=(previous-gate.position).rotated(-gate.rotation)
                         var local_end:Vector2=(waypoint-gate.position).rotated(-gate.rotation)
@@ -7832,62 +8073,77 @@ func is_unit_position_blocked(pos:Vector2, mover:Node2D, attack_target:Node2D=nu
                 if is_instance_valid(other) and other!=mover and other.health>0 and pos.distance_to(other.position)<12.0:
                         return true
         return false
-func get_motivation_center()->Node2D:
-        for building in buildings:
-                if is_instance_valid(building) and building.team==0 and building.health>0 and building.building_type=="Motivation Center" and building.is_complete:
+# Motivation Center state is PER TEAM (declared once above with the HUD vars;
+# each human-controlled team activates its own center from its own stock).
+# Team 0 keeps the legacy single-team behavior.
+
+func motivation_time_remaining_for(team:int)->float:
+        return float(motivation_time_by_team.get(team,0.0))
+
+func motivation_multiplier_for(team:int)->float:
+        return float(motivation_multiplier_by_team.get(team,1.0))
+
+func get_motivation_center(team:int=-1)->Node2D:
+        var owner_team:=local_player_team if team<0 else team
+        for building in team_buildings(owner_team):
+                if is_instance_valid(building) and building.team==owner_team and building.health>0 and building.building_type=="Motivation Center" and building.is_complete:
                         return building
         return null
 
-func get_motivation_gather_amount(base_amount:int)->int:
-        if motivation_time_remaining<=0.0:
+func get_motivation_gather_amount(base_amount:int,team:int=0)->int:
+        if motivation_time_remaining_for(team)<=0.0:
                 return base_amount
-        return int(round(float(base_amount)*motivation_production_multiplier))
+        return int(round(float(base_amount)*motivation_multiplier_for(team)))
 
 func get_worker_production_amount(building:Node2D)->int:
         var amount:=10.0*(1.3 if building.building_upgrade_level>=2 else 1.0)
-        if building.team==0 and motivation_time_remaining>0.0:
-                amount*=motivation_production_multiplier
+        if motivation_time_remaining_for(building.team)>0.0:
+                amount*=motivation_multiplier_for(building.team)
         return int(round(amount))
 
-func activate_motivation_effect()->void:
-        var center:=get_motivation_center()
+func activate_motivation_effect(team:int=-1)->void:
+        var owner_team:=local_player_team if team<0 else team
+        var center:=get_motivation_center(owner_team)
         if center==null or center!=selected_building:
                 if is_instance_valid(motivation_status_label):
                         motivation_status_label.text="Select the Motivation Center to activate."
                 return
-        if motivation_time_remaining>0.0:
+        if motivation_time_remaining_for(owner_team)>0.0:
                 return
         var cost_gold:int=900 if center.building_upgrade_level>=2 else 500
         var cost_food:int=1000 if center.building_upgrade_level>=2 else 800
-        if resources["gold"]<cost_gold or resources["food"]<cost_food:
+        var stock:Dictionary=team_resources(owner_team)
+        if int(stock.get("gold",0))<cost_gold or int(stock.get("food",0))<cost_food:
                 if is_instance_valid(motivation_status_label):
                         motivation_status_label.text="Not enough resources: need %d Gold and %d Food." % [cost_gold,cost_food]
                 return
-        resources["gold"]=int(resources["gold"])-cost_gold;economy_ledger_spend(0,"gold",cost_gold)
-        resources["food"]=int(resources["food"])-cost_food;economy_ledger_spend(0,"food",cost_food)
-        motivation_time_remaining=MOTIVATION_DURATION_L2 if center.building_upgrade_level>=2 else MOTIVATION_DURATION_L1
-        motivation_production_multiplier=1.25 if center.building_upgrade_level>=2 else 1.15
+        stock["gold"]=int(stock["gold"])-cost_gold;economy_ledger_spend(owner_team,"gold",cost_gold)
+        stock["food"]=int(stock["food"])-cost_food;economy_ledger_spend(owner_team,"food",cost_food)
+        motivation_time_by_team[owner_team]=MOTIVATION_DURATION_L2 if center.building_upgrade_level>=2 else MOTIVATION_DURATION_L1
+        motivation_multiplier_by_team[owner_team]=1.25 if center.building_upgrade_level>=2 else 1.15
         update_status()
         update_motivation_center_display()
 
-func stop_motivation_effect()->void:
-        motivation_time_remaining=0.0
-        motivation_production_multiplier=1.0
+func stop_motivation_effect(team:int=-1)->void:
+        var owner_team:=local_player_team if team<0 else team
+        motivation_time_by_team[owner_team]=0.0
+        motivation_multiplier_by_team[owner_team]=1.0
         update_motivation_center_display()
 
 func update_motivation_center_display()->void:
         if not is_instance_valid(motivation_panel):
                 return
         var center:=get_motivation_center()
+        var owner_team:int=center.team if center!=null else local_player_team
         if center==null:
                 motivation_status_label.text="Motivation Center unavailable."
                 motivation_activate_button.disabled=true
                 if is_instance_valid(motivation_upgrade_button):motivation_upgrade_button.visible=false
                 return
         if is_instance_valid(motivation_upgrade_button):
-                motivation_upgrade_button.visible=center.building_upgrade_level<2 and not center.is_upgrading and find_town_center_level()>=2
-        if motivation_time_remaining>0.0:
-                var seconds_left:=ceili(motivation_time_remaining)
+                motivation_upgrade_button.visible=center.building_upgrade_level<2 and not center.is_upgrading and find_town_center_level(owner_team)>=2
+        if motivation_time_remaining_for(owner_team)>0.0:
+                var seconds_left:=ceili(motivation_time_remaining_for(owner_team))
                 motivation_status_label.text="ACTIVE — %02d:%02d remaining | +%d%% worker production" % [int(seconds_left/60),seconds_left%60,25 if center.building_upgrade_level>=2 else 15]
                 motivation_activate_button.text="Active"
                 motivation_activate_button.disabled=true
@@ -7929,7 +8185,7 @@ func recall_injured_to_center(center:Node2D)->void:
         if not is_instance_valid(center) or not center.is_complete:return
         var recalled:=0
         for unit in units:
-                if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.soldier_data==null or unit.soldier_data.unit_id in ["catapult","battering_ram","siege_tower"] or unit.sheltered or unit.shelter_pending or unit.shelter_cooldown>0.0 or unit.health>=unit.max_health:continue
+                if not is_instance_valid(unit) or unit.team!=center.team or unit.health<=0 or unit.soldier_data==null or unit.soldier_data.unit_id in ["catapult","battering_ram","siege_tower"] or unit.sheltered or unit.shelter_pending or unit.shelter_cooldown>0.0 or unit.health>=unit.max_health:continue
                 if unit.position.distance_to(center.position)>180.0:continue
                 unit.target=null;unit.harvest_target_node=null;unit.resume_harvest_node=null;unit.storage_target=null;unit.build_target_site=null;unit.upgrade_target_building=null
                 unit.moving=false;unit.path_pending=false;unit.route=PackedVector2Array();unit.route_index=0
@@ -7939,26 +8195,28 @@ func recall_injured_to_center(center:Node2D)->void:
 
 func pay_healing_cost(unit:Node2D,center:Node2D)->bool:
         if not is_instance_valid(unit) or not is_instance_valid(center) or center.building_type!="Healing Center":return false
+        var owner_team:int=center.team
         var missing_ratio:=clampf(float(unit.max_health-unit.health)/float(maxi(1,unit.max_health)),0.0,1.0)
         var food_cost:=int(ceil(5.0*missing_ratio))
         var gold_cost:=int(ceil(3.0*missing_ratio))
-        if int(resources.get("food",0))<food_cost or int(resources.get("gold",0))<gold_cost:
+        var stock:Dictionary=team_resources(owner_team)
+        if int(stock.get("food",0))<food_cost or int(stock.get("gold",0))<gold_cost:
                 help_label.text="Not enough resources to treat soldier: %d Food and %d Gold required." % [food_cost,gold_cost]
                 return false
-        resources["food"]-=food_cost;economy_ledger_spend(0,"food",food_cost)
-        resources["gold"]-=gold_cost;economy_ledger_spend(0,"gold",gold_cost)
+        stock["food"]=int(stock["food"])-food_cost;economy_ledger_spend(owner_team,"food",food_cost)
+        stock["gold"]=int(stock["gold"])-gold_cost;economy_ledger_spend(owner_team,"gold",gold_cost)
         update_status()
         return true
 
 func garrison_selected_units(keep:Node2D)->void:
-        if not is_instance_valid(keep) or keep.building_type!="Keep" or keep.team!=0 or not keep.is_complete:return
+        if not is_instance_valid(keep) or keep.building_type!="Keep" or keep.team!=local_player_team or not keep.is_complete:return
         var occupied:=0
         for unit in units:
-                if is_instance_valid(unit) and unit.team==0 and unit.shelter_tc==keep and (unit.sheltered or unit.shelter_pending):
+                if is_instance_valid(unit) and unit.team==keep.team and unit.shelter_tc==keep and (unit.sheltered or unit.shelter_pending):
                         occupied+=1
         var candidates:Array[Node2D]=[]
         for unit in selected:
-                if not is_instance_valid(unit) or unit.team!=0 or unit.health<=0 or unit.sheltered or unit.shelter_pending or unit.soldier_data==null:
+                if not is_instance_valid(unit) or unit.team!=keep.team or unit.health<=0 or unit.sheltered or unit.shelter_pending or unit.soldier_data==null:
                         continue
                 if unit.soldier_data.unit_id in ["catapult","battering_ram","siege_tower"]:continue
                 if unit.position.distance_to(keep.position)>180.0:continue
@@ -7994,7 +8252,7 @@ func release_keep_units(keep:Node2D)->void:
         if not is_instance_valid(keep) or keep.building_type!="Keep":return
         var released:=0
         for unit in units:
-                if not is_instance_valid(unit) or unit.team!=0 or unit.shelter_tc!=keep or (not unit.sheltered and not unit.shelter_pending):continue
+                if not is_instance_valid(unit) or unit.team!=keep.team or unit.shelter_tc!=keep or (not unit.sheltered and not unit.shelter_pending):continue
                 unit.shelter_pending=false
                 unit.shelter_tc=null
                 unit.sheltered=false
@@ -8020,7 +8278,7 @@ func release_healing_center_units(center:Node2D)->void:
         if not is_instance_valid(center):return
         var released:=0
         for unit in units:
-                if not is_instance_valid(unit) or unit.team!=0 or unit.shelter_tc!=center or (not unit.sheltered and not unit.shelter_pending):continue
+                if not is_instance_valid(unit) or unit.team!=center.team or unit.shelter_tc!=center or (not unit.sheltered and not unit.shelter_pending):continue
                 unit.sheltered=false;unit.shelter_pending=false;unit.shelter_tc=null;unit.visible=true
                 var release_angle:=TAU*float(released)/maxf(1.0,float(units.size()))
                 unit.position=center.position+Vector2(cos(release_angle),sin(release_angle))*72.0
@@ -8419,7 +8677,7 @@ func open_market_window()->void:
         amount_row.add_child(amount_label)
         market_amount_spin=SpinBox.new()
         market_amount_spin.min_value=10
-        market_amount_spin.max_value=max(10,resources["food"])
+        market_amount_spin.max_value=max(10,int(team_resources(local_player_team).get("food",0)))
         market_amount_spin.value=10
         market_amount_spin.step=1
         market_amount_spin.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -8481,8 +8739,9 @@ func market_resource_name(index:int)->String:
 
 func adjust_market_amount(delta:int)->void:
         if not is_instance_valid(market_amount_spin):return
+        var stock:Dictionary=team_resources(local_player_team)
         var sell_type=market_resource_name(market_sell_option.selected)
-        market_amount_spin.max_value=max(10,int(resources[sell_type]))
+        market_amount_spin.max_value=max(10,int(stock.get(sell_type,0)))
         market_amount_spin.value=clamp(market_amount_spin.value+delta,10,market_amount_spin.max_value)
         update_market_preview(0)
 
@@ -8494,6 +8753,7 @@ func market_received_amount(sell_type:String,buy_type:String,amount:int)->int:
 
 func update_market_preview(_value:float)->void:
         if not is_instance_valid(market_preview_label):return
+        var stock:Dictionary=team_resources(local_player_team)
         var sell_type=market_resource_name(market_sell_option.selected)
         var buy_type=market_resource_name(market_buy_option.selected)
         var amount=int(market_amount_spin.value)
@@ -8501,10 +8761,12 @@ func update_market_preview(_value:float)->void:
                 market_preview_label.text="Choose two different resources."
                 return
         var received=market_received_amount(sell_type,buy_type,amount)
-        market_preview_label.text="You receive: %d %s\nOwned: %d %s" % [received,buy_type.capitalize(),resources[sell_type],sell_type.capitalize()]
-        market_amount_spin.max_value=max(10,int(resources[sell_type]))
+        market_preview_label.text="You receive: %d %s\nOwned: %d %s" % [received,buy_type.capitalize(),int(stock.get(sell_type,0)),sell_type.capitalize()]
+        market_amount_spin.max_value=max(10,int(stock.get(sell_type,0)))
 
 func execute_market_exchange()->void:
+        var owner_team:=local_player_team
+        var stock:Dictionary=team_resources(owner_team)
         var sell_type=market_resource_name(market_sell_option.selected)
         var buy_type=market_resource_name(market_buy_option.selected)
         var amount=int(market_amount_spin.value)
@@ -8514,19 +8776,21 @@ func execute_market_exchange()->void:
         if amount<MARKET_MIN_AMOUNT:
                 market_preview_label.text="Minimum sale is 10 units."
                 return
-        if amount>int(resources.get(sell_type,0)):
+        if amount>int(stock.get(sell_type,0)):
                 market_preview_label.text="Not enough %s." % sell_type.capitalize()
                 return
         var received=market_received_amount(sell_type,buy_type,amount)
         if received<1:
                 market_preview_label.text="Exchange amount is too small."
                 return
-        var total=int(resources.food)+int(resources.wood)+int(resources.gold)+int(resources.stone)
-        if total-amount+received>storage_capacity:
+        var total:=0
+        for res_key in ["food","wood","gold","stone"]:
+                total+=int(stock.get(res_key,0))
+        if total-amount+received>team_storage_capacity(owner_team):
                 market_preview_label.text="Storage limit would be exceeded."
                 return
-        resources[sell_type]-=amount;economy_ledger_spend(0,sell_type,amount)
-        resources[buy_type]+=received;economy_ledger_gain(0,buy_type,received)
+        stock[sell_type]=int(stock[sell_type])-amount;economy_ledger_spend(owner_team,sell_type,amount)
+        stock[buy_type]=int(stock.get(buy_type,0))+received;economy_ledger_gain(owner_team,buy_type,received)
         update_status()
         update_market_preview(0)
         market_preview_label.text="Exchange successful: %d %s for %d %s." % [amount,sell_type.capitalize(),received,buy_type.capitalize()]
@@ -8915,6 +9179,26 @@ func build_settings_panel()->void:
         speed_button.text="%s: x%.1f" % [I18NScript.t("set_speed"),Engine.time_scale]
         speed_button.pressed.connect(cycle_game_speed)
         box.add_child(speed_button)
+        # PvP preparation: the controller layer is user-visible here. Choosing
+        # "Human (local)" detaches the AI driver from Team 1 and switches the
+        # single local perspective (camera/selection/HUD/fog) to it; choosing
+        # "AI" restores the classic PvE setup. No networking is involved.
+        var controller_label:=Label.new()
+        controller_label.text="Team 1 controller"
+        box.add_child(controller_label)
+        var team1_controller_option:=OptionButton.new()
+        team1_controller_option.add_item("AI (classic enemy)")
+        team1_controller_option.add_item("Human (local)")
+        team1_controller_option.selected=0 if is_team_ai(1) else 1
+        team1_controller_option.item_selected.connect(func(index:int):
+                if index==1:
+                        set_team_controller(1,TEAM_CONTROLLER_HUMAN)
+                        set_local_player_team(1)
+                else:
+                        set_local_player_team(0)
+                        set_team_controller(1,TEAM_CONTROLLER_AI)
+        )
+        box.add_child(team1_controller_option)
         var daynight_btn:=Button.new()
         daynight_btn.text=I18NScript.t("set_daynight")+(": ON" if daynight_enabled else ": OFF")
         daynight_btn.pressed.connect(func():
@@ -8967,7 +9251,7 @@ func refresh_phase13_texts()->void:
 func assign_control_group(group_index:int)->void:
         var members:Array=[]
         for unit in selected:
-                if is_instance_valid(unit) and unit.team==0 and unit.health>0:members.append(unit)
+                if is_instance_valid(unit) and unit.team==local_player_team and unit.health>0:members.append(unit)
         if members.is_empty():
                 help_label.text="Select units first, then Ctrl+%d" % (group_index+1)
                 return
@@ -9004,7 +9288,7 @@ func select_same_type_on_screen(unit:Node2D,add_mode:=false)->void:
         var previous_count:=selected.size()
         var viewport_size:=get_viewport().get_visible_rect().size
         for candidate in units:
-                if not is_instance_valid(candidate) or candidate.team!=0 or candidate.health<=0:continue
+                if not is_instance_valid(candidate) or candidate.team!=unit.team or candidate.health<=0:continue
                 var candidate_screen:=candidate.position*zoom_level+camera_offset
                 if candidate_screen.x<-40.0 or candidate_screen.y<-40.0 or candidate_screen.x>viewport_size.x+40.0 or candidate_screen.y>viewport_size.y+40.0:continue
                 var candidate_id:=""
@@ -9029,7 +9313,7 @@ func update_tactic_button_progress()->void:
                 # key (a typed assignment from a freed instance is a hard error).
                 if not is_instance_valid(unit_key):continue
                 var unit:Node2D=unit_key
-                if unit.team!=0:continue
+                if unit.team!=local_player_team:continue
                 var entry:Dictionary=formation_slot_book[unit_key]
                 var group_id:int=int(entry.get("group",-1))
                 var tactic_name:=""

@@ -57,12 +57,18 @@ func _build_visuals() -> void:
 
 func refresh_color() -> void:
         if polygon == null:return
+        # Team-identity colors stay fixed (blue = team 0, red = team 1); only the
+        # "(you)" label follows the LOCAL team's perspective (PvP prep).
+        var owner_game:Node = get_parent()
+        var perspective_team:int = 0
+        if owner_game != null and owner_game.get("local_player_team") != null:
+                perspective_team = int(owner_game.get("local_player_team"))
         if team == 0:polygon.color = Color(0.35,0.55,0.85)
         elif team == 1:polygon.color = Color(0.85,0.38,0.32)
         else:polygon.color = Color(0.75,0.72,0.62)
         if label != null:
-                if team == 0:label.text = "%s (you)" % landmark_kind
-                elif team == 1:label.text = "%s (enemy)" % landmark_kind
+                if team == perspective_team:label.text = "%s (you)" % landmark_kind
+                elif team in [0,1]:label.text = "%s (enemy)" % landmark_kind
                 else:label.text = "%s (neutral)" % landmark_kind
 
 # Count the strongest capturing presence inside the radius. Returns the team

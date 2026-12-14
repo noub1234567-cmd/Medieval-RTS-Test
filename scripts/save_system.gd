@@ -46,7 +46,11 @@ func snapshot(game: Node) -> Dictionary:
                 "sim_time": float(game.sim_time),
                 "fog_enabled": bool(game.fog.enabled) if game.fog != null else true,
                 "enemy_enabled": bool(game.enemy_enabled),
-                "player_auto_attack": bool(game.player_auto_attack)
+                "player_auto_attack": bool(game.player_auto_attack),
+                # PvP prep (additive, optional keys): controller config travels
+                # with the save; older readers ignore these keys entirely.
+                "team_controllers": {"0": str(game.controller_of(0)), "1": str(game.controller_of(1))},
+                "local_player_team": int(game.local_player_team)
         }
         data["resources"] = _dict_of_ints(game.resources)
         data["enemy_resources"] = _dict_of_ints(game.enemy_resources)
@@ -59,6 +63,7 @@ func snapshot(game: Node) -> Dictionary:
                 "player": _dict_of_ints(game.blacksmith_upgrades), "player_path": str(game.blacksmith_path),
                 "enemy": _dict_of_ints(game.enemy_blacksmith_upgrades), "enemy_path": str(game.enemy_blacksmith_path)}
         data["upgrade_levels"] = _dict_of_ints(game.building_upgrade_levels)
+        data["wall_levels"] = {"0": int(game.get_wall_level(0)), "1": int(game.get_wall_level(1))}
         data["buildings"] = []
         for team in [0, 1]:
                 for b in game.team_buildings(team):
@@ -128,6 +133,11 @@ func load_from(game: Node, data: Dictionary) -> bool:
         game.sim_time = float(meta.get("sim_time", 0.0))
         game.enemy_enabled = bool(meta.get("enemy_enabled", true))
         game.player_auto_attack = bool(meta.get("player_auto_attack", true))
+        # PvP prep (optional keys, default = classic PvE: team 0 human, team 1 AI).
+        var controllers: Dictionary = meta.get("team_controllers", {})
+        game.team_controllers[0] = str(controllers.get("0", game.TEAM_CONTROLLER_HUMAN))
+        game.team_controllers[1] = str(controllers.get("1", game.TEAM_CONTROLLER_AI))
+        game.local_player_team = int(meta.get("local_player_team", 0))
         if game.fog != null:
                 game.fog.set_enabled(bool(meta.get("fog_enabled", true)))
         for key in data.get("resources", {}):
@@ -155,6 +165,9 @@ func load_from(game: Node, data: Dictionary) -> bool:
         game.enemy_blacksmith_path = str(blacksmith.get("enemy_path", ""))
         for key in data.get("upgrade_levels", {}):
                 game.building_upgrade_levels[key] = int(data["upgrade_levels"][key])
+        var wall_levels: Dictionary = data.get("wall_levels", {})
+        game.wall_levels_by_team[0] = int(wall_levels.get("0", game.get_wall_level(0)))
+        game.wall_levels_by_team[1] = int(wall_levels.get("1", 1))
         _restore_general_managers(game, data)
         for building_entry in data.get("buildings", []):
                 _restore_building(game, building_entry)

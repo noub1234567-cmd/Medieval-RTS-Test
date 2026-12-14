@@ -455,10 +455,12 @@ func is_working_for_production(site:Node2D)->bool:
 func move_to_formation(p:Vector2,group_id:int)->void:
         move_to(p,false)
         formation_group_id=group_id
-        # Formation discipline (player units): a soldier holding a formation slot
-        # engages only what enters weapon reach and never chases, so enemy presence
-        # can no longer tear the ranks apart while they march or after they settle.
-        formation_hold=team==0
+        # Formation discipline (human-controlled units): a soldier holding a
+        # formation slot engages only what enters weapon reach and never chases,
+        # so enemy presence can no longer tear the ranks apart while they march
+        # or after they settle. AI-driven teams manage their own discipline.
+        var formation_controller:=get_parent()
+        formation_hold=formation_controller==null or formation_controller.get("team_controllers")==null or formation_controller.is_team_human(team)
         # M4: let the game remember this unit's slot so the periodic formation
         # maintenance can re-issue the march when a push or a jammed crowd drags
         # a settled soldier away from it (previously a displaced formation unit
@@ -733,10 +735,13 @@ var speed_cap:=0.0
 var auto_origin:=Vector2.ZERO
 const AUTO_ATTACK_EXCLUDED:=["medic","siege_tower","battering_ram","scout"]
 
-# Idle player soldiers engage enemy units that come within their detection range,
-# then return to where they were standing once the fight is over or drifts too far.
+# Idle soldiers of a HUMAN-controlled team engage hostile units that come within
+# their detection range, then return to where they were standing once the fight
+# is over or drifts too far. AI-controlled teams use their own acquisition path.
 func can_auto_attack()->bool:
-        if team!=0 or soldier_data==null or is_general or sheltered or shelter_pending or health<=0:return false
+        var parent_for_controllers:=get_parent()
+        if parent_for_controllers!=null and parent_for_controllers.get("team_controllers")!=null and not parent_for_controllers.is_team_human(team):return false
+        if soldier_data==null or is_general or sheltered or shelter_pending or health<=0:return false
         if soldier_data.unit_id in AUTO_ATTACK_EXCLUDED:return false
         if moving or path_pending or stunned_timer>0.0:return false
         if harvest_target_node!=null or storage_target!=null or build_target_site!=null or upgrade_target_building!=null:return false
@@ -760,10 +765,12 @@ func auto_acquire_enemy()->void:
         # enemies that are inside the square zone (regardless of the global
         # auto-attack toggle - that is the whole point of the command) and drift
         # back to their slot once the fight moves on or ends.
-        if defend_zone_managed and team==0 and defend_zone_half>0.0:
+        if defend_zone_managed and defend_zone_half>0.0:
                 defend_zone_step(parent)
                 return
-        if parent.get("player_auto_attack")!=true:return
+        # Team-aware auto-attack toggle: team 0 keeps the legacy player_auto_attack
+        # flag, every human-controlled team consults the game's per-team flag.
+        if parent!=null and parent.has_method("team_auto_attack_enabled") and not parent.team_auto_attack_enabled(team):return
         if auto_engaged and target==null:
                 return_from_auto_engagement()
                 return
@@ -782,7 +789,7 @@ func auto_acquire_enemy()->void:
                 for ox in range(-radius_buckets,radius_buckets+1):
                         for oy in range(-radius_buckets,radius_buckets+1):
                                 for candidate in (bucket_map as Dictionary).get(center_bucket+Vector2i(ox,oy),[]):
-                                        if not is_instance_valid(candidate) or candidate.team!=1 or candidate.health<=0 or candidate.sheltered:continue
+                                        if not is_instance_valid(candidate) or candidate.team==team or candidate.health<=0 or candidate.sheltered:continue
                                         var d:=position.distance_to(candidate.position)
                                         if d<nearest:
                                                 if d>100.0 and candidate.has_method("is_concealed") and candidate.call("is_concealed"):continue
@@ -790,7 +797,7 @@ func auto_acquire_enemy()->void:
                                                 closest=candidate
         else:
                 for candidate in parent.units:
-                        if is_instance_valid(candidate) and candidate.team==1 and candidate.health>0 and not candidate.sheltered:
+                        if is_instance_valid(candidate) and candidate.team!=team and candidate.health>0 and not candidate.sheltered:
                                 var d:=position.distance_to(candidate.position)
                                 if d<nearest:
                                         if d>100.0 and candidate.has_method("is_concealed") and candidate.call("is_concealed"):continue
@@ -823,14 +830,14 @@ func acquire_player_target()->void:
                 for ox in range(-radius_buckets1,radius_buckets1+1):
                         for oy in range(-radius_buckets1,radius_buckets1+1):
                                 for candidate in (bucket_map1 as Dictionary).get(center_bucket1+Vector2i(ox,oy),[]):
-                                        if not is_instance_valid(candidate) or candidate.team!=0 or candidate.health<=0 or candidate.sheltered or candidate.shelter_pending:continue
+                                        if not is_instance_valid(candidate) or candidate.team==team or candidate.health<=0 or candidate.sheltered or candidate.shelter_pending:continue
                                         var d=position.distance_to(candidate.position)
                                         if d<nearest:
                                                 if d>100.0 and candidate.has_method("is_concealed") and candidate.call("is_concealed"):continue
                                                 nearest=d;closest=candidate
         else:
                 for candidate in parent.units:
-                        if is_instance_valid(candidate) and candidate.team==0 and candidate.health>0 and not candidate.sheltered and not candidate.shelter_pending:
+                        if is_instance_valid(candidate) and candidate.team!=team and candidate.health>0 and not candidate.sheltered and not candidate.shelter_pending:
                                 var d=position.distance_to(candidate.position)
                                 if d<nearest:
                                         if d>100.0 and candidate.has_method("is_concealed") and candidate.call("is_concealed"):continue
@@ -1435,8 +1442,8 @@ func _process(delta:float)->void:
                                         harvest_timer=0.0
                                         var gather_amount:=10
                                         var parent_for_production=get_parent()
-                                        if team==0 and parent_for_production!=null and parent_for_production.has_method("get_motivation_gather_amount"):
-                                                gather_amount=parent_for_production.get_motivation_gather_amount(gather_amount)
+                                        if parent_for_production!=null and parent_for_production.has_method("get_motivation_gather_amount"):
+                                                gather_amount=parent_for_production.get_motivation_gather_amount(gather_amount,team)
                                         var amount=harvest_target_node.harvest(min(gather_amount,cargo_capacity-carried_amount))
                                         carried_amount+=amount
                                         carried_type=harvest_target_node.resource_type
@@ -1496,10 +1503,10 @@ func _process(delta:float)->void:
         # in place until its 35s timeout. `formation_group_id<0` keeps every
         # unit assembling an enemy formation locked on its slot until the
         # formation finishes and clears its group id.
-        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0 and not volley_focus_managed and formation_group_id<0 and landmark_capture_target==null:
+        if team==1 and enemy_active and soldier_data!=null and target==null and acquire_timer<=0.0 and not volley_focus_managed and formation_group_id<0 and landmark_capture_target==null and not (parent_for_enemy!=null and parent_for_enemy.get("team_controllers")!=null and parent_for_enemy.is_team_human(team)):
                 acquire_timer=1.5
                 acquire_player_target()
-        elif team==0 and acquire_timer<=0.0 and not volley_focus_managed and landmark_capture_target==null:
+        elif acquire_timer<=0.0 and not volley_focus_managed and landmark_capture_target==null and (team==0 or (parent_for_enemy!=null and parent_for_enemy.get("team_controllers")!=null and parent_for_enemy.is_team_human(team))):
                 acquire_timer=0.8
                 auto_acquire_enemy()
         if auto_engaged and target!=null and position.distance_to(auto_origin)>detection_range*1.6:
@@ -1507,7 +1514,7 @@ func _process(delta:float)->void:
         # Patrol Command: while the route is active it owns movement and
         # target selection for this soldier, every frame (auto_acquire_enemy
         # refuses patrollers, see above).
-        if patrol_active and team==0 and health>0:
+        if patrol_active and health>0 and (parent_for_enemy==null or parent_for_enemy.get("team_controllers")==null or parent_for_enemy.is_team_human(team)):
                 patrol_step(parent_for_enemy,delta)
         # Order-completion watchdog: a 'moving' unit without a combat order must
         # either arrive or keep making real approach progress toward its

@@ -45,10 +45,14 @@ func is_trap()->bool:
 func is_terrain_work()->bool:
         return building_type=="Trench" or building_type=="Bridge" or is_trap()
 
-# Traps are camouflaged: only their owner sees them until an enemy detector reveals them.
+# Traps are camouflaged: only their owner's LOCAL view sees them until an enemy detector reveals them.
 func update_trap_visibility()->void:
         if is_trap():
-                visible=team==0 or trap_revealed
+                var owner_game:Node=get_parent()
+                var perspective_team:int=0
+                if owner_game!=null and owner_game.get("local_player_team")!=null:
+                        perspective_team=int(owner_game.get("local_player_team"))
+                visible=team==perspective_team or trap_revealed
 
 # Passable structures never block movement or pathfinding.
 func is_passable()->bool:
@@ -126,7 +130,7 @@ func _ready()->void:
                 attack_range=float(TOWER_STATS[building_type]["range"])
                 attack_damage=int(TOWER_STATS[building_type]["damage"])
                 attack_cooldown=float(TOWER_STATS[building_type]["cooldown"])
-        if is_tower() and team==0:
+        if is_tower():
                 create_range_indicator()
         health_bar=Polygon2D.new()
         health_bar.position=Vector2(0,-36)
@@ -172,7 +176,11 @@ func update_range_indicator_geometry()->void:
         range_fill.polygon=points
 
 func set_range_visible(value:bool)->void:
-        var show_range:=value and is_complete and (is_tower() or building_type=="Healing Center") and team==0
+        var owner_game:Node=get_parent()
+        var perspective_team:int=0
+        if owner_game!=null and owner_game.get("local_player_team")!=null:
+                perspective_team=int(owner_game.get("local_player_team"))
+        var show_range:=value and is_complete and (is_tower() or building_type=="Healing Center") and team==perspective_team
         if is_instance_valid(range_indicator):
                 range_indicator.visible=show_range
         if is_instance_valid(range_fill):
@@ -402,7 +410,7 @@ func add_build_work(amount:float)->void:
 
 
 func convert_to_gate()->bool:
-        if building_type!="Wall" or team!=0 or not is_complete or health<=0 or is_gate:
+        if building_type!="Wall" or not is_complete or health<=0 or is_gate:
                 return false
         is_gate=true
         gate_mode="automatic"
@@ -449,7 +457,7 @@ func is_gate_occupied()->bool:
         if parent_units==null:
                 return false
         for unit in parent_units:
-                if not is_instance_valid(unit) or unit.health<=0 or unit.sheltered or unit.team!=0:
+                if not is_instance_valid(unit) or unit.health<=0 or unit.sheltered or unit.team!=team:
                         continue
                 var local_position:Vector2=to_local(unit.global_position)
                 if unit.get("planned_gate")==self and (unit.moving or unit.path_pending):
@@ -502,6 +510,19 @@ func notify_gate_state_changed()->void:
 
 var watchtower_alert_timer:=0.0
 
+# Symmetric Watchtower detection: counts hostile units in range and raises the
+# game-side alert (the game gates the player-facing alert by local team).
+func process_watchtower_detection(delta:float,parent:Node)->void:
+        watchtower_alert_timer=max(0.0,watchtower_alert_timer-delta)
+        if watchtower_alert_timer<=0.0 and parent!=null and parent.has_method("watchtower_alert"):
+                var detected:=0
+                for enemy_unit in parent.units:
+                        if is_instance_valid(enemy_unit) and enemy_unit.team!=team and enemy_unit.health>0 and position.distance_to(enemy_unit.position)<=get_watchtower_range():
+                                detected+=1
+                if detected>0:
+                        parent.watchtower_alert(self,detected)
+                        watchtower_alert_timer=15.0
+
 func _process(delta:float)->void:
         process_gate(delta)
         alarm_timer=maxf(0.0,alarm_timer-delta)
@@ -509,6 +530,7 @@ func _process(delta:float)->void:
         if is_instance_valid(production_worker) and (production_worker.health<=0 or production_worker.production_target_building!=self):
                 production_worker=null
         if not is_complete:return
+        var parent=get_parent()
         if team!=0:
                 # M9: the enemy Keep was totally silent offensively - this early
                 # return skipped both its arrow attack and the level-2 stone
@@ -520,20 +542,23 @@ func _process(delta:float)->void:
                         attack_cooldown=1.5
                 process_enemy_tower(delta)
                 if building_type=="Keep" and building_upgrade_level>=2:
-                        var keep_parent=get_parent()
-                        if keep_parent!=null:process_keep_stone_attack(delta,keep_parent)
+                        if parent!=null:process_keep_stone_attack(delta,parent)
+                # PvP preparation: the SAME utility behaviors the player's
+                # buildings have (Watchtower alert, Beacon, wall attachments) now
+                # run for this team as well, with team-relative hostility. The
+                # AI-facing tower path above stays byte-identical.
+                if building_type=="Watchtower":
+                        process_watchtower_detection(delta,parent)
+                        return
+                if building_type=="Beacon Tower":
+                        process_beacon(delta,parent)
+                        return
+                if building_type=="Wall":
+                        process_wall_defense(delta,parent)
+                        return
                 return
-        var parent=get_parent()
         if building_type=="Watchtower":
-                watchtower_alert_timer=max(0.0,watchtower_alert_timer-delta)
-                if watchtower_alert_timer<=0.0 and parent!=null and parent.has_method("watchtower_alert"):
-                        var detected:=0
-                        for enemy_unit in parent.units:
-                                if is_instance_valid(enemy_unit) and enemy_unit.team==1 and enemy_unit.health>0 and position.distance_to(enemy_unit.position)<=get_watchtower_range():
-                                        detected+=1
-                        if detected>0:
-                                parent.watchtower_alert(self,detected)
-                                watchtower_alert_timer=15.0
+                process_watchtower_detection(delta,parent)
                 return
         if building_type=="Beacon Tower":
                 process_beacon(delta,parent)
@@ -551,16 +576,17 @@ func _process(delta:float)->void:
         attack_timer=max(0.0,attack_timer-delta)
         if attack_timer>0.0:return
         if not parent.has_method("enemy_count"):return
+        var hostile_team:int=1-team
         var target:Node2D=null
         var nearest=attack_range
         for u in parent.units:
-                if is_instance_valid(u) and u.team==1 and u.health>0:
+                if is_instance_valid(u) and u.team==hostile_team and u.health>0:
                         var d=position.distance_to(u.position)
                         if d<nearest:
                                 nearest=d
                                 target=u
         if building_type=="Cannon Tower":
-                for enemy_structure in parent.enemy_buildings:
+                for enemy_structure in parent.team_buildings(hostile_team):
                         if is_instance_valid(enemy_structure) and enemy_structure.health>0:
                                 var structure_distance:=position.distance_to(enemy_structure.position)
                                 if structure_distance<nearest:
@@ -635,14 +661,14 @@ func process_beacon(delta:float,parent:Node)->void:
         beacon_scan_timer=0.5
         var detected:=0
         for enemy_unit in parent.units:
-                if is_instance_valid(enemy_unit) and enemy_unit.team==1 and enemy_unit.health>0 and position.distance_to(enemy_unit.position)<=BEACON_RANGE:
+                if is_instance_valid(enemy_unit) and enemy_unit.team!=team and enemy_unit.health>0 and position.distance_to(enemy_unit.position)<=BEACON_RANGE:
                         detected+=1
         if detected==0:return
         # Light the beacon: every friendly tower and wall weapon nearby fires faster for a while.
         beacon_active_timer=BEACON_DURATION
         beacon_cooldown=BEACON_COOLDOWN
-        for structure in parent.buildings:
-                if is_instance_valid(structure) and structure.team==0 and structure.is_complete and structure.health>0 and structure!=self and (structure.is_tower() or structure.wall_attachment!="") and position.distance_to(structure.position)<=BEACON_ALARM_RADIUS:
+        for structure in parent.team_buildings(team):
+                if is_instance_valid(structure) and structure.team==team and structure.is_complete and structure.health>0 and structure!=self and (structure.is_tower() or structure.wall_attachment!="") and position.distance_to(structure.position)<=BEACON_ALARM_RADIUS:
                         structure.alarm_timer=BEACON_DURATION
         if parent.has_method("beacon_ignited"):
                 parent.beacon_ignited(self,detected)
@@ -667,7 +693,7 @@ func process_wall_defense(delta:float,parent:Node)->void:
         var target:Node2D=null
         var nearest:float=float(weapon["range"])
         for u in parent.units:
-                if is_instance_valid(u) and u.team==1 and u.health>0:
+                if is_instance_valid(u) and u.team!=team and u.health>0:
                         var d:=position.distance_to(u.position)
                         if d<nearest:
                                 nearest=d
@@ -783,7 +809,7 @@ func take_damage(amount:int)->void:
         update_health_bar()
         if health<=0:
                 death_notified=true
-                if team==0 and building_type=="Keep":
+                if building_type=="Keep":
                         var keep_parent=get_parent()
                         if keep_parent!=null and keep_parent.has_method("release_keep_units"):
                                 keep_parent.release_keep_units(self)
