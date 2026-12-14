@@ -1800,7 +1800,7 @@ func issue_volley_focus(center:Vector2)->void:
                                 explicit_target=candidate
         for structure in team_buildings(volley_hostile):
                 if is_instance_valid(structure) and structure.health>0:
-                        var structure_distance:=structure.position.distance_to(center)
+                        var structure_distance:float=structure.position.distance_to(center)
                         if structure_distance<nearest_target_distance:
                                 nearest_target_distance=structure_distance
                                 explicit_target=structure
@@ -6839,7 +6839,7 @@ func cancel_selected_construction()->void:
         if not is_instance_valid(site) or site.is_complete or not construction_sites.has(site):
                 help_label.text="Select an unfinished building first"
                 return
-        var refund_team:=site.team
+        var refund_team:int=site.team
         var cost:Dictionary=building_cost.get(site.building_type,{})
         var refund_stock:Dictionary=team_resources(refund_team)
         for key in cost:
@@ -6888,7 +6888,7 @@ func demolish_selected_building()->void:
         if not is_instance_valid(structure) or structure.team!=local_player_team or not structure.is_complete or structure.building_type=="Town Center" or not team_buildings(structure.team).has(structure):
                 help_label.text="Select a completed building to demolish"
                 return
-        var refund_team:=structure.team
+        var refund_team:int=structure.team
         var cost:Dictionary=building_cost.get(structure.building_type,{})
         var refund_stock:Dictionary=team_resources(refund_team)
         for key in cost:
