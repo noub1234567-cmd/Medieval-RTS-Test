@@ -224,6 +224,12 @@ func _restore_building(game: Node, entry: Dictionary) -> void:
         var building_type: String = str(entry["type"])
         var team: int = int(entry["team"])
         var structure: Node2D = game.create_team_building(building_type, Vector2(float(entry["x"]), float(entry["y"])), team, bool(entry["complete"]))
+        # Phase 0 regression fix: the snapshot stores max_health but the restore
+        # path used to discard it, so an upgraded building (e.g. a level 2
+        # Barracks with +150 max health) came back with the type default max
+        # health and its restored health could exceed it. Restore the saved
+        # value; the save format (version 1) is unchanged.
+        structure.max_health = int(entry.get("max_health", structure.max_health))
         structure.health = int(entry["health"])
         structure.building_upgrade_level = int(entry.get("level", 1))
         if team == 0:
@@ -240,20 +246,29 @@ func _restore_building(game: Node, entry: Dictionary) -> void:
                 if team == 0 and building_type == "Town Center":
                         game.storage_points.append(structure)
                 if building_type == "House":
-                        var bonus := 8 if int(entry.get("level", 1)) >= 2 else 5
+                        # Phase 0 regression fix: load_from() already restored
+                        # the final caps (population.cap / population.enemy_cap)
+                        # from the snapshot, and the snapshot captured them AFTER
+                        # the runtime bonuses were applied at build/upgrade time,
+                        # so re-adding the bonus here double-counted every
+                        # restored House on both teams. Only the per-structure
+                        # bonus field is set now; demolition and later upgrades
+                        # still adjust the caps by exactly the same amounts as in
+                        # a fresh match.
                         if team == 0:
-                                game.population_cap += bonus
-                                structure.population_bonus = bonus
+                                structure.population_bonus = 8 if int(entry.get("level", 1)) >= 2 else 5
                         else:
-                                game.enemy_population_cap += 5
                                 structure.population_bonus = 5
                 elif building_type == "Warehouse":
+                        # Same double-count fix for storage capacities on both
+                        # teams. The per-structure storage_bonus keeps the
+                        # level-aware value a fresh warehouse would carry, so a
+                        # later demolition subtracts exactly what was added.
                         if team == 0:
-                                game.storage_capacity += 2000 if int(entry.get("level", 1)) >= 2 else 1000
                                 game.storage_points.append(structure)
+                                structure.storage_bonus = 2000 if int(entry.get("level", 1)) >= 2 else 1000
                         else:
-                                game.enemy_storage_capacity += 1000
-                        structure.storage_bonus = 1000
+                                structure.storage_bonus = 1000
                 if structure.has_method("update_health_bar"):
                         structure.update_health_bar()
 
