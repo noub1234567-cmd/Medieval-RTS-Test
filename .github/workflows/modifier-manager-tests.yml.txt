@@ -132,6 +132,16 @@ jobs:
         run: godot --headless --path . --script tests/test_modifier_manager.gd
       - name: Run test_monte_carlo_smoke
         run: godot --headless --path . --script tests/test_monte_carlo_smoke.gd
+      - name: Run test_net_commands
+        run: godot --headless --path . --script tests/test_net_commands.gd
+      - name: Run test_net_fog_privacy
+        run: godot --headless --path . --script tests/test_net_fog_privacy.gd
+      - name: Run test_net_pve_regression
+        run: godot --headless --path . --script tests/test_net_pve_regression.gd
+      - name: Run test_net_replication
+        run: godot --headless --path . --script tests/test_net_replication.gd
+      - name: Run test_net_session
+        run: godot --headless --path . --script tests/test_net_session.gd
       - name: Run test_patrol_route
         run: godot --headless --path . --script tests/test_patrol_route.gd
       - name: Run test_performance_benchmark_1000
