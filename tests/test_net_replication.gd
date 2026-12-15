@@ -94,7 +94,9 @@ func _process(_delta: float) -> bool:
                                         return true
                                 return false
                         var own_replicas: Array = client_unit_replicas(1)
-                        if not check(own_replicas.size() == 4, "client replicated its 4 team-1 starting workers (got %d)" % own_replicas.size()):
+                        # FIX 1: PvP starts are EQUAL - team 1 now fields the same
+                        # 8 starting workers as team 0 (was 4 in the PvE boot).
+                        if not check(own_replicas.size() == 8, "client replicated its 8 team-1 starting workers (got %d)" % own_replicas.size()):
                                 return true
                         if not check(client_game.buildings.is_empty() == false or client_game.enemy_buildings.size() == 3, "client replicated team-1 base buildings"):
                                 return true

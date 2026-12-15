@@ -182,6 +182,10 @@ func _process(_delta: float) -> bool:
                 10:
                         # Unit production: the client recruits a soldier through its
                         # completed Barracks; population and stock update on the host.
+                        # FIX 1: the equal PvP start fills BOTH teams to the 8/8
+                        # population cap (same as the classic team-0 boot), so the
+                        # cap is raised first exactly like a completed House would.
+                        host_game.team_add_population_cap(1, 2)
                         var pop_before: int = host_game.team_population(1)
                         client_session.client_send_command("recruit", {"unit": "light_infantry"}, [])
                         set_meta("pop_before", pop_before)
