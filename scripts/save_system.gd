@@ -230,8 +230,10 @@ func _wipe_state(game: Node) -> void:
         game.enemy_muster_pending = false
         game.enemy_wave_target = null
         game.enemy_wave_tower = null
-        game.wall_build_batch.clear()
-        game.wall_batch_workers.clear()
+        # Wall batches are per-team state (FIX 4): clear BOTH teams' batches
+        # and every per-team batch counter through the owning game's helper.
+        if game.has_method("clear_wall_batches"):
+                game.clear_wall_batches()
         game.tactic_manager.clear()
         game.alert_center.cooldowns.clear()
         game.alert_center.toasts.clear()

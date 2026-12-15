@@ -128,7 +128,14 @@ var shielded_advance_button:Button=null
 var add_selection_mode_button:Button=null
 var add_selection_mode:=false
 var shielded_advance_target_mode:=false
-var pending_shielded_advance:Dictionary={}
+var _pending_shielded_advance_by_team:Dictionary={}
+var pending_shielded_advance:Dictionary:
+        get:
+                if not _pending_shielded_advance_by_team.has(_tactical_team):
+                        _pending_shielded_advance_by_team[_tactical_team]={}
+                return _pending_shielded_advance_by_team[_tactical_team]
+        set(value):
+                _pending_shielded_advance_by_team[_tactical_team]=value
 var next_formation_group_id:=1
 # tactic_id -> units arranged into a tactic formation; discipline is released when the tactic ends.
 var arranged_tactic_units:Dictionary={}
@@ -138,8 +145,56 @@ var arranged_tactic_units:Dictionary={}
 # for soldiers that were dragged out of their rank and never restored.
 var formation_slot_book:Dictionary={}
 var formation_maintenance_timer:=0.0
+# --- FIX 3 / FIX 4: per-team tactical and wall-batch state ----------------
+# The legacy single-copy tactical states below become team-keyed VIEWS over
+# per-team storage: `_tactical_team` selects which team's state the legacy
+# names expose. Outside the scopes listed here it stays pinned to
+# `local_player_team`, so offline PvE behavior is byte-identical:
+#  * every command ISSUE runs under the acting team's context (the local
+#    player's team, or the validated remote team inside
+#    mp_begin_command_context / mp_run_wall_op),
+#  * every per-frame processor loops the teams that hold state and sets the
+#    context per iteration,
+#  * every unit-driven detach/notify/release derives the context from the
+#    unit's own team,
+#  * HUD refresh / overlay functions pin the context to the LOCAL player's
+#    team, so one team's command can never repaint the other team's HUD.
+var _tactical_team:int=0
+
+func _set_tactical_team(team:int)->void:
+        _tactical_team=team if team in [0,1] else 0
+
+# Team-aware read for unit-side logic: a marching patroller must follow ITS
+# OWN team's shared march progress, never whichever team the frame context
+# currently points at.
+func patrol_state_for_unit(unit_team:int)->Dictionary:
+        var state:Variant=_active_patrol_by_team.get(unit_team,{})
+        return state if state is Dictionary else {}
+
+# Save/Load reset: wall batches are per-team state, so a world reset clears
+# BOTH teams' batches and every per-team batch counter.
+func clear_wall_batches()->void:
+        for team in [0,1]:
+                _wall_batch_by_team[team]=_new_node2d_array()
+                _wall_batch_workers_by_team[team]=_new_node2d_array()
+                _wall_batch_index_by_team[team]=0
+                _wall_batch_stall_by_team[team]={}
+                _wall_batch_released_by_team[team]={}
+                _wall_batch_wait_by_team[team]=false
+
+func _new_node2d_array()->Array[Node2D]:
+        var arr:Array[Node2D]=[]
+        return arr
+
 var shielded_advance_enabled:=false
-var active_shielded_formation:Dictionary={}
+var _active_shielded_formation_by_team:Dictionary={}
+var active_shielded_formation:Dictionary:
+        get:
+                if not _active_shielded_formation_by_team.has(_tactical_team):
+                        _active_shielded_formation_by_team[_tactical_team]={}
+                return _active_shielded_formation_by_team[_tactical_team]
+        set(value):
+                _active_shielded_formation_by_team[_tactical_team]=value
 var active_shield_units:Array[Node2D]=[]
 var pincer_flank_button:Button=null
 var pincer_attack_area_button:Button=null
@@ -154,7 +209,14 @@ var volley_focus_target_mode:=false
 var volley_focus_center:=Vector2.ZERO
 var volley_focus_visible:=false
 var volley_focus_overlay:Node2D=null
-var pending_volley_focus:Dictionary={}
+var _pending_volley_focus_by_team:Dictionary={}
+var pending_volley_focus:Dictionary:
+        get:
+                if not _pending_volley_focus_by_team.has(_tactical_team):
+                        _pending_volley_focus_by_team[_tactical_team]={}
+                return _pending_volley_focus_by_team[_tactical_team]
+        set(value):
+                _pending_volley_focus_by_team[_tactical_team]=value
 const VOLLEY_FOCUS_RADIUS:=220.0
 const PINCER_AREA_RADIUS:=220.0
 const VOLLEY_FOCUS_MIN_UNITS:=6
@@ -189,7 +251,14 @@ var defend_zone_target_mode:=false
 var defend_zone_center:=Vector2.ZERO
 var defend_zone_visible:=false
 var defend_zone_overlay:Node2D=null
-var active_defend_zone:Dictionary={}
+var _active_defend_zone_by_team:Dictionary={}
+var active_defend_zone:Dictionary:
+        get:
+                if not _active_defend_zone_by_team.has(_tactical_team):
+                        _active_defend_zone_by_team[_tactical_team]={}
+                return _active_defend_zone_by_team[_tactical_team]
+        set(value):
+                _active_defend_zone_by_team[_tactical_team]=value
 # Protect Building state (mirrors the defend-zone state machine; a unit can
 # only ever serve ONE zone command at a time - issue flows detach it from the
 # other command's roster first).
@@ -197,7 +266,14 @@ var protect_building_button:Button=null
 var protect_target_mode:=false
 var protect_zone_visible:=false
 var protect_zone_overlay:Node2D=null
-var active_protect_zone:Dictionary={}
+var _active_protect_zone_by_team:Dictionary={}
+var active_protect_zone:Dictionary:
+        get:
+                if not _active_protect_zone_by_team.has(_tactical_team):
+                        _active_protect_zone_by_team[_tactical_team]={}
+                return _active_protect_zone_by_team[_tactical_team]
+        set(value):
+                _active_protect_zone_by_team[_tactical_team]=value
 # Cached square geometry of the active protect command (center = the
 # building's position, half = footprint-adaptive half-extent).
 var protect_zone_center:=Vector2.ZERO
@@ -219,9 +295,30 @@ var patrol_target_mode:=false
 var patrol_point_a:=Vector2.ZERO
 var patrol_point_a_set:=false
 var patrol_route_overlay:Node2D=null
-var active_patrol:Dictionary={}
-var pending_pincer_flank:Dictionary={}
-var active_pincer_flank:Dictionary={}
+var _active_patrol_by_team:Dictionary={}
+var active_patrol:Dictionary:
+        get:
+                if not _active_patrol_by_team.has(_tactical_team):
+                        _active_patrol_by_team[_tactical_team]={}
+                return _active_patrol_by_team[_tactical_team]
+        set(value):
+                _active_patrol_by_team[_tactical_team]=value
+var _pending_pincer_flank_by_team:Dictionary={}
+var pending_pincer_flank:Dictionary:
+        get:
+                if not _pending_pincer_flank_by_team.has(_tactical_team):
+                        _pending_pincer_flank_by_team[_tactical_team]={}
+                return _pending_pincer_flank_by_team[_tactical_team]
+        set(value):
+                _pending_pincer_flank_by_team[_tactical_team]=value
+var _active_pincer_flank_by_team:Dictionary={}
+var active_pincer_flank:Dictionary:
+        get:
+                if not _active_pincer_flank_by_team.has(_tactical_team):
+                        _active_pincer_flank_by_team[_tactical_team]={}
+                return _active_pincer_flank_by_team[_tactical_team]
+        set(value):
+                _active_pincer_flank_by_team[_tactical_team]=value
 var pincer_flank_monitor = PincerFlankMonitorScript.new()
 var pincer_tactic_group_id:=-1
 var pincer_tactic_group_units:Array[Node2D]=[]
@@ -408,12 +505,53 @@ const WALL_CONNECTION_TOLERANCE:=12.0
 var wall_preview_has_start:=false
 var wall_preview_nodes:Array[Node2D]=[]
 var wall_preview_confirm_button:Button=null
-var wall_build_batch:Array[Node2D]=[]
-var wall_batch_workers:Array[Node2D]=[]
-var wall_batch_index:=0
-var wall_batch_stall_tracking:Dictionary={}
-var wall_batch_released_until:Dictionary={} # sim-time seconds (E1, phase 18)
-var wall_batch_wait_notified:=false
+# FIX 4: wall construction batches are per-team. The batch, its worker
+# roster, its index and all stall tracking are keyed by the OWNING team;
+# worker assignment only ever picks workers of the batch's own team (never
+# an opposing idle worker), and one team's wall command can never clear or
+# replace the other team's batch.
+var _wall_batch_by_team:Dictionary={}
+var wall_build_batch:Array[Node2D]:
+        get:
+                if not _wall_batch_by_team.has(_tactical_team):
+                        _wall_batch_by_team[_tactical_team]=_new_node2d_array()
+                return _wall_batch_by_team[_tactical_team]
+        set(value):
+                _wall_batch_by_team[_tactical_team]=value
+var _wall_batch_workers_by_team:Dictionary={}
+var wall_batch_workers:Array[Node2D]:
+        get:
+                if not _wall_batch_workers_by_team.has(_tactical_team):
+                        _wall_batch_workers_by_team[_tactical_team]=_new_node2d_array()
+                return _wall_batch_workers_by_team[_tactical_team]
+        set(value):
+                _wall_batch_workers_by_team[_tactical_team]=value
+var _wall_batch_index_by_team:Dictionary={}
+var wall_batch_index:int:
+        get:return int(_wall_batch_index_by_team.get(_tactical_team,0))
+        set(value):
+                _wall_batch_index_by_team[_tactical_team]=value
+var _wall_batch_stall_by_team:Dictionary={}
+var wall_batch_stall_tracking:Dictionary:
+        get:
+                if not _wall_batch_stall_by_team.has(_tactical_team):
+                        _wall_batch_stall_by_team[_tactical_team]={}
+                return _wall_batch_stall_by_team[_tactical_team]
+        set(value):
+                _wall_batch_stall_by_team[_tactical_team]=value
+var _wall_batch_released_by_team:Dictionary={}
+var wall_batch_released_until:Dictionary:
+        get:
+                if not _wall_batch_released_by_team.has(_tactical_team):
+                        _wall_batch_released_by_team[_tactical_team]={}
+                return _wall_batch_released_by_team[_tactical_team]
+        set(value):
+                _wall_batch_released_by_team[_tactical_team]=value
+var _wall_batch_wait_by_team:Dictionary={}
+var wall_batch_wait_notified:bool:
+        get:return bool(_wall_batch_wait_by_team.get(_tactical_team,false))
+        set(value):
+                _wall_batch_wait_by_team[_tactical_team]=value
 const WALL_BATCH_STALL_TIMEOUT:=4.0
 var wall_junction_overlays:Array[Node2D]=[]
 const WALL_JUNCTION_DISTANCE:=18.0
@@ -551,6 +689,7 @@ func set_team_controller(team:int,controller:String)->void:
 func set_local_player_team(team:int)->void:
         if team not in [0,1] or team==local_player_team:return
         local_player_team=team
+        _set_tactical_team(team)
         clear_selection()
         _update_tactic_own_teams()
         if fog!=null and fog.has_method("set_perspective"):
@@ -1446,6 +1585,12 @@ func touch_tap(pos:Vector2)->void:
                 assign_selected_workers_to_upgrade(upgrading_target);return
         var site=find_unfinished_building_at(pos)
         if site!=null and not selected.is_empty():
+                # FIX 6: on a client this tap routes through the Host as a
+                # validated assign_builders request (site + worker ownership
+                # checked server-side); the local loop below stays the
+                # offline/host path. Without the gate the client silently
+                # "reassigned" replicas the host never learned about.
+                if mp_client_command("assign_builders",{"site":int(site.get("net_id")) if is_instance_valid(site) else -1}):return
                 var assigned:=false
                 for worker in selected:
                         if is_instance_valid(worker) and worker.team==local_player_team:
@@ -1812,6 +1957,7 @@ func get_selected_volley_focus_units()->Array[Node2D]:
         return VolleyFocusFormationScript.collect_ranged_units(selected,local_player_team)
 
 func refresh_volley_focus_button()->void:
+        _set_tactical_team(local_player_team)
         if not is_instance_valid(volley_focus_button):return
         var ranged:=get_selected_volley_focus_units()
         volley_focus_button.visible=ranged.size()>=VOLLEY_FOCUS_MIN_UNITS or not pending_volley_focus.is_empty()
@@ -1868,7 +2014,12 @@ func issue_volley_focus(center:Vector2)->void:
                 center=explicit_target.position+direction*VOLLEY_FOCUS_RADIUS
                 targets.append(explicit_target)
         else:
-                targets=VolleyFocusFormationScript.collect_targets(units,enemy_buildings,0,center,VOLLEY_FOCUS_RADIUS)
+                # FIX 3: target collection is team-relative - the issuing
+                # team's perspective decides which units and WHICH BUILDING
+                # ROSTER are hostile. The old call hardcoded friendly team 0
+                # and the enemy_buildings roster, so a Team 1 volley could
+                # never find targets on its own.
+                targets=VolleyFocusFormationScript.collect_targets(units,team_buildings(volley_hostile),local_player_team,center,VOLLEY_FOCUS_RADIUS)
         if targets.is_empty():
                 volley_focus_target_mode=false
                 refresh_volley_focus_button()
@@ -1907,6 +2058,13 @@ func issue_volley_focus(center:Vector2)->void:
         help_label.text="Volley Focus: moving %d ranged units to firing positions outside the circle." % participants.size()
 
 func process_pending_volley_focus(delta:float)->void:
+        for team in [0,1]:
+                if (_pending_volley_focus_by_team.get(team,{})).is_empty():continue
+                _set_tactical_team(team)
+                _process_pending_volley_focus_for_team(delta)
+        _set_tactical_team(local_player_team)
+
+func _process_pending_volley_focus_for_team(delta:float)->void:
         if pending_volley_focus.is_empty() or volley_focus_target_mode:return
         var participants:Array=pending_volley_focus.get("participants",[])
         var assignments:Dictionary=pending_volley_focus.get("assignments",{})
@@ -2132,6 +2290,7 @@ func defend_zone_contains(pos:Vector2)->bool:
         return not active_defend_zone.is_empty() and defend_zone_rect().has_point(pos)
 
 func refresh_defend_zone_button()->void:
+        _set_tactical_team(local_player_team)
         if not is_instance_valid(defend_zone_button):return
         defend_zone_button.visible=not selected_combat_units().is_empty() or defend_zone_target_mode or not active_defend_zone.is_empty()
         if defend_zone_target_mode:defend_zone_button.text=I18NScript.t("defend_zone_tap")
@@ -2335,6 +2494,13 @@ func zone_command_settle_fired(state:Dictionary,delta:float,alive:Array,rect:Rec
         return false
 
 func process_active_defend_zone(delta:float)->void:
+        for team in [0,1]:
+                if (_active_defend_zone_by_team.get(team,{})).is_empty():continue
+                _set_tactical_team(team)
+                _process_active_defend_zone_for_team(delta)
+        _set_tactical_team(local_player_team)
+
+func _process_active_defend_zone_for_team(delta:float)->void:
         if active_defend_zone.is_empty():return
         var participants:Array=active_defend_zone.get("participants",[])
         var alive:Array=[]
@@ -2412,6 +2578,7 @@ func protect_zone_contains(pos:Vector2)->bool:
         return not active_protect_zone.is_empty() and protect_zone_rect().has_point(pos)
 
 func refresh_protect_building_button()->void:
+        _set_tactical_team(local_player_team)
         if not is_instance_valid(protect_building_button):return
         protect_building_button.visible=not selected_combat_units().is_empty() or protect_target_mode or not active_protect_zone.is_empty()
         if protect_target_mode:protect_building_button.text=I18NScript.t("protect_building_tap")
@@ -2443,6 +2610,12 @@ func try_issue_protect_building_at(pos:Vector2)->void:
         issue_protect_building(structure)
 
 func detach_unit_from_defend_zone(unit:Node2D)->void:
+        var saved_tactical:=_tactical_team
+        if is_instance_valid(unit):_set_tactical_team(int(unit.team))
+        _detach_unit_from_defend_zone_for_team(unit)
+        _set_tactical_team(saved_tactical)
+
+func _detach_unit_from_defend_zone_for_team(unit:Node2D)->void:
         # One zone command per unit: when Protect Building takes over a
         # defender, the defend roster must forget it (roster included, so a
         # later defend cancel can never wipe the new protect state).
@@ -2456,6 +2629,13 @@ func detach_unit_from_defend_zone(unit:Node2D)->void:
         if roster.has(unit):roster.erase(unit);active_defend_zone["roster"]=roster
 
 func detach_unit_from_protect_zone(unit:Node2D)->void:
+        if not is_instance_valid(unit):return
+        var saved_tactical:=_tactical_team
+        _set_tactical_team(int(unit.team))
+        _detach_unit_from_protect_zone_for_team(unit)
+        _set_tactical_team(saved_tactical)
+
+func _detach_unit_from_protect_zone_for_team(unit:Node2D)->void:
         if active_protect_zone.is_empty():return
         var participants:Array=active_protect_zone.get("participants",[])
         if not participants.has(unit):return
@@ -2534,6 +2714,13 @@ func cancel_protect_building(message:String="")->void:
         if message!="" and is_instance_valid(help_label):help_label.text=message
 
 func process_active_protect_zone(delta:float)->void:
+        for team in [0,1]:
+                if (_active_protect_zone_by_team.get(team,{})).is_empty():continue
+                _set_tactical_team(team)
+                _process_active_protect_zone_for_team(delta)
+        _set_tactical_team(local_player_team)
+
+func _process_active_protect_zone_for_team(delta:float)->void:
         if active_protect_zone.is_empty():return
         # The command lives and dies with the building: any destruction path
         # (combat damage, demolish, cancelled construction) frees or empties
@@ -2594,6 +2781,7 @@ func update_protect_zone_overlay()->void:
 # and the manual-order cancellation, exactly like the zone commands above.
 # ======================================================================
 func refresh_patrol_button()->void:
+        _set_tactical_team(local_player_team)
         if not is_instance_valid(patrol_button):return
         patrol_button.visible=not selected_combat_units().is_empty() or patrol_target_mode or not active_patrol.is_empty()
         if patrol_target_mode:patrol_button.text=I18NScript.t("patrol_tap_a") if not patrol_point_a_set else I18NScript.t("patrol_tap_b")
@@ -2712,6 +2900,15 @@ func assign_patrol_slots(alive:Array)->void:
         active_patrol["slot_count"]=alive.size()
 
 func detach_unit_from_patrol_route(unit:Node2D)->void:
+        # FIX 3: the detachment targets the DEAD UNIT'S team route, whichever
+        # context this runs under (unit death, manual order, takeover).
+        if not is_instance_valid(unit):return
+        var saved_tactical:=_tactical_team
+        _set_tactical_team(int(unit.team))
+        _detach_unit_from_patrol_route_for_team(unit)
+        _set_tactical_team(saved_tactical)
+
+func _detach_unit_from_patrol_route_for_team(unit:Node2D)->void:
         if active_patrol.is_empty():return
         var participants:Array=active_patrol.get("participants",[])
         if not participants.has(unit):return
@@ -2727,6 +2924,12 @@ func detach_unit_from_patrol_route(unit:Node2D)->void:
 # system marches aim exactly at the unit's current waypoint and stay silent.
 func notify_patrol_manual_order(unit:Node2D,order_point:Vector2)->void:
         if not is_instance_valid(unit):return
+        var saved_tactical:=_tactical_team
+        _set_tactical_team(int(unit.team))
+        _notify_patrol_manual_order_for_team(unit,order_point)
+        _set_tactical_team(saved_tactical)
+
+func _notify_patrol_manual_order_for_team(unit:Node2D,order_point:Vector2)->void:
         if active_patrol.is_empty():return
         var participants:Array=active_patrol.get("participants",[])
         if not participants.has(unit):return
@@ -2747,6 +2950,13 @@ func cancel_patrol_route(message:String="")->void:
         if message!="" and is_instance_valid(help_label):help_label.text=message
 
 func process_active_patrol_route(delta:float)->void:
+        for team in [0,1]:
+                if (_active_patrol_by_team.get(team,{})).is_empty():continue
+                _set_tactical_team(team)
+                _process_active_patrol_route_for_team(delta)
+        _set_tactical_team(local_player_team)
+
+func _process_active_patrol_route_for_team(delta:float)->void:
         if active_patrol.is_empty():return
         var participants:Array=active_patrol.get("participants",[])
         var alive:Array=[]
@@ -2804,6 +3014,7 @@ func process_active_patrol_route(delta:float)->void:
                 active_patrol["march_t"]=march_t
 
 func update_patrol_route_overlay()->void:
+        _set_tactical_team(local_player_team)
         if not is_instance_valid(patrol_route_overlay):return
         if not active_patrol.is_empty():
                 var route_a:Vector2=active_patrol.get("point_a",Vector2.ZERO)
@@ -2831,6 +3042,7 @@ func get_selected_shielded_advance_units()->Dictionary:
         return {"shields":shields,"ranged":ranged}
 
 func refresh_shielded_advance_button()->void:
+        _set_tactical_team(local_player_team)
         if not is_instance_valid(shielded_advance_button):return
         var composition:=get_selected_shielded_advance_units()
         var shields:Array=composition["shields"]
@@ -2859,6 +3071,7 @@ func get_selected_pincer_flank_composition()->Dictionary:
 
 
 func refresh_pincer_flank_button()->void:
+        _set_tactical_team(local_player_team)
         if is_instance_valid(pincer_flank_button):
                 var composition:=get_selected_pincer_flank_composition()
                 pincer_flank_button.visible=not composition.is_empty() or not active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty()
@@ -2960,6 +3173,14 @@ func issue_pincer_area_attack(center:Vector2)->void:
 
 
 func process_pincer_area_queue()->void:
+        for team in [0,1]:
+                var pending_state:Variant=_pending_pincer_flank_by_team.get(team,{})
+                if (pending_state if pending_state is Dictionary else {}).is_empty():continue
+                _set_tactical_team(team)
+                _process_pincer_area_queue_for_team()
+        _set_tactical_team(local_player_team)
+
+func _process_pincer_area_queue_for_team()->void:
         if pincer_area_targets.is_empty():return
         if active_pincer_flank.is_empty():
                 clear_pincer_attack_area()
@@ -3064,6 +3285,15 @@ func issue_pincer_formation_attack(enemy:Node2D)->bool:
 
 
 func process_pending_pincer_flank(delta:float)->void:
+        for team in [0,1]:
+                var pending_state:Variant=_pending_pincer_flank_by_team.get(team,{})
+                var active_state:Variant=_active_pincer_flank_by_team.get(team,{})
+                if (pending_state if pending_state is Dictionary else {}).is_empty() and (active_state if active_state is Dictionary else {}).is_empty():continue
+                _set_tactical_team(team)
+                _process_pending_pincer_flank_for_team(delta)
+        _set_tactical_team(local_player_team)
+
+func _process_pending_pincer_flank_for_team(delta:float)->void:
         if not pending_pincer_flank.is_empty():
                 pending_pincer_flank["elapsed"]=float(pending_pincer_flank.get("elapsed",0.0))+delta
                 var participants:Array=pending_pincer_flank.get("participants",[])
@@ -3833,8 +4063,18 @@ func get_tactical_attack_damage_multiplier(attacker:Node,target:Node)->float:
         # general_bonus (flank/rear, armor piercing, vs unarmored, vs cavalry)
         # applies through one central, team-aware query.
         multiplier*=general_leadership.attack_damage_multiplier(attacker,target)
-        if active_pincer_flank.is_empty():return multiplier
-        return multiplier*pincer_flank_monitor.get_attack_damage_multiplier(attacker,target)
+        # FIX 3: the closing pincer multiplier reads the ATTACKER'S team
+        # pincer state, not whichever team the current tactical context
+        # happens to point at.
+        var pincer_team:int=int(attacker.get("team")) if is_instance_valid(attacker) else 0
+        var saved_tactical:=_tactical_team
+        _set_tactical_team(pincer_team)
+        var pincer_empty:bool=active_pincer_flank.is_empty()
+        var pincer_result:float=multiplier
+        if not pincer_empty:
+                pincer_result=multiplier*pincer_flank_monitor.get_attack_damage_multiplier(attacker,target)
+        _set_tactical_team(saved_tactical)
+        return pincer_result
 
 func lancers_for(unit:Node)->Variant:
         return heavy_lancers if int(unit.get("team"))==0 else enemy_lancers
@@ -4007,6 +4247,13 @@ func issue_active_shielded_formation_move(target_pos:Vector2)->bool:
         return true
 
 func process_pending_shielded_advance(delta:float)->void:
+        for team in [0,1]:
+                if (_active_shielded_formation_by_team.get(team,{})).is_empty():continue
+                _set_tactical_team(team)
+                _process_pending_shielded_advance_for_team(delta)
+        _set_tactical_team(local_player_team)
+
+func _process_pending_shielded_advance_for_team(delta:float)->void:
         if pending_shielded_advance.is_empty():return
         pending_shielded_advance["elapsed"]=float(pending_shielded_advance.get("elapsed",0.0))+delta
         var shields:Array=pending_shielded_advance.get("shields",[])
@@ -5979,12 +6226,19 @@ func recruit_heavy_infantry() -> void:
         help_label.text="Heavy Infantry recruited!"
 
 func recruit_catapult() -> void:
+        # FIX 5: siege recruitment is routed through the Host like every other
+        # recruit op (mp_run_recruit_op already maps these unit ids); without
+        # this gate a client built a LOCAL-ONLY siege unit and spent its own
+        # replica stock while the host never saw the request.
+        if mp_client_command("recruit",{"unit":"catapult"}):return
         recruit_siege_unit(CATAPULT_DATA,200,100,150,"Catapult")
 
 func recruit_battering_ram() -> void:
+        if mp_client_command("recruit",{"unit":"battering_ram"}):return
         recruit_siege_unit(BATTERING_RAM_DATA,180,100,100,"Battering Ram")
 
 func recruit_siege_tower() -> void:
+        if mp_client_command("recruit",{"unit":"siege_tower"}):return
         recruit_siege_unit(SIEGE_TOWER_DATA,250,150,200,"Siege Tower")
 
 func recruit_siege_unit(data:Resource,wood_cost:int,gold_cost:int,stone_cost:int,unit_name:String,team:int=-1)->void:
@@ -6694,6 +6948,15 @@ func create_wall_construction_site(pos:Vector2,angle:float)->Node2D:
         return structure
 
 func notify_wall_batch_manual_order(unit:Node2D)->void:
+        # FIX 4: the manual order forgets the worker from ITS OWN team's batch,
+        # never from the other team's roster.
+        if not is_instance_valid(unit):return
+        var saved_tactical:=_tactical_team
+        _set_tactical_team(int(unit.team))
+        _notify_wall_batch_manual_order_for_team(unit)
+        _set_tactical_team(saved_tactical)
+
+func _notify_wall_batch_manual_order_for_team(unit:Node2D)->void:
         if not wall_build_batch.is_empty() and wall_batch_workers.has(unit):
                 wall_batch_workers.erase(unit)
 
@@ -6703,7 +6966,11 @@ func batch_assign_worker(worker:Node2D,site:Node2D)->void:
 
 func assign_wall_batch_worker()->void:
         if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size():return
-        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==local_player_team and w.soldier_data==null)
+        # FIX 4: worker eligibility is judged against the BATCH'S OWN team (the
+        # tactical context), never against the host player's local team - a
+        # remote team's wall must never pull idle workers from the other side.
+        var wall_team:=_tactical_team
+        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==wall_team and w.soldier_data==null)
         if not wall_batch_workers.is_empty():return
         var nearest:Node2D=null
         var best_distance:=INF
@@ -6731,6 +6998,12 @@ func assign_wall_batch_worker()->void:
 
 func release_stalled_wall_batch_worker(worker:Node2D)->void:
         if not is_instance_valid(worker):return
+        var saved_tactical:=_tactical_team
+        _set_tactical_team(int(worker.team))
+        _release_stalled_wall_batch_worker_for_team(worker)
+        _set_tactical_team(saved_tactical)
+
+func _release_stalled_wall_batch_worker_for_team(worker:Node2D)->void:
         if is_instance_valid(worker.build_target_site) and wall_build_batch.size()>0 and wall_batch_index<wall_build_batch.size() and worker.build_target_site==wall_build_batch[wall_batch_index]:
                 worker.build_target_site=null
                 worker.moving=false
@@ -6769,7 +7042,8 @@ func prune_wall_batch()->void:
         if active_removed:
                 wall_batch_stall_tracking.clear()
                 var next_site:Node2D=wall_build_batch[wall_batch_index]
-                wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==local_player_team and w.soldier_data==null)
+                var wall_team:=_tactical_team
+                wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==wall_team and w.soldier_data==null)
                 for worker in wall_batch_workers.duplicate():
                         batch_assign_worker(worker,next_site)
 
@@ -6779,7 +7053,7 @@ func monitor_wall_batch_stalled_workers(delta:float)->void:
                 return
         var current_site:Node2D=wall_build_batch[wall_batch_index]
         for worker in wall_batch_workers.duplicate():
-                if not is_instance_valid(worker) or worker.health<=0 or worker.team!=local_player_team or worker.soldier_data!=null:
+                if not is_instance_valid(worker) or worker.health<=0 or worker.team!=_tactical_team or worker.soldier_data!=null:
                         wall_batch_stall_tracking.erase(worker)
                         continue
                 if worker.build_target_site!=current_site or worker.path_pending or worker.position.distance_to(worker.destination)<=12.0:
@@ -6802,6 +7076,15 @@ func monitor_wall_batch_stalled_workers(delta:float)->void:
                         wall_batch_stall_tracking.erase(worker)
 
 func advance_wall_batch(site:Node2D)->void:
+        # FIX 4: the completion event advances the OWNING team's batch derived
+        # from the site itself, never a global index.
+        if not is_instance_valid(site):return
+        var saved_tactical:=_tactical_team
+        _set_tactical_team(int(site.team))
+        _advance_wall_batch_for_team(site)
+        _set_tactical_team(saved_tactical)
+
+func _advance_wall_batch_for_team(site:Node2D)->void:
         if wall_build_batch.is_empty() or wall_batch_index>=wall_build_batch.size() or site!=wall_build_batch[wall_batch_index]:return
         wall_batch_index+=1
         wall_batch_stall_tracking.clear()
@@ -6812,7 +7095,8 @@ func advance_wall_batch(site:Node2D)->void:
                 help_label.text="Wall batch construction completed"
                 return
         var next_site:Node2D=wall_build_batch[wall_batch_index]
-        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==local_player_team and w.soldier_data==null)
+        var wall_team:=_tactical_team
+        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==wall_team and w.soldier_data==null)
         for worker in wall_batch_workers.duplicate():
                 batch_assign_worker(worker,next_site)
         if wall_batch_workers.is_empty():
@@ -6964,7 +7248,8 @@ func cancel_selected_construction()->void:
                         wall_batch_workers.clear()
                 else:
                         var next_wall_site:Node2D=wall_build_batch[wall_batch_index]
-                        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==local_player_team and w.soldier_data==null)
+                        var cancel_wall_team:=_tactical_team
+                        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==cancel_wall_team and w.soldier_data==null)
                         for worker in wall_batch_workers.duplicate():
                                 batch_assign_worker(worker,next_wall_site)
                         if wall_batch_workers.is_empty():
@@ -7564,13 +7849,21 @@ func _process(delta:float) -> void:
                         launch_enemy_wave()
         if enemy_attack_active:
                 monitor_enemy_attack()
-        if not wall_build_batch.is_empty():
+        # FIX 3/4: wall batches are per-team - prune, stall monitoring and
+        # worker assignment run for EACH team's own batch under that team's
+        # tactical context, so one team's construction can never consume the
+        # other team's idle workers.
+        for team in [0,1]:
+                var stored_batch:Variant=_wall_batch_by_team.get(team,null)
+                if stored_batch==null or (stored_batch as Array).is_empty():continue
+                _set_tactical_team(team)
                 prune_wall_batch()
-        if not wall_build_batch.is_empty():
-                monitor_wall_batch_stalled_workers(delta)
-                wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==local_player_team and w.soldier_data==null)
-                if wall_batch_workers.is_empty():
-                        assign_wall_batch_worker()
+                if not wall_build_batch.is_empty():
+                        monitor_wall_batch_stalled_workers(delta)
+                        wall_batch_workers=wall_batch_workers.filter(func(w):return is_instance_valid(w) and w.health>0 and w.team==team and w.soldier_data==null)
+                        if wall_batch_workers.is_empty():
+                                assign_wall_batch_worker()
+        _set_tactical_team(local_player_team)
         units=units.filter(func(u): return is_instance_valid(u) and u.health>0)
         refresh_frame_caches()
         process_pathfinding_queue()
@@ -7706,10 +7999,51 @@ func open_lan_menu()->void:
         session.call("build_lan_menu",hud)
 
 # --- match start (host / client) ---
+# FIX 1: equal starting conditions for a symmetrical PvP match. The classic
+# PvE boot is deliberately asymmetric (Team 0: Town Center + 8 workers;
+# Team 1: Town Center + Barracks + Farm + 4 workers) and must stay untouched.
+# A LAN match instead mirrors Team 1's richer template onto Team 0 and tops
+# Team 1 up to the same worker count, so both players start with exactly the
+# same buildings, worker count, resources, population and caps.
+const PVP_START_WORKERS:=8
+const PVP_MIRROR_AXIS:=39
+var mp_pvp_start_applied:=false
+
+func mp_mirror_cell(cell:Vector2i)->Vector2i:
+        return Vector2i(PVP_MIRROR_AXIS-cell.x,PVP_MIRROR_AXIS-cell.y)
+
+func mp_equalize_pvp_start()->void:
+        if mp_pvp_start_applied:return
+        mp_pvp_start_applied=true
+        # 1) Mirror Team 1's non-TC starting buildings onto Team 0. Both teams
+        #    already own exactly one Town Center - nothing is duplicated.
+        for structure in enemy_buildings.duplicate():
+                if not is_instance_valid(structure) or structure.health<=0:continue
+                var kind:=str(structure.building_type)
+                if kind=="Town Center":continue
+                if kind in ["Barracks","Farm"]:
+                        var twin:Node2D=create_team_building(kind,grid_to_screen(mp_mirror_cell(world_to_grid(structure.position))),0,true)
+                        buildings.append(twin)
+        # 2) Top Team 1 up to the same worker count at cells mirrored from
+        #    Team 0's worker rows (population follows the spawn).
+        var team1_workers:=0
+        for unit in units:
+                if is_instance_valid(unit) and unit.team==1 and unit.soldier_data==null:team1_workers+=1
+        for i in range(team1_workers,PVP_START_WORKERS):
+                var worker:Node2D=UnitScene.instantiate()
+                add_child(worker)
+                worker.set_team(1)
+                worker.position=grid_to_screen(mp_mirror_cell(Vector2i(12+i%4,12+i/4)))
+                units.append(worker)
+                team_add_population(1,1)
+        decision_log.append({"t":0.0,"type":"pvp_start","workers":PVP_START_WORKERS,"layout":"mirrored"})
+        refresh_blocked_cell_cache()
+
 func mp_host_start_match()->void:
         if is_instance_valid(start_menu_panel):start_menu_panel.queue_free();start_menu_panel=null
         apply_match_seed(mp.call("match_seed_value"))
         daynight_enabled=mp.call("match_daynight_value")
+        mp_equalize_pvp_start()
         game_paused=false
         get_tree().paused=false
         if is_instance_valid(pause_toggle_button):pause_toggle_button.text=I18NScript.t("pause")
@@ -7736,6 +8070,17 @@ func mp_client_step(delta:float)->void:
         if mp_client_economy_clock<=0.0:
                 mp_client_economy_clock=0.5
                 update_status()
+        # FIX 9: presentation systems the old early-return skipped. Day/night
+        # (tint + client fog vision multiplier), the power bar and alerts are
+        # HUD/presentation only - they mutate nothing the host owns, but
+        # without them the client screen froze at daylight while the host
+        # played through the night.
+        process_daynight(delta)
+        power_bar_clock-=delta
+        if power_bar_clock<=0.0:
+                power_bar_clock=0.5
+                update_power_bar()
+        alert_center.process(sim_time)
         if placing_building and is_instance_valid(building_ghost):update_building_ghost()
         var motion:=Vector2.ZERO
         if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): motion.x+=1
@@ -7781,6 +8126,9 @@ func mp_execute_remote_command(sender_peer:int,cmd:Dictionary)->void:
         var pos:Vector2=pos_value if pos_value is Vector2 else Vector2.ZERO
         var text_before:="" if not is_instance_valid(help_label) else help_label.text
         var ok:=false
+        # FIX 9: accepted area commands carry an overlay echo back to the
+        # issuing client (pure presentation - see mp_apply_tactical_echo).
+        var tactical_echo:Dictionary={}
         match op:
                 "order":
                         ok=mp_begin_command_context(team,ids)
@@ -7801,13 +8149,17 @@ func mp_execute_remote_command(sender_peer:int,cmd:Dictionary)->void:
                         if ok:
                                 var a_value:Variant=params.get("a",Vector2.ZERO)
                                 var b_value:Variant=params.get("b",Vector2.ZERO)
-                                issue_patrol_route(a_value if a_value is Vector2 else Vector2.ZERO,b_value if b_value is Vector2 else Vector2.ZERO)
+                                var patrol_a:Vector2=a_value if a_value is Vector2 else Vector2.ZERO
+                                var patrol_b:Vector2=b_value if b_value is Vector2 else Vector2.ZERO
+                                issue_patrol_route(patrol_a,patrol_b)
                                 mp_end_command_context()
+                                tactical_echo={"kind":"patrol","a":patrol_a,"b":patrol_b}
                 "defend":
                         ok=mp_begin_command_context(team,ids)
                         if ok:
                                 issue_defend_zone(pos)
                                 mp_end_command_context()
+                                tactical_echo={"kind":"defend","pos":pos}
                 "protect":
                         var structure:=mp_resolve_building_by_id(mp_int_param(params,"building",-1))
                         if structure!=null and structure.team==team:
@@ -7815,11 +8167,13 @@ func mp_execute_remote_command(sender_peer:int,cmd:Dictionary)->void:
                                 if ok:
                                         issue_protect_building(structure)
                                         mp_end_command_context()
+                                        tactical_echo={"kind":"protect","pos":structure.position,"half":protect_building_half_extent(structure)}
                 "volley":
                         ok=mp_begin_command_context(team,ids)
                         if ok:
                                 issue_volley_focus(pos)
                                 mp_end_command_context()
+                                tactical_echo={"kind":"volley","pos":pos,"radius":VOLLEY_FOCUS_RADIUS}
                 "hold":
                         ok=mp_begin_command_context(team,ids)
                         if ok:
@@ -7920,15 +8274,33 @@ func mp_execute_remote_command(sender_peer:int,cmd:Dictionary)->void:
                                 ok=true
                                 assign_worker_to_resource_production(worker,str(params.get("resource","food")))
                 "assign_builders":
+                        # FIX 6: the request validates BOTH sides. The construction
+                        # / upgrade target must belong to the sender's registry
+                        # team, must still be a live unfinished site or an active
+                        # upgrade, and every builder must be the sender's own
+                        # eligible worker. Invalid requests change no state and
+                        # consume no resources.
                         var site:=mp_resolve_building_by_id(mp_int_param(params,"site",-1))
-                        if site!=null:
-                                ok=true
-                                for id_variant in ids:
-                                        var builder:=mp_resolve_unit_by_id(int(id_variant))
-                                        if builder!=null and builder.team==team:builder.call("build_target",site)
+                        if site!=null and site.team==team and is_instance_valid(site) and site.health>0:
+                                var upgrading_site:bool=bool(site.is_upgrading)
+                                var open_site:bool=not bool(site.is_complete) and construction_sites.has(site)
+                                if upgrading_site or open_site:
+                                        var any_builder:=false
+                                        for id_variant in ids:
+                                                var builder:=mp_resolve_unit_by_id(int(id_variant))
+                                                if builder==null or not is_instance_valid(builder) or builder.team!=team:continue
+                                                if builder.soldier_data!=null or builder.health<=0:continue
+                                                if upgrading_site:
+                                                        if builder.upgrade_target(site):any_builder=true
+                                                elif open_site:
+                                                        builder.build_target(site)
+                                                        any_builder=true
+                                        ok=any_builder
                 _:
                         ok=false
         var text_after:="" if not is_instance_valid(help_label) else help_label.text
+        if ok and not tactical_echo.is_empty():
+                mp.call("send_tactical_echo",tactical_echo)
         if not ok:
                 mp.call("send_help_feedback",sender_peer,"Command rejected: the request failed validation.")
         elif text_after!="" and text_after!=text_before:
@@ -7943,6 +8315,10 @@ func mp_begin_command_context(team:int,unit_ids:Array,building:Node2D=null)->boo
         mp_saved_selected=selected.duplicate()
         mp_saved_selected_building=selected_building
         local_player_team=team
+        # FIX 3: the remote command runs under the sender's registry team, so
+        # every tactical state write inside this scope lands in that team's
+        # per-team storage and can never overwrite the host player's state.
+        _set_tactical_team(team)
         selected.clear()
         for unit in validated:selected.append(unit)
         if building!=null:selected_building=building
@@ -7950,6 +8326,7 @@ func mp_begin_command_context(team:int,unit_ids:Array,building:Node2D=null)->boo
 
 func mp_end_command_context()->void:
         local_player_team=mp_saved_local_team
+        _set_tactical_team(local_player_team)
         selected.clear()
         for unit in mp_saved_selected:selected.append(unit)
         selected_building=mp_saved_selected_building
@@ -8002,6 +8379,17 @@ func mp_run_place_op(team:int,params:Dictionary,pos:Vector2)->bool:
         return ok
 
 func mp_run_wall_op(team:int,params:Dictionary)->bool:
+        # FIX 3/4: the remote wall op is NOT wrapped in a command context (it
+        # runs without swapping selection), so it establishes its own tactical
+        # context: preview validation, batch creation and worker assignment
+        # all execute as the requesting team and are restored afterwards.
+        var saved_tactical:=_tactical_team
+        _set_tactical_team(team)
+        var ok:=_mp_run_wall_op_for_team(team,params)
+        _set_tactical_team(saved_tactical)
+        return ok
+
+func _mp_run_wall_op_for_team(team:int,params:Dictionary)->bool:
         var start_value:Variant=params.get("start",Vector2.ZERO)
         var end_value:Variant=params.get("end",Vector2.ZERO)
         var start:Vector2=start_value if start_value is Vector2 else Vector2.ZERO
@@ -8074,6 +8462,7 @@ func mp_apply_event(event:Dictionary)->void:
                 "spawn_r":mp_spawn_resource_replica(event)
                 "despawn":mp_despawn_replica(mp_int_param(event,"id",-1))
                 "eco":mp_apply_economy_event(event)
+                "tact":mp_apply_tactical_echo(event)
                 "help":
                         if is_instance_valid(help_label):help_label.text=str(event.get("msg",""))
                 "end":end_match(mp_invert_result(str(event.get("host_result",""))))
@@ -8088,7 +8477,12 @@ func mp_apply_state(payload:Dictionary)->void:
                 if row.size()<4:continue
                 var unit:Node=mp_net_nodes.get(int(row[0]))
                 if unit!=null and is_instance_valid(unit) and unit.has_method("net_apply_state"):
-                        unit.call("net_apply_state",Vector2(float(row[1]),float(row[2])),int(row[3]))
+                        # FIX 7: snapshots carry the authoritative presentation
+                        # flags (shelter/shield wall/hold) after the position.
+                        if row.size()>=5:
+                                unit.call("net_apply_state",Vector2(float(row[1]),float(row[2])),int(row[3]),int(row[4]))
+                        else:
+                                unit.call("net_apply_state",Vector2(float(row[1]),float(row[2])),int(row[3]))
         for row_variant in payload.get("b",[]):
                 var row:Array=row_variant if row_variant is Array else []
                 if row.size()<5:continue
@@ -8098,6 +8492,18 @@ func mp_apply_state(payload:Dictionary)->void:
                         structure.set("is_complete",int(row[2])==1)
                         structure.set("building_upgrade_level",int(row[3]))
                         structure.set("is_upgrading",int(row[4])==1)
+                        # FIX 7: extended columns - both progress bars, TC level,
+                        # gate open state and keep fortification stay identical
+                        # on both devices.
+                        if row.size()>=10:
+                                structure.set("construction_progress",float(int(row[5])))
+                                structure.set("upgrade_progress",float(int(row[6])))
+                                var tc_level:=int(row[7])
+                                if int(structure.get("town_center_level"))!=tc_level and structure.has_method("net_apply_town_center_level"):
+                                        structure.call("net_apply_town_center_level",tc_level)
+                                structure.set("gate_is_open",int(row[8])==1)
+                                structure.set("keep_fortified",int(row[9])==1)
+                                if structure.has_method("update_gate_visual"):structure.call("update_gate_visual")
                         if structure.has_method("update_health_bar"):structure.call("update_health_bar")
                         if structure.has_method("update_construction_display"):structure.call("update_construction_display")
                         if structure.has_method("update_upgrade_display"):structure.call("update_upgrade_display")
@@ -8125,6 +8531,35 @@ func mp_apply_economy_event(event:Dictionary)->void:
         enemy_population_cap=mp_int_param(event,"cap",enemy_population_cap)
         enemy_storage_capacity=mp_int_param(event,"store",enemy_storage_capacity)
         update_status()
+
+# FIX 9: the host accepted the client's area command and echoes the overlay
+# parameters back. This is PURE PRESENTATION - the client draws the same
+# overlay the host HUD shows but holds NO local tactical state, so it can
+# never simulate or alter the authoritative command.
+func mp_apply_tactical_echo(event:Dictionary)->void:
+        if not mp_client_world:return
+        var kind:=str(event.get("kind",""))
+        var pos_value:Variant=event.get("pos",Vector2.ZERO)
+        var pos:Vector2=pos_value if pos_value is Vector2 else Vector2.ZERO
+        match kind:
+                "patrol":
+                        if not is_instance_valid(patrol_route_overlay):return
+                        var a_value:Variant=event.get("a",Vector2.ZERO)
+                        var b_value:Variant=event.get("b",Vector2.ZERO)
+                        var a:Vector2=a_value if a_value is Vector2 else Vector2.ZERO
+                        var b:Vector2=b_value if b_value is Vector2 else Vector2.ZERO
+                        patrol_route_overlay.call("show_route",a,b,
+                                        UnitScript.patrol_arc_polyline(a,b,0),
+                                        UnitScript.patrol_arc_polyline(a,b,1))
+                "defend":
+                        if is_instance_valid(defend_zone_overlay):
+                                defend_zone_overlay.call("show_square",pos,DEFEND_ZONE_HALF)
+                "protect":
+                        if is_instance_valid(protect_zone_overlay):
+                                protect_zone_overlay.call("show_square",pos,float(event.get("half",0.0)))
+                "volley":
+                        if is_instance_valid(volley_focus_overlay):
+                                volley_focus_overlay.call("show_area",pos,float(event.get("radius",VOLLEY_FOCUS_RADIUS)))
 
 func mp_spawn_unit_replica(event:Dictionary)->void:
         var id:=mp_int_param(event,"id",-1)
@@ -8155,8 +8590,31 @@ func mp_spawn_building_replica(event:Dictionary)->void:
         structure.set("net_id",id)
         structure.health=mp_int_param(event,"hp",structure.max_health)
         structure.building_upgrade_level=mp_int_param(event,"level",1)
+        # FIX 7: apply the FULL spawn descriptor (static + initial dynamic
+        # properties) so the replica starts identical to the host building:
+        # TC level visuals, gate type/state, keep fortification, bridge mode,
+        # wall attachment weapon and both progress bars.
+        structure.set("construction_progress",float(event.get("cprogress",0.0)))
+        structure.set("upgrade_progress",float(event.get("uprogress",0.0)))
+        var tc_level:=mp_int_param(event,"tc_level",1)
+        if tc_level!=int(structure.get("town_center_level")) and structure.has_method("net_apply_town_center_level"):
+                structure.call("net_apply_town_center_level",tc_level)
+        var is_gate:bool=bool(event.get("is_gate",false))
+        if is_gate and not bool(structure.get("is_gate")):
+                structure.set("is_gate",true)
+                structure.set("gate_mode",str(event.get("gate_mode","automatic")))
+        structure.set("gate_is_open",bool(event.get("gate_open",false)))
+        structure.set("keep_fortified",bool(event.get("fortified",false)))
+        if structure.get("bridge_extended")!=null and str(structure.building_type)=="Bridge":
+                structure.call("set_bridge_extended",bool(event.get("bridge_extended",true)))
+        var attachment:=str(event.get("attachment",""))
+        if attachment!="" and str(structure.get("wall_attachment"))=="":
+                structure.call("set_wall_attachment",attachment)
+        if structure.has_method("update_gate_visual"):structure.call("update_gate_visual")
         team_buildings(team).append(structure)
         if structure.has_method("update_health_bar"):structure.call("update_health_bar")
+        if structure.has_method("update_construction_display"):structure.call("update_construction_display")
+        if structure.has_method("update_upgrade_display"):structure.call("update_upgrade_display")
         mp_net_nodes[id]=structure
 
 func mp_spawn_landmark_replica(event:Dictionary)->void:
@@ -10194,6 +10652,14 @@ func build_tech_panel()->void:
 
 # --- A4/D5: save, load, replay ---
 func ui_save_game()->void:
+        # FIX 9: Save/Load is not synchronized across a LAN session. A client
+        # loading a different world (or the host replacing its authoritative
+        # state) would instantly desynchronize the two devices, so the action
+        # is refused with clear feedback while any session is running. The
+        # offline flow is untouched.
+        if mp!=null:
+                help_label.text="Save/Load is unavailable during a LAN match"
+                return
         if save_system.write_save(self):
                 help_label.text=I18NScript.t("msg_saved")
                 play_audio("click")
@@ -10201,6 +10667,9 @@ func ui_save_game()->void:
                 help_label.text=I18NScript.t("msg_no_save")
 
 func ui_load_game()->void:
+        if mp!=null:
+                help_label.text="Save/Load is unavailable during a LAN match"
+                return
         var data:Dictionary=save_system.read_save()
         if data.is_empty():
                 help_label.text=I18NScript.t("msg_no_save")

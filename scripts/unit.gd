@@ -154,7 +154,12 @@ func _ready()->void:
         # the whole simulation with snapshot interpolation. The flag is final
         # before any unit spawns (the session attaches during game._ready).
         net_game=get_parent()
-        net_client_world=net_game!=null and bool(net_game.get("mp_client_world"))
+        # Compare the flag directly instead of bool()-constructing it: a unit
+        # parented outside a game (a bare test harness parent) makes get()
+        # return null, and bool(null) used to abort the whole _ready - leaving
+        # modifier_manager and every visual child uncreated (the blacksmith
+        # integration suite hung on exactly that).
+        net_client_world=net_game!=null and net_game.get("mp_client_world")==true
         spawn_index=spawn_counter
         spawn_counter+=1
         destination=position
@@ -772,7 +777,9 @@ func return_from_auto_engagement()->void:
 
 func auto_acquire_enemy()->void:
         var parent=get_parent()
-        if parent==null:return
+        # Same robustness guard building.gd's _process uses: a unit parented
+        # outside a game (test harnesses) has no units roster to scan.
+        if parent==null or parent.get("units")==null:return
         # Patrol Command owns acquisition for its units: the route step below
         # engages only what enters the small engagement circle, and the
         # standard detection/chase behavior must never override the patrol.
@@ -1184,7 +1191,13 @@ func patrol_step(parent:Node,delta:float)->void:
         # first, so an engagement never restarts or reshuffles the route.
         var march:Dictionary={}
         if parent!=null:
-                var state:Variant=parent.get("active_patrol")
+                # FIX 3: read THIS unit's team route progress, not whichever
+                # team's state the game's frame context currently exposes.
+                var state:Variant=null
+                if parent.has_method("patrol_state_for_unit"):
+                        state=parent.call("patrol_state_for_unit",int(team))
+                elif parent.get("active_patrol")!=null:
+                        state=parent.get("active_patrol")
                 if state!=null and typeof(state)==TYPE_DICTIONARY:
                         march=state
         var slot:=Vector2.ZERO
@@ -1237,7 +1250,13 @@ func patrol_enforce()->void:
                 position=patrol_anchor+offset.normalized()*(PATROL_ENGAGE_RADIUS-3.0)
 
 func take_damage(amount:int, damage_type:String="melee")->void:
-        if sheltered or health<=0:return
+        # FIX 2: a client replica NEVER applies damage, dies or fires death
+        # notifications locally. The host is the only damage authority; the
+        # replica's health arrives through authoritative snapshots (net_apply_state)
+        # and its despawn arrives through the reliable despawn event. Without this
+        # guard a local kill could free the replica while the host still considers
+        # the authoritative unit alive.
+        if net_client_world or sheltered or health<=0:return
         if is_instance_valid(field_heal_target) and field_heal_target.field_healer==self:field_heal_target.field_healer=null
         if is_instance_valid(field_healer) and field_healer.field_heal_target==self:field_healer.field_heal_target=null
         var damage_reduction:=0.0
@@ -1324,7 +1343,14 @@ func update_terrain_effect(delta:float)->void:
                 var effect:Dictionary=parent.get_terrain_effect(position,team) if parent.has_trenches() else {"slow":1.0,"harm":false}
                 terrain_speed_multiplier=float(effect["slow"])
                 terrain_harmed=bool(effect["harm"])
-        if terrain_harmed and not sheltered and health>0:
+        # FIX 2: terrain effects stay VISUAL-ONLY on a client replica. The slow
+        # factor and harm flag above still update (so any presentation keeps its
+        # terrain feedback), but the damage application is host-authoritative:
+        # the replica must not self-injure or self-kill, the resulting health
+        # arrives through snapshots instead.
+        if net_client_world:
+                terrain_damage_accumulator=0.0
+        elif terrain_harmed and not sheltered and health>0:
                 terrain_damage_accumulator+=parent.TRENCH_DAMAGE_PER_SECOND*delta
                 if terrain_damage_accumulator>=1.0:
                         var whole:=int(terrain_damage_accumulator)
@@ -1361,12 +1387,28 @@ func net_apply_spawn(data:Dictionary)->void:
         net_has_target=false
         health=int(data.get("hp",max_health))
         update_health_bar()
+        net_apply_flags(int(data.get("flags",0)))
+
+# FIX 7: authoritative presentation flags (bit 0 sheltered, bit 1 shelter
+# pending, bit 2 shield wall, bit 3 hold position). A sheltered replica is
+# hidden exactly like the host-side unit; shield-wall replicas render their
+# wall visual, so neither device can show a contradictory state.
+func net_apply_flags(flags:int)->void:
+        sheltered=(flags&1)!=0
+        shelter_pending=(flags&2)!=0
+        shield_wall_active=(flags&4)!=0
+        hold_position=(flags&8)!=0
+        visible=not sheltered
+        if shield_wall_active and has_method("update_shield_visual"):
+                update_shield_visual()
 
 # Per-snapshot authoritative state (position interpolation target + health).
-func net_apply_state(snapshot_pos:Vector2,hp:int)->void:
+func net_apply_state(snapshot_pos:Vector2,hp:int,flags:int=-1)->void:
         if hp!=health:
                 health=hp
                 update_health_bar()
+        if flags>=0:
+                net_apply_flags(flags)
         net_target_pos=snapshot_pos
         net_has_target=true
 

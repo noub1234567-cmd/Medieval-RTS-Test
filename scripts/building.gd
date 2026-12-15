@@ -133,9 +133,11 @@ func get_effective_cooldown(base_cooldown:float)->float:
 
 func _ready()->void:
         # Multiplayer: cache the client-world flag once (final before any
-        # building spawns - the session attaches during game._ready).
+        # building spawns - the session attaches during game._ready). Direct
+        # comparison instead of bool() construction: a non-game parent makes
+        # get() return null and bool(null) aborts the whole _ready.
         var parent_game:Node=get_parent()
-        net_client_world=parent_game!=null and bool(parent_game.get("mp_client_world"))
+        net_client_world=parent_game!=null and parent_game.get("mp_client_world")==true
         if TOWER_STATS.has(building_type):
                 attack_range=float(TOWER_STATS[building_type]["range"])
                 attack_damage=int(TOWER_STATS[building_type]["damage"])
@@ -310,6 +312,18 @@ func unregister_upgrade_worker(worker:Node2D)->void:
 func update_upgrade_display()->void:
         if is_instance_valid(upgrade_label) and is_upgrading:
                 upgrade_label.text="Upgrading %d%% | Workers %d/8 (%d working)" % [int(upgrade_progress),get_upgrade_worker_count(),get_upgrade_active_worker_count()]
+
+# FIX 7: apply a replicated Town Center level on a client replica. The host
+# runs the real upgrade flow (add_upgrade_work); the replica only mirrors
+# the resulting level and its permanent visual state.
+func net_apply_town_center_level(level:int)->void:
+        if building_type!="Town Center":return
+        town_center_level=level
+        if level>=2:
+                var shape:=get_node_or_null("Polygon2D") as Polygon2D
+                if shape is Polygon2D:shape.color=Color(0.15,0.45,1.0,1.0)
+                var original_label:=get_node_or_null("TownCenterNameLabel")
+                if original_label is Label:original_label.visible=false
 
 func add_upgrade_work(amount:float)->void:
         if not is_upgrading:return
@@ -821,7 +835,11 @@ func process_keep_stone_attack(delta:float,parent:Node)->void:
 
 
 func take_damage(amount:int)->void:
-        if health<=0 or death_notified:return
+        # FIX 2: client replicas never apply damage or destruction locally.
+        # The host replicates authoritative health through snapshots and
+        # destruction through the despawn event; a local kill here would free
+        # the replica while the host still considers the building alive.
+        if net_client_world or health<=0 or death_notified:return
         var applied_damage:=int(round(float(amount)*0.75)) if building_type=="Keep" and keep_fortified else amount
         health=max(0,health-applied_damage)
         update_health_bar()
