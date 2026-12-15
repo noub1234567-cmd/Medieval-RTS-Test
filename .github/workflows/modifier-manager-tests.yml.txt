@@ -102,6 +102,8 @@ jobs:
         run: godot --headless --path . --script tests/test_fighting_retreat.gd
       - name: Run test_fog
         run: godot --headless --path . --script tests/test_fog.gd
+      - name: Run test_fog_performance
+        run: godot --headless --path . --script tests/test_fog_performance.gd
       - name: Run test_formation_layouts
         run: godot --headless --path . --script tests/test_formation_layouts.gd
       - name: Run test_general_foundation
