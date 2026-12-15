@@ -10,6 +10,19 @@ extends Node2D
 # queries - it never recomputes or destroys the other team's data. The future
 # multiplayer authority can therefore serve each client exactly its own team's
 # visibility information.
+#
+# Performance (fog lag fix): update_fog() runs on the main thread every
+# UPDATE_INTERVAL seconds, so the hot paths avoid per-cell allocations:
+# - reveal() visits only the diamond-parity cells inside the vision radius
+#   (the same set the old bounding-box scan produced) with hoisted scalars and
+#   no temporary Vector2/Vector2i per cell;
+# - the "snapshot before the pass" comparison goes through state.duplicate()
+#   again (packed arrays alias their buffer on plain assignment in Godot 4.3,
+#   so the previous reference-comparison variant never saw any change and the
+#   world mesh froze after its first build);
+# - rebuild_mesh() reuses one static vertex/index buffer for the whole grid and
+#   only refills per-cell colors, keeping currently-visible cells as fully
+#   transparent quads (rendered result identical to skipping them).
 
 const HIDDEN:=0
 const EXPLORED:=1
@@ -17,6 +30,7 @@ const VISIBLE:=2
 const UPDATE_INTERVAL:=0.3
 const HIDDEN_COLOR:=Color(0.03,0.03,0.05,0.96)
 const EXPLORED_COLOR:=Color(0.03,0.03,0.05,0.5)
+const TRANSPARENT_COLOR:=Color(0,0,0,0)
 const UNIT_MIN_VISION:=200.0
 const WORKER_VISION:=170.0
 const SCOUT_VISION:=440.0
@@ -32,9 +46,9 @@ var enabled:=true
 # keeps the classic PvE view byte-identical.
 var perspective_team:int=0
 var grid:Vector2i=Vector2i(40,40)
-# Independent per-team fog pairs (PvP prep). Packed arrays are value types,
-# so writes go through the explicit team-dispatch helpers below to mutate the
-# members in place.
+# Independent per-team fog pairs (PvP prep). Index writes mutate the members
+# in place; reveal() selects the pair once per team and writes through that
+# alias (packed-array element writes are shared-buffer writes in Godot 4.3).
 var state0:PackedByteArray=PackedByteArray()
 var state1:PackedByteArray=PackedByteArray()
 var explored0:PackedByteArray=PackedByteArray()
@@ -51,6 +65,11 @@ var explored:PackedByteArray:
 # day/night cycle; 1.0 means full daylight and every test default stays intact.
 var vision_multiplier:=1.0
 var mesh:ArrayMesh=null
+# Static geometry shared by every mesh rebuild: cell diamonds never move, so
+# only the per-cell colors change between passes. Visible cells stay in the
+# buffers as fully transparent quads.
+var base_vertices:PackedVector2Array=PackedVector2Array()
+var base_indices:PackedInt32Array=PackedInt32Array()
 var timer:=0.0
 var dirty:=true
 var half_w:=32.0
@@ -65,6 +84,8 @@ func setup(game_node:Node,grid_size:Vector2i,tile_w:float,tile_h:float)->void:
         state1.resize(grid.x*grid.y)
         explored0.resize(grid.x*grid.y)
         explored1.resize(grid.x*grid.y)
+        base_vertices=PackedVector2Array()
+        base_indices=PackedInt32Array()
         z_index=45
         update_fog()
 
@@ -115,20 +136,35 @@ func reveal(center:Vector2,radius:float,seen:Dictionary,team:int)->void:
         var max_u:=int(ceil(radius/half_w))
         var max_v:=int(ceil(radius/half_h))
         var radius_squared:=radius*radius
+        # Hot loop: hoisted per-team arrays and scalars, diamond-parity
+        # stepping (only (u+v) even cells exist, so odd columns are never
+        # visited instead of being skipped) and scalar distance math with the
+        # exact same operation order as the old Vector2.length_squared(). The
+        # visited cell set and the written values are identical to the
+        # previous bounding-box scan.
+        var state_arr:=state0 if team==0 else state1
+        var explored_arr:=explored0 if team==0 else explored1
+        var origin_x:=origin.x
+        var origin_y:=origin.y
+        var grid_x:=grid.x
+        var grid_y:=grid.y
+        var hw:=half_w
+        var hh:=half_h
+        var r2:=radius_squared
         for u in range(-max_u,max_u+1):
-                for v in range(-max_v,max_v+1):
-                        if (u+v)%2!=0:continue
-                        var offset:=Vector2(float(u)*half_w,float(v)*half_h)
-                        if offset.length_squared()>radius_squared:continue
-                        var cell:=Vector2i(origin.x+(u+v)/2,origin.y+(v-u)/2)
-                        if not in_grid(cell):continue
-                        var index:=cell_index(cell)
-                        if team==0:
-                                state0[index]=VISIBLE
-                                explored0[index]=1
-                        else:
-                                state1[index]=VISIBLE
-                                explored1[index]=1
+                var du:=float(u)*hw
+                var du2:=du*du
+                var v_start:=-max_v
+                if (u+v_start)%2!=0:v_start+=1
+                for v in range(v_start,max_v+1,2):
+                        var dv:=float(v)*hh
+                        if du2+dv*dv>r2:continue
+                        var cx:=origin_x+(u+v)/2
+                        var cy:=origin_y+(v-u)/2
+                        if cx<0 or cy<0 or cx>=grid_x or cy>=grid_y:continue
+                        var index:=cy*grid_x+cx
+                        state_arr[index]=VISIBLE
+                        explored_arr[index]=1
 
 func update_fog()->void:
         if game==null:return
@@ -139,9 +175,10 @@ func update_fog()->void:
                 queue_redraw()
                 apply_enemy_visibility()
                 return
-        # Snapshot the ACTIVE pair before the pass so the mesh only rebuilds when
-        # this perspective's state actually changed (classic behavior preserved).
-        var previous:PackedByteArray=state
+        # Snapshot the ACTIVE pair BEFORE the pass. packed arrays alias their
+        # buffer on plain assignment, so the snapshot must be a real copy for
+        # the comparison below to notice any change (frozen-mesh regression).
+        var previous:=state.duplicate()
         # Both teams' visibility is computed from their OWN units and buildings.
         for team in [0,1]:
                 if team==0:
@@ -165,31 +202,60 @@ func apply_enemy_visibility()->void:
                 # Traps manage their own camouflage visibility.
                 if is_instance_valid(structure) and not structure.is_trap():structure.visible=is_explored_at(structure.position)
 
-func rebuild_mesh()->void:
-        var vertices:=PackedVector2Array()
-        var colors:=PackedColorArray()
-        var indices:=PackedInt32Array()
+func build_base_geometry()->void:
+        # One-time static buffers: every cell contributes its (slightly
+        # oversized) diamond quad so neighbouring diamonds overlap without
+        # seams, plus two triangles. Vertex positions never change.
+        var count:=grid.x*grid.y
+        base_vertices=PackedVector2Array()
+        base_indices=PackedInt32Array()
+        base_vertices.resize(count*4)
+        base_indices.resize(count*6)
+        var vi:=0
+        var ii:=0
         for y in grid.y:
                 for x in grid.x:
-                        var value:=state[y*grid.x+x]
-                        if value==VISIBLE:continue
                         var center:=Vector2(float(x-y)*half_w,float(x+y)*half_h)
-                        var color:=HIDDEN_COLOR if value==HIDDEN else EXPLORED_COLOR
-                        var base:=vertices.size()
-                        # Slightly oversized so neighbouring diamonds overlap without seams.
-                        vertices.append(center+Vector2(0,-half_h-1.0))
-                        vertices.append(center+Vector2(half_w+1.0,0))
-                        vertices.append(center+Vector2(0,half_h+1.0))
-                        vertices.append(center+Vector2(-half_w-1.0,0))
-                        for i in 4:colors.append(color)
-                        indices.append_array(PackedInt32Array([base,base+1,base+2,base,base+2,base+3]))
+                        base_vertices[vi]=center+Vector2(0,-half_h-1.0)
+                        base_vertices[vi+1]=center+Vector2(half_w+1.0,0)
+                        base_vertices[vi+2]=center+Vector2(0,half_h+1.0)
+                        base_vertices[vi+3]=center+Vector2(-half_w-1.0,0)
+                        base_indices[ii]=vi
+                        base_indices[ii+1]=vi+1
+                        base_indices[ii+2]=vi+2
+                        base_indices[ii+3]=vi
+                        base_indices[ii+4]=vi+2
+                        base_indices[ii+5]=vi+3
+                        vi+=4
+                        ii+=6
+
+func rebuild_mesh()->void:
+        if base_vertices.is_empty():build_base_geometry()
+        # Per-rebuild work is a flat color fill over the static buffers.
+        # Visible cells keep their quads fully transparent - identical output
+        # to the old skip-visible geometry, without rebuilding vertices each pass.
+        var colors:=PackedColorArray()
+        colors.resize(base_vertices.size())
+        var s:=state
+        var ci:=0
+        for y in grid.y:
+                var row:=y*grid.x
+                for x in grid.x:
+                        var value:=s[row+x]
+                        var color:=EXPLORED_COLOR if value==EXPLORED else HIDDEN_COLOR
+                        if value==VISIBLE:color=TRANSPARENT_COLOR
+                        colors[ci]=color
+                        colors[ci+1]=color
+                        colors[ci+2]=color
+                        colors[ci+3]=color
+                        ci+=4
         mesh=ArrayMesh.new()
-        if not vertices.is_empty():
+        if not colors.is_empty():
                 var arrays:=[]
                 arrays.resize(Mesh.ARRAY_MAX)
-                arrays[Mesh.ARRAY_VERTEX]=vertices
+                arrays[Mesh.ARRAY_VERTEX]=base_vertices
                 arrays[Mesh.ARRAY_COLOR]=colors
-                arrays[Mesh.ARRAY_INDEX]=indices
+                arrays[Mesh.ARRAY_INDEX]=base_indices
                 mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
         queue_redraw()
 

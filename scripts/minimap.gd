@@ -71,15 +71,18 @@ func _draw()->void:
                 world_to_minimap(game.grid_to_screen(Vector2i(0,game.GRID.y-1)))])
         draw_colored_polygon(diamond,TERRAIN_COLOR)
         var fog=game.fog
-        if fog!=null and fog.enabled:
-                # Diamonds tile the projected grid exactly, so overlapping alpha never shows seams.
-                var half:=Vector2(game.TILE_W*0.5,game.TILE_H*0.5)*scale_factor
-                for y in game.GRID.y:
-                        for x in game.GRID.x:
-                                var value:int=fog.state[y*game.GRID.x+x]
-                                if value==2:continue
-                                var center:=world_to_minimap(game.grid_to_screen(Vector2i(x,y)))
-                                draw_colored_polygon(PackedVector2Array([center+Vector2(0,-half.y),center+Vector2(half.x,0),center+Vector2(0,half.y),center+Vector2(-half.x,0)]),Color(0.03,0.03,0.05,0.95 if value==0 else 0.55))
+        if fog!=null and fog.enabled and fog.mesh!=null and fog.mesh.get_surface_count()>0:
+                # Fog lag fix: the world fog mesh already contains every
+                # hidden/explored diamond (visible cells are fully transparent
+                # quads), so one transformed draw replaces the old per-cell
+                # loop of up to ~14,000 draw_colored_polygon calls per redraw.
+                # The mesh is rebuilt by the fog system only when its state
+                # changes, so the minimap always renders the current fog.
+                # world_to_minimap() is linear (world*scale+offset), which is
+                # exactly this transform. Vertex colors carry the fog shades
+                # (alpha 0.96 hidden / 0.50 explored versus the previous
+                # 0.95 / 0.55 - visually indistinguishable).
+                draw_mesh(fog.mesh,null,Transform2D(Vector2(scale_factor,0),Vector2(0,scale_factor),world_to_minimap(Vector2.ZERO)))
         for resource in game.resource_nodes:
                 if is_instance_valid(resource) and resource.amount>0 and (fog==null or fog.is_explored_at(resource.position)):
                         draw_rect(Rect2(world_to_minimap(resource.position)-Vector2(1,1),Vector2(2,2)),Color(0.8,0.7,0.25))
