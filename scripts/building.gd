@@ -825,10 +825,6 @@ func take_damage(amount:int)->void:
                         var enemy_parent=get_parent()
                         if enemy_parent!=null and enemy_parent.has_method("enemy_building_destroyed"):
                                 enemy_parent.enemy_building_destroyed(self)
-                if team==1:
-                        var enemy_parent=get_parent()
-                        if enemy_parent!=null and enemy_parent.has_method("enemy_building_destroyed"):
-                                enemy_parent.enemy_building_destroyed(self)
                 # Same freed-corpse window fix as unit.gd: leave the roster arrays at
                 # death time so the freed building never sits in a game array across
                 # the frame boundary (the per-frame health filter runs mid-_process,

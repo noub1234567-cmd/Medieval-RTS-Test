@@ -50,7 +50,9 @@ func snapshot(game: Node) -> Dictionary:
                 # PvP prep (additive, optional keys): controller config travels
                 # with the save; older readers ignore these keys entirely.
                 "team_controllers": {"0": str(game.controller_of(0)), "1": str(game.controller_of(1))},
-                "local_player_team": int(game.local_player_team)
+                "local_player_team": int(game.local_player_team),
+                "team_auto_attack": {"1": bool(game.team_auto_attack_enabled(1))},
+                "fallen_generals": {"0": _fallen_general_ids(game.general_manager), "1": _fallen_general_ids(game.enemy_general_manager)}
         }
         data["resources"] = _dict_of_ints(game.resources)
         data["enemy_resources"] = _dict_of_ints(game.enemy_resources)
@@ -63,6 +65,7 @@ func snapshot(game: Node) -> Dictionary:
                 "player": _dict_of_ints(game.blacksmith_upgrades), "player_path": str(game.blacksmith_path),
                 "enemy": _dict_of_ints(game.enemy_blacksmith_upgrades), "enemy_path": str(game.enemy_blacksmith_path)}
         data["upgrade_levels"] = _dict_of_ints(game.building_upgrade_levels)
+        data["enemy_upgrade_levels"] = _dict_of_ints(game.enemy_building_upgrade_levels)
         data["wall_levels"] = {"0": int(game.get_wall_level(0)), "1": int(game.get_wall_level(1))}
         data["buildings"] = []
         for team in [0, 1]:
@@ -138,6 +141,15 @@ func load_from(game: Node, data: Dictionary) -> bool:
         game.team_controllers[0] = str(controllers.get("0", game.TEAM_CONTROLLER_HUMAN))
         game.team_controllers[1] = str(controllers.get("1", game.TEAM_CONTROLLER_AI))
         game.local_player_team = int(meta.get("local_player_team", 0))
+        # Team 1's auto-attack toggle (additive key; default keeps the classic
+        # enabled-by-default rule for v1 saves).
+        var team_auto: Dictionary = meta.get("team_auto_attack", {})
+        if team_auto.has("1"):
+                game.team_auto_attack[1] = bool(team_auto["1"])
+        if game.fog != null and game.fog.has_method("set_perspective"):
+                game.fog.set_perspective(int(game.local_player_team))
+        if game.has_method("_update_tactic_own_teams"):
+                game._update_tactic_own_teams()
         if game.fog != null:
                 game.fog.set_enabled(bool(meta.get("fog_enabled", true)))
         for key in data.get("resources", {}):
@@ -165,6 +177,8 @@ func load_from(game: Node, data: Dictionary) -> bool:
         game.enemy_blacksmith_path = str(blacksmith.get("enemy_path", ""))
         for key in data.get("upgrade_levels", {}):
                 game.building_upgrade_levels[key] = int(data["upgrade_levels"][key])
+        for key in data.get("enemy_upgrade_levels", {}):
+                game.enemy_building_upgrade_levels[key] = int(data["enemy_upgrade_levels"][key])
         var wall_levels: Dictionary = data.get("wall_levels", {})
         game.wall_levels_by_team[0] = int(wall_levels.get("0", game.get_wall_level(0)))
         game.wall_levels_by_team[1] = int(wall_levels.get("1", 1))
@@ -232,11 +246,29 @@ func _restore_general_managers(game: Node, data: Dictionary) -> void:
         for entry in recruited:
                 var manager: Variant = game.general_manager if int(entry["team"]) == 0 else game.enemy_general_manager
                 manager.recruit_general(str(entry["id"]))
+        # Fallen generals stay fallen (additive key; v1 saves without it keep
+        # the old load-agnostic behavior where dead generals resurrected).
+        var fallen: Dictionary = data.get("meta", {}).get("fallen_generals", {})
+        for team_key in ["0", "1"]:
+                var manager: Variant = game.general_manager if team_key == "0" else game.enemy_general_manager
+                for general_id in fallen.get(team_key, []):
+                        if manager.recruit_general(str(general_id)):
+                                manager.mark_general_dead(str(general_id))
+
+func _fallen_general_ids(manager: Variant) -> Array:
+        var ids: Array = []
+        for general_id in manager.get_registered_general_ids():
+                if str(manager.get_general_state(str(general_id))) == str(manager.STATE_DEAD):
+                        ids.append(str(general_id))
+        return ids
 
 func _restore_building(game: Node, entry: Dictionary) -> void:
         var building_type: String = str(entry["type"])
         var team: int = int(entry["team"])
         var structure: Node2D = game.create_team_building(building_type, Vector2(float(entry["x"]), float(entry["y"])), team, bool(entry["complete"]))
+        # Restore the exact saved integrity: max_health carries upgraded-building
+        # bonuses (e.g. a Barracks +150) that a freshly created building lacks.
+        structure.max_health = int(entry["max_health"])
         structure.health = int(entry["health"])
         structure.building_upgrade_level = int(entry.get("level", 1))
         if team == 0:
@@ -252,21 +284,23 @@ func _restore_building(game: Node, entry: Dictionary) -> void:
         if bool(entry["complete"]):
                 if team == 0 and building_type == "Town Center":
                         game.storage_points.append(structure)
+                # The saved population/storage caps already include every
+                # completed building's bonus - stamp the bonus on the structure
+                # (so a later demolish/destroy removes exactly what it provides)
+                # WITHOUT re-adding it to the caps, which double-counted both
+                # teams' bonuses. Both teams use the same level-aware rules.
                 if building_type == "House":
-                        var bonus := 8 if int(entry.get("level", 1)) >= 2 else 5
-                        if team == 0:
-                                game.population_cap += bonus
-                                structure.population_bonus = bonus
-                        else:
-                                game.enemy_population_cap += 5
-                                structure.population_bonus = 5
+                        structure.population_bonus = 8 if int(entry.get("level", 1)) >= 2 else 5
                 elif building_type == "Warehouse":
+                        structure.storage_bonus = 2000 if int(entry.get("level", 1)) >= 2 else 1000
                         if team == 0:
-                                game.storage_capacity += 2000 if int(entry.get("level", 1)) >= 2 else 1000
                                 game.storage_points.append(structure)
-                        else:
-                                game.enemy_storage_capacity += 1000
-                        structure.storage_bonus = 1000
+                elif building_type == "Guard Tower" and int(entry.get("level", 1)) >= 2:
+                        # Re-apply the level-2 tower stats the snapshot does not
+                        # store (same +50 range / +10 damage the completion path
+                        # grants, for both teams).
+                        structure.attack_range += 50.0
+                        structure.attack_damage += 10
                 if structure.has_method("update_health_bar"):
                         structure.update_health_bar()
 

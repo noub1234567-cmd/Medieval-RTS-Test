@@ -379,6 +379,10 @@ var help_label: Label
 var resources := {"wood": 500, "food": 500, "gold": 500, "stone": 500}
 var buildings: Array[Node2D] = []
 var building_upgrade_levels:Dictionary={}
+# PvP prep: team 1's inherited building level tracker (mirrors the legacy
+# team-0 building_upgrade_levels map; route both through
+# team_building_upgrade_levels()). Save format keeps both.
+var enemy_building_upgrade_levels:Dictionary={}
 var blacksmith_upgrades:Dictionary={"barracks_attack":0,"barracks_defense":0,"archery_attack":0,"archery_defense":0,"stable_attack":0,"stable_defense":0}
 var blacksmith_path:String=""
 var enemy_blacksmith_upgrades:Dictionary={"barracks_attack":0,"barracks_defense":0,"archery_attack":0,"archery_defense":0,"stable_attack":0,"stable_defense":0}
@@ -561,6 +565,12 @@ func team_storage_capacity(team:int)->int:
 
 func team_auto_attack_enabled(team:int)->bool:
         return player_auto_attack if team==0 else bool(team_auto_attack.get(team,true))
+
+func team_general_manager(team:int)->GeneralManagerScript:
+        return general_manager if team==0 else enemy_general_manager
+
+func team_building_upgrade_levels(team:int)->Dictionary:
+        return building_upgrade_levels if team==0 else enemy_building_upgrade_levels
 
 # Living soldiers of the hostile team (team-relative mirror of living_enemy_units()).
 func living_hostile_soldiers(team:int)->Array:
@@ -5426,6 +5436,12 @@ func enemy_blacksmith_level()->int:
 func purchase_enemy_blacksmith_upgrade(key:String)->bool:
         var smith_level:=enemy_blacksmith_level()
         var current_tier:int=int(enemy_blacksmith_upgrades.get(key,0))
+        # Same permanent-path lock as the human purchase path (PvP prep): the AI
+        # controller picks its path before buying, so its decision-making is
+        # unchanged - only off-path keys are rejected.
+        var locked_path:=enemy_blacksmith_path
+        var key_path:="attack" if key.ends_with("_attack") else "defense"
+        if locked_path!="" and key_path!=locked_path:return false
         if smith_level<1 or current_tier>=2 or (current_tier==1 and smith_level<2):return false
         if int(enemy_resources.get("gold",0))<100 or int(enemy_resources.get("stone",0))<80:return false
         enemy_resources["gold"]=int(enemy_resources["gold"])-100;economy_ledger_spend(1,"gold",100)
@@ -5441,13 +5457,30 @@ func find_blacksmith_level(team:int=-1)->int:
         var owner_team:=local_player_team if team<0 else team
         for b in team_buildings(owner_team):
                 if is_instance_valid(b) and b.team==owner_team and b.building_type=="Blacksmith" and b.is_complete and b.health>0:return b.building_upgrade_level
-        return 1
+        # Same rule for both teams (PvP prep): no completed Blacksmith means
+        # level 0, so no upgrade tier can be bought (parity with the AI rule).
+        return 0
+
+func team_blacksmith_path(team:int)->String:
+        return blacksmith_path if team==0 else enemy_blacksmith_path
+
+func set_team_blacksmith_path(team:int,path:String)->void:
+        if team==0:blacksmith_path=path
+        else:enemy_blacksmith_path=path
 
 func activate_blacksmith_upgrade(key:String)->void:
         var owner_team:=local_player_team
         var tiers:Dictionary=blacksmith_upgrades if owner_team==0 else enemy_blacksmith_upgrades
         var current_tier=int(tiers.get(key,0))
         if current_tier>=2:return
+        # ONE permanent specialization path per team, identical rule both sides
+        # (PvP prep): once locked, only that path's attack/defense keys can be
+        # bought (the troop group stays free within the locked path).
+        var locked_path:=team_blacksmith_path(owner_team)
+        var key_path:="attack" if key.ends_with("_attack") else "defense"
+        if locked_path!="" and key_path!=locked_path:
+                help_label.text="Permanent path locked: %s upgrades only" % locked_path.capitalize()
+                return
         var smith_level=find_blacksmith_level(owner_team)
         if current_tier==1 and smith_level<2:
                 help_label.text="Upgrade Blacksmith to Level 2 first"
@@ -5498,7 +5531,10 @@ func open_blacksmith_window()->void:
         note.text="Level 1: +50% / Level 2: +100% upgrade strength"
         note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
         v.add_child(note)
-        if blacksmith_path=="" and owner_team==0:
+        # PvP prep: identical UI rules for both teams - pick ONE permanent path
+        # when none is locked, then only that path's keys are offered.
+        var locked_path:=team_blacksmith_path(owner_team)
+        if locked_path=="":
                 var choice_note:=Label.new()
                 choice_note.text="Choose ONE permanent upgrade path:"
                 choice_note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -5508,38 +5544,18 @@ func open_blacksmith_window()->void:
                         choice.text="Attack Upgrade" if path=="attack" else "Defense Upgrade"
                         choice.size_flags_horizontal=Control.SIZE_EXPAND_FILL
                         choice.pressed.connect(func():
-                                if blacksmith_path!="":return
-                                blacksmith_path=path
+                                if team_blacksmith_path(owner_team)!="":return
+                                set_team_blacksmith_path(owner_team,path)
                                 close_building_action_window()
                                 open_blacksmith_window()
                         )
                         v.add_child(choice)
-        elif owner_team==0:
+        else:
                 var path_label:=Label.new()
-                path_label.text="Permanent Path: %s" % blacksmith_path.capitalize()
+                path_label.text="Permanent Path: %s" % locked_path.capitalize()
                 path_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
                 v.add_child(path_label)
-                var keys=["barracks_%s" % blacksmith_path,"archery_%s" % blacksmith_path,"stable_%s" % blacksmith_path]
-                for key in keys:
-                        var button:=Button.new()
-                        var tier=int(blacksmith_upgrades.get(key,0))
-                        var can_upgrade_tier2=tier==1 and smith_level>=2
-                        var upgrade_label="Upgrade Level 1 (100 Gold, 80 Stone)" if tier==0 else "Upgrade Level 2 (100 Gold, 80 Stone)" if can_upgrade_tier2 else "Level 2 requires Blacksmith Level 2" if tier==1 else "Fully Upgraded"
-                        button.text=key.replace("_"," ").capitalize()+" — "+upgrade_label
-                        button.disabled=tier>=2 or (tier==1 and smith_level<2) or int(team_resources(owner_team).get("gold",0))<100 or int(team_resources(owner_team).get("stone",0))<80
-                        button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-                        button.pressed.connect(func():
-                                activate_blacksmith_upgrade(key)
-                                call_deferred("refresh_blacksmith_window")
-                        )
-                        v.add_child(button)
-        else:
-                # Team 1 keeps both paths purchasable: the AI never locks a permanent
-                # path, so the parity window mirrors that rule for its human owner.
-                var keys:=[]
-                for group in ["barracks","archery","stable"]:
-                        keys.append(group+"_attack")
-                        keys.append(group+"_defense")
+                var keys=["barracks_%s" % locked_path,"archery_%s" % locked_path,"stable_%s" % locked_path]
                 for key in keys:
                         var button:=Button.new()
                         var tier=int(tiers.get(key,0))
@@ -5690,13 +5706,18 @@ func best_enemy_general()->String:
         return best_id
 
 func populate_generals_hall(hall:Node2D,container:VBoxContainer)->void:
+        # PvP prep: the hall's roster, availability and population read from the
+        # HALL'S OWN team (the locally controlled team selects its own hall), never
+        # hardcoded team 0 data.
+        var hall_team:int=int(hall.team)
+        var pool=team_general_manager(hall_team)
         var note:=Label.new()
         note.text="All 8 generals are available during testing. Each uses 1 population; recruitment has no resource cost for now."
         note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
         note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
         container.add_child(note)
         var population_note:=Label.new()
-        population_note.text="Population: %d/%d" % [population,population_cap]
+        population_note.text="Population: %d/%d" % [team_population(hall_team),team_population_cap(hall_team)]
         population_note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
         container.add_child(population_note)
         var scroll:=ScrollContainer.new()
@@ -5706,10 +5727,10 @@ func populate_generals_hall(hall:Node2D,container:VBoxContainer)->void:
         var list:=VBoxContainer.new()
         list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
         scroll.add_child(list)
-        for general_id in general_manager.get_registered_general_ids():
-                var data:Resource=general_manager.get_general(general_id)
+        for general_id in pool.get_registered_general_ids():
+                var data:Resource=pool.get_general(general_id)
                 if data==null:continue
-                var state:=general_manager.get_general_state(general_id)
+                var state:=pool.get_general_state(general_id)
                 var button:=Button.new()
                 if state==GeneralManagerScript.STATE_AVAILABLE:
                         button.text="Recruit — "+data.display_name+" (1 Population)"
@@ -5719,8 +5740,8 @@ func populate_generals_hall(hall:Node2D,container:VBoxContainer)->void:
                         button.text=data.display_name+" — Fallen"
                 button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
                 button.custom_minimum_size=Vector2(0,40)
-                button.disabled=state!=GeneralManagerScript.STATE_AVAILABLE or not hall.is_complete or hall.health<=0 or population>=population_cap
-                button.pressed.connect(recruit_general.bind(general_id,hall))
+                button.disabled=state!=GeneralManagerScript.STATE_AVAILABLE or not hall.is_complete or hall.health<=0 or team_population(hall_team)>=team_population_cap(hall_team)
+                button.pressed.connect(recruit_general.bind(general_id,hall,hall_team))
                 list.add_child(button)
                 var specialization:=Label.new()
                 specialization.text=data.specialization_description
@@ -6758,7 +6779,7 @@ func create_team_building(building_type:String,pos:Vector2,team:int,complete:boo
         structure.max_health=40 if building_type in ["Spike Trap","Pit Trap"] else 150 if building_type in ["Trench","Bridge"] else 1200 if building_type=="Keep" else 450 if building_type=="Archer Tower" else 600 if building_type=="Cannon Tower" else 350 if building_type=="Beacon Tower" else 1000 if building_type=="Town Center" else 500 if building_type=="Guard Tower" else 200 if building_type=="Wall" else 300
         structure.health=structure.max_health
         structure.building_type=building_type
-        structure.building_upgrade_level=int(building_upgrade_levels.get(building_type,1)) if team==0 else 1
+        structure.building_upgrade_level=int(team_building_upgrade_levels(team).get(building_type,1))
         structure.is_complete=complete
         structure.name=building_type
         structure.position=pos
@@ -6940,28 +6961,33 @@ func assign_builder_to_site(site:Node2D)->void:
         if builder!=null:builder.build_target(site)
 
 func player_unit_died(unit:Node2D)->void:
-        stat_losses+=1
+        unit_died_for_team(unit,0)
+
+func enemy_unit_died(unit:Node2D)->void:
+        unit_died_for_team(unit,1)
+
+# Shared death accounting for BOTH teams (PvP prep): stats, population,
+# general bookkeeping and player-facing presentation follow the DEAD UNIT'S
+# team, so the same rules apply to whichever roster the unit belonged to.
+# AI-controller bookkeeping stays on the AI side (enemy_orders forgets the
+# team-1 units it directed).
+func unit_died_for_team(unit:Node2D,team:int)->void:
+        if team==0:stat_losses+=1
+        else:stat_enemy_losses+=1
         # E9 (phase 20): position-stamped death events feed the battle-flow
         # monitor's collapsing-wing detection.
         if unit!=null:decision_log.append({"t":snappedf(sim_time,0.1),"type":"unit_death","team":int(unit.team),"x":unit.position.x,"y":unit.position.y})
-        if unit!=null and unit.team==0:
-                population=max(0,population-int(unit.population_cost))
-                if unit.is_general and unit.general_data!=null:
-                        general_manager.mark_general_dead(unit.general_data.general_id)
+        if unit==null or int(unit.team)!=team:return
+        team_add_population(team,-maxi(1,int(unit.population_cost)))
+        if unit.is_general and unit.general_data!=null:
+                team_general_manager(team).mark_general_dead(unit.general_data.general_id)
+                if team==local_player_team:
                         alert_center.push(I18NScript.t("alert_general_down"),unit.position,Color(0.7,0.4,1.0),"",0.0,sim_time)
-                update_status()
-
-func enemy_unit_died(unit:Node2D)->void:
-        stat_enemy_losses+=1
-        if unit!=null:decision_log.append({"t":snappedf(sim_time,0.1),"type":"unit_death","team":int(unit.team),"x":unit.position.x,"y":unit.position.y})
-        if unit!=null and unit.team==1:
-                enemy_population=max(0,enemy_population-maxi(1,unit.population_cost))
-                if unit.is_general and unit.general_data!=null:
-                        enemy_general_manager.mark_general_dead(unit.general_data.general_id)
-                # M10: drop the dead unit's per-unit bookkeeping in enemy_orders
-                # (saved restore targets, group stall trackers) so long battles
-                # do not accumulate entries for units that will never return.
-                enemy_orders.forget_unit(unit)
+        if team==local_player_team:update_status()
+        # M10: drop the dead unit's per-unit bookkeeping in enemy_orders
+        # (saved restore targets, group stall trackers) so long battles
+        # do not accumulate entries for units that will never return.
+        if team==1:enemy_orders.forget_unit(unit)
 
 # AI mirror of the player's upgrade path: the Town Center upgrade costs the same 200/150/100,
 # every other building the same 120/80/60, and no other building may be upgraded before the
@@ -6998,17 +7024,7 @@ func upgrade_enemy_building(structure:Node2D)->bool:
         return true
 
 func enemy_building_destroyed(b:Node2D)->void:
-        if not is_instance_valid(b) or b.team!=1 or not b.is_complete:return
-        # A1 (phase 13): a Town Center of the NON-local team falling ends the
-        # match in victory (defeat when the local team itself controls team 1).
-        if b.building_type=="Town Center" and match_end_enabled and not match_over:
-                end_match("victory" if b.team!=local_player_team else "defeat")
-        if b.population_bonus>0:
-                enemy_population_cap=maxi(8,enemy_population_cap-b.population_bonus)
-                b.population_bonus=0
-        if b.storage_bonus>0:
-                enemy_storage_capacity=maxi(4000,enemy_storage_capacity-b.storage_bonus)
-                b.storage_bonus=0
+        building_destroyed_for_team(b,1)
 
 func enemy_start_worker_training()->bool:
         if enemy_worker_training_remaining>0.0 or enemy_population>=enemy_population_cap or int(enemy_resources.get("food",0))<50:return false
@@ -7040,15 +7056,25 @@ func enemy_complete_worker_training()->void:
         enemy_population+=1
 
 func player_building_destroyed(b:Node2D)->void:
-        # Buildings destroyed in combat must give back the capacity they provided.
-        if not is_instance_valid(b) or b.team!=0 or not b.is_complete:return
+        building_destroyed_for_team(b,0)
+
+# Shared destruction accounting for BOTH teams (PvP prep): capacity returns,
+# storage trimming, gate/healing/wall cleanup and the player-facing status
+# refresh follow the DESTROYED BUILDING's team. The Town Center result is
+# judged from the LOCAL team's perspective (its own TC is defeat, the hostile
+# TC is victory; team-0 TCs still enter through town_center_destroyed).
+func building_destroyed_for_team(b:Node2D,team:int)->void:
+        if not is_instance_valid(b) or int(b.team)!=team or not b.is_complete:return
+        if b.building_type=="Town Center" and match_end_enabled and not match_over:
+                end_match("defeat" if b.team==local_player_team else "victory")
         if b.population_bonus>0:
-                population_cap=max(8,population_cap-b.population_bonus)
+                team_add_population_cap(team,-b.population_bonus)
                 b.population_bonus=0
         if b.storage_bonus>0:
-                storage_capacity=max(4000,storage_capacity-b.storage_bonus)
+                if team==0:storage_capacity=max(4000,storage_capacity-b.storage_bonus)
+                else:enemy_storage_capacity=maxi(4000,enemy_storage_capacity-b.storage_bonus)
                 b.storage_bonus=0
-                reduce_resources_to_capacity()
+                reduce_resources_to_capacity(team)
         storage_points.erase(b)
         if b.is_gate:
                 gate_state_changed(b)
@@ -7161,7 +7187,7 @@ func fortify_selected_keep(b:Node2D)->void:
         update_status()
 
 func building_upgrade_completed(b:Node2D)->void:
-        if b.team==0:building_upgrade_levels[b.building_type]=2
+        team_building_upgrade_levels(b.team)[b.building_type]=2
         # A5 alert (phase 13) — pushed for the locally controlled team only.
         if b.team==local_player_team:
                 alert_center.push(I18NScript.tf("alert_upgraded",[b.building_type]),b.position,Color(0.5,0.7,1.0),"",0.0,sim_time)
@@ -7249,46 +7275,39 @@ func building_completed(b:Node2D)->void:
         # A1 stats + A5 alert (phase 13).
         if b.team==0:
                 stat_buildings_built+=1
-                if b.team==local_player_team:
-                        alert_center.push(I18NScript.tf("alert_built",[b.building_type]),b.position,Color(0.4,0.85,0.5),"",0.0,sim_time)
-                        if audio!=null:audio.play("build_done")
-        elif b.team==1:
+        else:
                 stat_enemy_buildings_built+=1
-                if b.team==local_player_team:
-                        alert_center.push(I18NScript.tf("alert_built",[b.building_type]),b.position,Color(0.4,0.85,0.5),"",0.0,sim_time)
-                        if audio!=null:audio.play("build_done")
-        if b.team==0:
-                if b.building_type=="House":
-                        var house_bonus:=8 if b.building_upgrade_level>=2 else 5
-                        population_cap+=house_bonus
-                        b.population_bonus=house_bonus
-                var name_label:Label=b.get_node_or_null("BuildingNameLabel")
-                if is_instance_valid(name_label):
-                        name_label.text=b.building_type + (" Level 2" if b.building_upgrade_level>=2 else "")
-                if b.building_type=="Warehouse":
-                        var warehouse_bonus:=2000 if b.building_upgrade_level>=2 else 1000
-                        storage_capacity+=warehouse_bonus
-                        b.storage_bonus=warehouse_bonus
-                        if not storage_points.has(b):
-                                storage_points.append(b)
-                elif b.building_type=="Guard Tower" and b.building_upgrade_level>=2:
-                        b.attack_range+=50.0
-                        b.attack_damage+=10
-                        b.update_range_indicator_geometry()
-                elif b.building_type=="Barracks" and b.building_upgrade_level>=2:
-                        b.max_health+=150
-                        b.health+=150
-                        b.update_health_bar()
-                elif b.building_type=="Wall" and b.building_upgrade_level>=2:
-                        apply_wall_level_two(b)
-        elif b.team==1:
-                if b.building_type=="House":
-                        enemy_population_cap+=5
-                        b.population_bonus=5
-                elif b.building_type=="Warehouse":
-                        enemy_storage_capacity+=1000
-                        b.storage_bonus=1000
-        if b.team==0 and b.building_type=="Wall":
+        if b.team==local_player_team:
+                alert_center.push(I18NScript.tf("alert_built",[b.building_type]),b.position,Color(0.4,0.85,0.5),"",0.0,sim_time)
+                if audio!=null:audio.play("build_done")
+        # Completion bonuses follow the OWNING team with the same level rules
+        # for both teams (PvP prep): House +5/+8, Warehouse +1000/+2000 and the
+        # level-2 Guard Tower / Barracks / Wall effects apply identically.
+        if b.building_type=="House":
+                var house_bonus:=8 if b.building_upgrade_level>=2 else 5
+                team_add_population_cap(b.team,house_bonus)
+                b.population_bonus=house_bonus
+        var name_label:Label=b.get_node_or_null("BuildingNameLabel")
+        if is_instance_valid(name_label):
+                name_label.text=b.building_type + (" Level 2" if b.building_upgrade_level>=2 else "")
+        if b.building_type=="Warehouse":
+                var warehouse_bonus:=2000 if b.building_upgrade_level>=2 else 1000
+                if b.team==0:storage_capacity+=warehouse_bonus
+                else:enemy_storage_capacity+=warehouse_bonus
+                b.storage_bonus=warehouse_bonus
+                if not storage_points.has(b):
+                        storage_points.append(b)
+        elif b.building_type=="Guard Tower" and b.building_upgrade_level>=2:
+                b.attack_range+=50.0
+                b.attack_damage+=10
+                b.update_range_indicator_geometry()
+        elif b.building_type=="Barracks" and b.building_upgrade_level>=2:
+                b.max_health+=150
+                b.health+=150
+                b.update_health_bar()
+        elif b.building_type=="Wall" and b.building_upgrade_level>=2:
+                apply_wall_level_two(b)
+        if b.building_type=="Wall":
                 update_wall_connection_visuals()
         update_status()
 
@@ -9422,11 +9441,13 @@ func refresh_tech_panel()->void:
                 child.queue_free()
         var list:VBoxContainer=tech_panel.get_node("TechList")
         var tc_level:=find_town_center_level()
+        # PvP prep: the panel reports the LOCALLY CONTROLLED team's tech state.
+        var tech_levels:Dictionary=team_building_upgrade_levels(local_player_team)
         var rows:=[["Town Center L2",tc_level>=2,tc_level>=2],
-                ["Blacksmith path",blacksmith_path!="",tc_level>=2],
-                ["Watchtower range",int(building_upgrade_levels.get("Watchtower",1))>=2,tc_level>=2],
-                ["Guard Tower +",int(building_upgrade_levels.get("Guard Tower",1))>=2,tc_level>=2],
-                ["Healing Center L2 (medics)",int(building_upgrade_levels.get("Healing Center",1))>=2,tc_level>=2],
+                ["Blacksmith path",team_blacksmith_path(local_player_team)!="",tc_level>=2],
+                ["Watchtower range",int(tech_levels.get("Watchtower",1))>=2,tc_level>=2],
+                ["Guard Tower +",int(tech_levels.get("Guard Tower",1))>=2,tc_level>=2],
+                ["Healing Center L2 (medics)",int(tech_levels.get("Healing Center",1))>=2,tc_level>=2],
                 ["Keep (stone attack)",false,tc_level>=2],
                 ["Wall L2",get_wall_level()>=2,tc_level>=2]]
         for row in rows:

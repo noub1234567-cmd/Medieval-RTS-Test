@@ -49,6 +49,18 @@ func _process(delta:float)->void:
         timer=REFRESH
         queue_redraw()
 
+func local_team()->int:
+        var team=game.get("local_player_team") if game!=null else 0
+        return 0 if team==null else int(team)
+
+# Friendly/enemy presentation follows the LOCAL PERSPECTIVE, not the team
+# identity (PvP prep): switching local_player_team reverses the presentation.
+func own_team(team:int)->bool:
+        return team==local_team()
+
+func team_color(team:int)->Color:
+        return PLAYER_COLOR if own_team(team) else ENEMY_COLOR
+
 func _draw()->void:
         if game==null:return
         draw_rect(Rect2(Vector2.ZERO,MAP_SIZE),Color(0.04,0.05,0.07,0.9))
@@ -72,20 +84,19 @@ func _draw()->void:
                 if is_instance_valid(resource) and resource.amount>0 and (fog==null or fog.is_explored_at(resource.position)):
                         draw_rect(Rect2(world_to_minimap(resource.position)-Vector2(1,1),Vector2(2,2)),Color(0.8,0.7,0.25))
         for team in [0,1]:
-                # Team-identity colors: team 0 renders exactly as the classic
-                # player view did; team 1 as the enemy view. The LOCAL team's
-                # structures are always shown, the hostile team's only when
-                # visible/explored through the fog.
-                var team_color:=PLAYER_COLOR if team==0 else ENEMY_COLOR
-                var own_team:bool=(game.get("local_player_team") if game.get("local_player_team")!=null else 0)==team
+                # The LOCAL team's structures are always shown with the friendly
+                # presentation; the hostile team's only when visible/explored
+                # through the fog, with the enemy presentation.
+                var color:=team_color(team)
+                var is_own:=own_team(team)
                 for structure in game.team_buildings(team):
                         if not is_instance_valid(structure) or structure.health<=0 or structure.is_terrain_work():continue
-                        if not own_team:
+                        if not is_own:
                                 if not structure.visible or structure.is_trap():continue
-                        draw_rect(Rect2(world_to_minimap(structure.position)-Vector2(2,2),Vector2(4,4)),team_color)
+                        draw_rect(Rect2(world_to_minimap(structure.position)-Vector2(2,2),Vector2(4,4)),color)
         for unit in game.units:
                 if not is_instance_valid(unit) or unit.health<=0:continue
-                if unit.team==0:
+                if own_team(int(unit.team)):
                         draw_rect(Rect2(world_to_minimap(unit.position)-Vector2(1,1),Vector2(2,2)),Color(0.5,1.0,0.5))
                 elif unit.visible:
                         draw_rect(Rect2(world_to_minimap(unit.position)-Vector2(1.5,1.5),Vector2(3,3)),ENEMY_COLOR)

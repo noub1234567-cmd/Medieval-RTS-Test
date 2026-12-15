@@ -28,6 +28,9 @@ func step(game: Node, delta: float) -> void:
 
 func scan_recent_deaths(game: Node) -> void:
         var now := float(game.sim_time)
+        # PvP prep: the monitor watches the LOCALLY CONTROLLED team's army, so
+        # the same collapsing-wing detection serves both perspectives.
+        var watched_team:int = int(game.get("local_player_team"))
         var deaths: Array = []
         # The decision log is chronological: walk it backwards and stop once the
         # window is behind us, so huge logs stay cheap to sweep.
@@ -36,7 +39,7 @@ func scan_recent_deaths(game: Node) -> void:
                 var entry: Dictionary = log[index]
                 if float(entry.get("t", 0.0)) < now - WINDOW_SECONDS:break
                 if str(entry.get("type")) != "unit_death":continue
-                if int(entry.get("team")) != 0:continue
+                if int(entry.get("team")) != watched_team:continue
                 deaths.append(entry)
         if deaths.size() < CLUSTER_MIN:return
         var tc: Node2D = find_town_center(game)
@@ -61,7 +64,10 @@ func scan_recent_deaths(game: Node) -> void:
                 break
 
 func find_town_center(game: Node) -> Node2D:
-        for building in game.buildings:
+        # The friendly Town Center is the LOCAL team's (PvP prep) - previously
+        # this always scanned the team-0 roster.
+        var watched_team:int = int(game.get("local_player_team"))
+        for building in game.team_buildings(watched_team):
                 if is_instance_valid(building) and building.health > 0 and building.building_type == "Town Center":
                         return building
         return null

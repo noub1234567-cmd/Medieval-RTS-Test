@@ -859,7 +859,7 @@ func defend_zone_contains(p:Vector2)->bool:
 func zone_enemy_has_defender(parent:Node,enemy:Node2D)->bool:
         for other in parent.units:
                 if other==self or not is_instance_valid(other):continue
-                if int(other.team)!=0 or not other.defend_zone_managed:continue
+                if other.team!=self.team or not other.defend_zone_managed:continue
                 if other.health<=0:continue
                 if other.target==enemy:return true
         return false
@@ -890,7 +890,7 @@ func defend_zone_step(parent:Node)->void:
         var closest:Node2D=null
         var nearest:=INF
         for candidate in parent.units:
-                if not is_instance_valid(candidate) or candidate.team!=1 or candidate.health<=0 or candidate.sheltered:continue
+                if not is_instance_valid(candidate) or candidate.team==self.team or candidate.health<=0 or candidate.sheltered:continue
                 if not defend_zone_contains(candidate.position):continue
                 if zone_enemy_has_defender(parent,candidate):continue
                 var d:=position.distance_to(candidate.position)
@@ -1087,7 +1087,7 @@ func end_patrol()->void:
 func patrol_enemy_is_taken(parent:Node,enemy:Node2D)->bool:
         for other in parent.units:
                 if other==self or not is_instance_valid(other):continue
-                if int(other.team)!=0 or not other.patrol_active:continue
+                if other.team!=self.team or not other.patrol_active:continue
                 if other.health<=0:continue
                 if other.target==enemy:return true
         return false
@@ -1103,7 +1103,7 @@ func patrol_engagement_candidate(parent:Node)->Node2D:
         var closest:Node2D=null
         var nearest:=PATROL_ENGAGE_RADIUS
         for candidate in parent.units:
-                if not is_instance_valid(candidate) or candidate.team!=1 or candidate.health<=0 or candidate.sheltered:continue
+                if not is_instance_valid(candidate) or candidate.team==self.team or candidate.health<=0 or candidate.sheltered:continue
                 if patrol_ignored.has(candidate.get_instance_id()):continue
                 if patrol_enemy_is_taken(parent,candidate):continue
                 var d:=position.distance_to(candidate.position)

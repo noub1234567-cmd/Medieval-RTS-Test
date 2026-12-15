@@ -2,6 +2,14 @@ extends Node2D
 
 # Fog of war on the isometric grid. Each cell is hidden (0), explored (1) or visible now (2).
 # Enemy units are only shown while their cell is visible; enemy buildings stay shown once explored.
+#
+# PvP prep: BOTH teams keep independent visibility and explored-map state,
+# computed continuously from each team's own units and buildings. The public
+# `state` / `explored` (and the query helpers) expose the ACTIVE PERSPECTIVE's
+# pair; set_perspective() only switches which pair drives rendering and
+# queries - it never recomputes or destroys the other team's data. The future
+# multiplayer authority can therefore serve each client exactly its own team's
+# visibility information.
 
 const HIDDEN:=0
 const EXPLORED:=1
@@ -20,13 +28,25 @@ const DEFAULT_BUILDING_VISION:=210.0
 
 var game:Node=null
 var enabled:=true
-# The team whose knowledge this fog represents (PvP prep): reveal circles the
-# LOCAL team's units/buildings and hides the hostile team. Default 0 keeps the
-# classic PvE view byte-identical.
+# The team whose knowledge drives rendering and the public queries. Default 0
+# keeps the classic PvE view byte-identical.
 var perspective_team:int=0
 var grid:Vector2i=Vector2i(40,40)
-var state:PackedByteArray=PackedByteArray()
-var explored:PackedByteArray=PackedByteArray()
+# Independent per-team fog pairs (PvP prep). Packed arrays are value types,
+# so writes go through the explicit team-dispatch helpers below to mutate the
+# members in place.
+var state0:PackedByteArray=PackedByteArray()
+var state1:PackedByteArray=PackedByteArray()
+var explored0:PackedByteArray=PackedByteArray()
+var explored1:PackedByteArray=PackedByteArray()
+# Perspective-facing views of the ACTIVE team's pair (read-only for callers
+# such as the minimap).
+var state:PackedByteArray:
+        get:
+                return state0 if perspective_team==0 else state1
+var explored:PackedByteArray:
+        get:
+                return explored0 if perspective_team==0 else explored1
 # B6 (phase 13): night dims vision. The game drives this each sim tick from the
 # day/night cycle; 1.0 means full daylight and every test default stays intact.
 var vision_multiplier:=1.0
@@ -41,8 +61,10 @@ func setup(game_node:Node,grid_size:Vector2i,tile_w:float,tile_h:float)->void:
         grid=grid_size
         half_w=tile_w*0.5
         half_h=tile_h*0.5
-        state.resize(grid.x*grid.y)
-        explored.resize(grid.x*grid.y)
+        state0.resize(grid.x*grid.y)
+        state1.resize(grid.x*grid.y)
+        explored0.resize(grid.x*grid.y)
+        explored1.resize(grid.x*grid.y)
         z_index=45
         update_fog()
 
@@ -74,6 +96,8 @@ func set_enabled(value:bool)->void:
 func set_perspective(team:int)->void:
         if team==perspective_team:return
         perspective_team=team
+        # No recomputation or destruction: both teams' pairs are maintained
+        # continuously by update_fog(); this only re-renders the new perspective.
         update_fog()
 
 func vision_radius_for_unit(unit:Node2D)->float:
@@ -83,7 +107,7 @@ func vision_radius_for_unit(unit:Node2D)->float:
         else:radius=maxf(UNIT_MIN_VISION,unit.detection_range)
         return radius*vision_multiplier
 
-func reveal(center:Vector2,radius:float,seen:Dictionary)->void:
+func reveal(center:Vector2,radius:float,seen:Dictionary,team:int)->void:
         var origin:=world_cell(center)
         var key:=Vector3i(origin.x,origin.y,int(radius))
         if seen.has(key):return
@@ -99,25 +123,37 @@ func reveal(center:Vector2,radius:float,seen:Dictionary)->void:
                         var cell:=Vector2i(origin.x+(u+v)/2,origin.y+(v-u)/2)
                         if not in_grid(cell):continue
                         var index:=cell_index(cell)
-                        state[index]=VISIBLE
-                        explored[index]=1
+                        if team==0:
+                                state0[index]=VISIBLE
+                                explored0[index]=1
+                        else:
+                                state1[index]=VISIBLE
+                                explored1[index]=1
 
 func update_fog()->void:
         if game==null:return
         if not enabled:
-                for i in state.size():state[i]=VISIBLE
-                apply_enemy_visibility()
+                for i in state0.size():state0[i]=VISIBLE
+                for i in state1.size():state1[i]=VISIBLE
                 mesh=null
                 queue_redraw()
+                apply_enemy_visibility()
                 return
-        var previous:=state.duplicate()
-        for i in state.size():state[i]=EXPLORED if explored[i]==1 else HIDDEN
-        var seen:={}
-        for unit in game.units:
-                if is_instance_valid(unit) and unit.team==perspective_team and unit.health>0:reveal(unit.position,vision_radius_for_unit(unit),seen)
-        for structure in game.team_buildings(perspective_team):
-                if is_instance_valid(structure) and structure.health>0 and structure.is_complete and not structure.is_terrain_work():
-                        reveal(structure.position,float(BUILDING_VISION.get(structure.building_type,DEFAULT_BUILDING_VISION))*vision_multiplier,seen)
+        # Snapshot the ACTIVE pair before the pass so the mesh only rebuilds when
+        # this perspective's state actually changed (classic behavior preserved).
+        var previous:PackedByteArray=state
+        # Both teams' visibility is computed from their OWN units and buildings.
+        for team in [0,1]:
+                if team==0:
+                        for i in state0.size():state0[i]=EXPLORED if explored0[i]==1 else HIDDEN
+                else:
+                        for i in state1.size():state1[i]=EXPLORED if explored1[i]==1 else HIDDEN
+                var seen:={}
+                for unit in game.units:
+                        if is_instance_valid(unit) and unit.team==team and unit.health>0:reveal(unit.position,vision_radius_for_unit(unit),seen,team)
+                for structure in game.team_buildings(team):
+                        if is_instance_valid(structure) and structure.health>0 and structure.is_complete and not structure.is_terrain_work():
+                                reveal(structure.position,float(BUILDING_VISION.get(structure.building_type,DEFAULT_BUILDING_VISION))*vision_multiplier,seen,team)
         if previous!=state or mesh==null:
                 rebuild_mesh()
         apply_enemy_visibility()
