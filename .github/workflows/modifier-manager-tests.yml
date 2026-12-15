@@ -132,6 +132,8 @@ jobs:
         run: godot --headless --path . --script tests/test_modifier_manager.gd
       - name: Run test_monte_carlo_smoke
         run: godot --headless --path . --script tests/test_monte_carlo_smoke.gd
+      - name: Run test_net_building_state_updates
+        run: godot --headless --path . --script tests/test_net_building_state_updates.gd
       - name: Run test_net_client_authority
         run: godot --headless --path . --script tests/test_net_client_authority.gd
       - name: Run test_net_client_feedback
@@ -148,6 +150,8 @@ jobs:
         run: godot --headless --path . --script tests/test_net_replication_completeness.gd
       - name: Run test_net_session
         run: godot --headless --path . --script tests/test_net_session.gd
+      - name: Run test_net_siege_and_builders
+        run: godot --headless --path . --script tests/test_net_siege_and_builders.gd
       - name: Run test_patrol_route
         run: godot --headless --path . --script tests/test_patrol_route.gd
       - name: Run test_performance_benchmark_1000
@@ -158,6 +162,8 @@ jobs:
         run: godot --headless --path . --script tests/test_pincer_flank_formation.gd
       - name: Run test_pincer_flank_monitor
         run: godot --headless --path . --script tests/test_pincer_flank_monitor.gd
+      - name: Run test_pincer_team_isolation
+        run: godot --headless --path . --script tests/test_pincer_team_isolation.gd
       - name: Run test_power_bar_alerts
         run: godot --headless --path . --script tests/test_power_bar_alerts.gd
       - name: Run test_protect_building
