@@ -570,6 +570,11 @@ func _send_world_diffs() -> void:
                                 "tc_level": int(structure.get("town_center_level")),
                                 "is_gate": bool(structure.get("is_gate")),
                                 "gate_open": bool(structure.get("gate_is_open")),
+                                # FINAL VERIFICATION (Area A/B): the client replica
+                                # already reads this key, but the host never sent
+                                # it - a gate spawned as a gate always booted as
+                                # "automatic" on the client.
+                                "gate_mode": str(structure.get("gate_mode")),
                                 "fortified": bool(structure.get("keep_fortified")),
                                 "bridge_extended": bool(structure.get("bridge_extended")),
                                 "attachment": str(structure.get("wall_attachment")),
@@ -622,6 +627,21 @@ func _send_world_diffs() -> void:
                         })
         sent_resources = current_resources
 
+# FINAL VERIFICATION (Area A): properties that can CHANGE after a building
+# has already spawned and been replicated. They ride the periodic snapshot as
+# compact int codes (gate mode 0/1/2, wall attachment 0-4) so a converted or
+# toggled building reaches the client on the next 10 Hz state tick.
+const GATE_MODE_CODES: Array[String] = ["automatic", "open", "closed"]
+const WALL_ATTACHMENT_CODES: Array[String] = ["", "arrow_slit", "ballista", "walkway", "boiling_oil"]
+
+func _gate_mode_code(mode: String) -> int:
+    var index: int = GATE_MODE_CODES.find(mode)
+    return index if index >= 0 else 0
+
+func _wall_attachment_code(kind: String) -> int:
+    var index: int = WALL_ATTACHMENT_CODES.find(kind)
+    return index if index >= 0 else 0
+
 func _build_state_payload() -> Dictionary:
         var unit_rows: Array = []
         for id in sent_units.keys():
@@ -643,7 +663,11 @@ func _build_state_payload() -> Dictionary:
                                 int(round(float(structure.get("upgrade_progress")))),
                                 int(structure.get("town_center_level")),
                                 1 if bool(structure.get("gate_is_open")) else 0,
-                                1 if bool(structure.get("keep_fortified")) else 0])
+                                1 if bool(structure.get("keep_fortified")) else 0,
+                                1 if bool(structure.get("is_gate")) else 0,
+                                _gate_mode_code(str(structure.get("gate_mode"))),
+                                1 if bool(structure.get("bridge_extended")) else 0,
+                                _wall_attachment_code(str(structure.get("wall_attachment")))])
         var landmark_rows: Array = []
         for landmark in game.landmarks:
                 if is_instance_valid(landmark) and landmark.has_meta("mp_sent"):
