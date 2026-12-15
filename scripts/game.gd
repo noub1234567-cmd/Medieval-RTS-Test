@@ -319,9 +319,31 @@ var active_pincer_flank:Dictionary:
                 return _active_pincer_flank_by_team[_tactical_team]
         set(value):
                 _active_pincer_flank_by_team[_tactical_team]=value
-var pincer_flank_monitor = PincerFlankMonitorScript.new()
-var pincer_tactic_group_id:=-1
-var pincer_tactic_group_units:Array[Node2D]=[]
+# FINAL VERIFICATION (Area E): the pincer flank state used to keep the
+# monitor and the tactic group id as SHARED single-instance variables while
+# pending/active formation state was already per-team. With two teams (host
+# UI + remote commands) a team-0 completion overwrote team-1 tracking and
+# vice versa. Both now follow the same per-team storage pattern.
+var _pincer_flank_monitor_by_team:Dictionary={}
+var pincer_flank_monitor:
+        get:
+                if not _pincer_flank_monitor_by_team.has(_tactical_team):
+                        _pincer_flank_monitor_by_team[_tactical_team]=PincerFlankMonitorScript.new()
+                return _pincer_flank_monitor_by_team[_tactical_team]
+var _pincer_tactic_group_id_by_team:Dictionary={}
+var pincer_tactic_group_id:int:
+        get:
+                return int(_pincer_tactic_group_id_by_team.get(_tactical_team,-1))
+        set(value):
+                _pincer_tactic_group_id_by_team[_tactical_team]=value
+var _pincer_tactic_group_units_by_team:Dictionary={}
+var pincer_tactic_group_units:Array:
+        get:
+                if not _pincer_tactic_group_units_by_team.has(_tactical_team):
+                        _pincer_tactic_group_units_by_team[_tactical_team]=[]
+                return _pincer_tactic_group_units_by_team[_tactical_team]
+        set(value):
+                _pincer_tactic_group_units_by_team[_tactical_team]=value
 const PINCER_CAVALRY_DELAY:=1.0
 var siege_tower_load_button:Button=null
 var siege_tower_unload_button:Button=null
@@ -3153,7 +3175,7 @@ func begin_pincer_area_targeting()->void:
 
 func issue_pincer_area_attack(center:Vector2)->void:
         pincer_area_target_mode=false
-        var targets:Array[Node2D]=PincerAttackAreaScript.collect_enemy_units_in_radius(units,0,center,PINCER_AREA_RADIUS)
+        var targets:Array[Node2D]=PincerAttackAreaScript.collect_enemy_units_in_radius(units,local_player_team,center,PINCER_AREA_RADIUS)
         if targets.is_empty():
                 pincer_area_visible=false
                 pincer_area_targets.clear()
@@ -3187,7 +3209,7 @@ func _process_pincer_area_queue_for_team()->void:
                 return
         var current_target:Node2D=active_pincer_flank.get("target")
         if is_instance_valid(current_target) and current_target.health>0:return
-        if tactic_manager.is_tactic_active("pincer_flank",0) or pincer_tactic_group_id>=0:return
+        if tactic_manager.is_tactic_active("pincer_flank",_tactical_team) or pincer_tactic_group_id>=0:return
         while pincer_area_target_index<pincer_area_targets.size():
                 var next_target:Node2D=pincer_area_targets[pincer_area_target_index]
                 pincer_area_target_index+=1
@@ -3274,7 +3296,7 @@ func issue_pincer_formation_attack(enemy:Node2D)->bool:
                 unit.move_to_formation(safe_positions[unit],group_id)
                 destinations[unit]=unit.destination
         pincer_flank_monitor.clear()
-        if not pincer_flank_monitor.begin_formation(0,center,left,right):return false
+        if not pincer_flank_monitor.begin_formation(_tactical_team,center,left,right):return false
         active_pincer_flank["destinations"]=destinations
         active_pincer_flank["forward"]=forward
         active_pincer_flank["target"]=enemy
@@ -3344,7 +3366,7 @@ func _process_pending_pincer_flank_for_team(delta:float)->void:
                         active_pincer_flank["target"]=null
                         active_pincer_flank["cavalry_release_timer"]=-1.0
                         pincer_flank_monitor.clear()
-        if pincer_tactic_group_id>=0 and not tactic_manager.is_tactic_active("pincer_flank",0):
+        if pincer_tactic_group_id>=0 and not tactic_manager.is_tactic_active("pincer_flank",_tactical_team):
                 pincer_tactic_group_id=-1
                 pincer_tactic_group_units.clear()
 
@@ -3364,9 +3386,23 @@ func notify_tactical_attack_hit(attacker:Node,target:Node)->void:
                                 pending_bait_flank={}
                                 help_label.text="Bait & Flank Hammer! The exposed enemy is crushed."
                                 return
-        if active_pincer_flank.is_empty() or target!=active_pincer_flank.get("target"):return
+        # FINAL VERIFICATION (Area E/F): the pincer state belongs to the team
+        # whose active formation is attacking THIS target - not to whichever
+        # team the frame context happens to point at. Resolving the team here
+        # is what lets a team-1 pincer (issued through a validated remote
+        # command) complete its opening hit, cavalry release and tactic
+        # activation on the host.
+        var pincer_team:=int(attacker.get("team"))
+        if pincer_team!=0 and pincer_team!=1:return
+        var pincer_state_variant:Variant=_active_pincer_flank_by_team.get(pincer_team,{})
+        var pincer_state:Dictionary=pincer_state_variant if pincer_state_variant is Dictionary else {}
+        if pincer_state.is_empty() or target!=pincer_state.get("target"):return
+        var saved_tactical:=_tactical_team
+        _set_tactical_team(pincer_team)
         var result:Dictionary=pincer_flank_monitor.record_hit(attacker,target)
-        if not bool(result.get("accepted",false)):return
+        if not bool(result.get("accepted",false)):
+                _set_tactical_team(saved_tactical)
+                return
         if active_pincer_flank.get("center",[]).has(attacker) and float(active_pincer_flank.get("cavalry_release_timer",-1.0))<0.0:
                 active_pincer_flank["cavalry_release_timer"]=PINCER_CAVALRY_DELAY
                 help_label.text="First infantry hit confirmed. Cavalry attack begins in one second."
@@ -3374,7 +3410,7 @@ func notify_tactical_attack_hit(attacker:Node,target:Node)->void:
                 var effect_target:Node=result.get("effect_target")
                 var target_modifiers:Dictionary={"incoming_damage_multiplier":{"mode":"multiplicative","value":1.15}}
                 var definition:Dictionary=TacticDefinitionsScript.get_definition("pincer_flank")
-                var activated:=tactic_manager.start_tactic("pincer_flank",0,result.get("participants",[]),float(definition.get("duration",8.0)),{}, {effect_target:target_modifiers})
+                var activated:=tactic_manager.start_tactic("pincer_flank",pincer_team,result.get("participants",[]),float(definition.get("duration",8.0)),{}, {effect_target:target_modifiers})
                 if activated:
                         pincer_tactic_group_id=int(active_pincer_flank.get("group_id",-1))
                         pincer_tactic_group_units=[]
@@ -3389,6 +3425,7 @@ func notify_tactical_attack_hit(attacker:Node,target:Node)->void:
                         active_pincer_flank["cavalry_release_timer"]=-1.0
                         pincer_flank_monitor.clear()
                         help_label.text="Pincer conditions met, but the tactic could not activate."
+        _set_tactical_team(saved_tactical)
         refresh_pincer_flank_button()
 
 
@@ -7589,6 +7626,7 @@ func beacon_ignited(_beacon:Node2D,enemy_count_detected:int)->void:
                 help_label.text="BEACON LIT: %d enemy unit(s) near — nearby towers and wall weapons fire faster!" % enemy_count_detected
 
 func pour_boiling_oil(wall:Node2D)->void:
+        if mp_client_command("pour_oil",{"building":int(wall.get("net_id")) if is_instance_valid(wall) else -1}):return
         if not is_instance_valid(wall):return
         if wall.pour_oil():
                 help_label.text="Boiling oil poured!"
@@ -7598,6 +7636,7 @@ func pour_boiling_oil(wall:Node2D)->void:
         open_building_action_window()
 
 func install_wall_attachment(wall:Node2D,kind:String)->void:
+        if mp_client_command("wall_attachment",{"building":int(wall.get("net_id")) if is_instance_valid(wall) else -1,"kind":kind}):return
         if not is_instance_valid(wall) or wall.building_type!="Wall" or not wall.is_complete or wall.wall_attachment!="":return
         var cost:Dictionary=WALL_ATTACHMENT_COSTS.get(kind,{})
         var stock:Dictionary=team_resources(local_player_team)
@@ -7605,12 +7644,26 @@ func install_wall_attachment(wall:Node2D,kind:String)->void:
                 if int(stock.get(key,0))<int(cost[key]):
                         help_label.text="Not enough resources for %s" % wall.WALL_ATTACHMENTS[kind]["label"]
                         return
-        for key in cost:stock[key]=int(stock[key])-int(cost[key]);economy_ledger_spend(local_player_team,key,int(cost[key]))
-        wall.set_wall_attachment(kind)
+        if not _install_wall_attachment_for_team(local_player_team,wall,kind):return
         help_label.text="%s installed" % wall.WALL_ATTACHMENTS[kind]["label"]
         update_status()
         close_building_action_window()
         open_building_action_window()
+
+# Shared purchase path for the wall attachment: validates the wall state and
+# affordability for the GIVEN team, deducts once, then fits the weapon. The
+# remote "wall_attachment" op and the local UI flow both land here, so a
+# client can never fit an attachment on someone else's wall or for free.
+func _install_wall_attachment_for_team(team:int,wall:Node2D,kind:String)->bool:
+        if wall==null or not is_instance_valid(wall) or wall.building_type!="Wall" or not wall.is_complete or wall.wall_attachment!="":return false
+        if not wall.WALL_ATTACHMENTS.has(kind):return false
+        var cost:Dictionary=WALL_ATTACHMENT_COSTS.get(kind,{})
+        var stock:Dictionary=team_resources(team)
+        for key in cost:
+                if int(stock.get(key,0))<int(cost[key]):return false
+        for key in cost:stock[key]=int(stock[key])-int(cost[key]);economy_ledger_spend(team,key,int(cost[key]))
+        wall.set_wall_attachment(kind)
+        return true
 
 const WALL_ATTACHMENT_COSTS:={
         "arrow_slit":{"wood":30,"gold":15},
@@ -8296,6 +8349,30 @@ func mp_execute_remote_command(sender_peer:int,cmd:Dictionary)->void:
                                                         builder.build_target(site)
                                                         any_builder=true
                                         ok=any_builder
+                # FINAL VERIFICATION (Area A/F): the building-panel mutations
+                # that previously mutated the LOCAL replica now run through the
+                # host: wall->gate conversion, bridge raise/extend, wall
+                # attachment purchase and boiling-oil pour. The host validates
+                # ownership, completion and costs; invalid requests change
+                # nothing and cost nothing.
+                "convert_gate":
+                        var convert_wall:=mp_resolve_building_by_id(mp_int_param(params,"building",-1))
+                        if convert_wall!=null and convert_wall.team==team and str(convert_wall.building_type)=="Wall" \
+                                        and bool(convert_wall.is_complete) and not bool(convert_wall.get("is_gate")):
+                                ok=bool(convert_wall.call("convert_to_gate"))
+                "bridge_toggle":
+                        var bridge_node:=mp_resolve_building_by_id(mp_int_param(params,"building",-1))
+                        if bridge_node!=null and bridge_node.team==team and str(bridge_node.building_type)=="Bridge" and bool(bridge_node.is_complete):
+                                bridge_node.call("set_bridge_extended",not bool(bridge_node.get("bridge_extended")))
+                                ok=true
+                "wall_attachment":
+                        var attach_wall:=mp_resolve_building_by_id(mp_int_param(params,"building",-1))
+                        if attach_wall!=null and attach_wall.team==team:
+                                ok=_install_wall_attachment_for_team(team,attach_wall,str(params.get("kind","")))
+                "pour_oil":
+                        var oil_wall:=mp_resolve_building_by_id(mp_int_param(params,"building",-1))
+                        if oil_wall!=null and oil_wall.team==team and str(oil_wall.get("wall_attachment"))=="boiling_oil":
+                                ok=bool(oil_wall.call("pour_oil"))
                 _:
                         ok=false
         var text_after:="" if not is_instance_valid(help_label) else help_label.text
@@ -8503,6 +8580,27 @@ func mp_apply_state(payload:Dictionary)->void:
                                         structure.call("net_apply_town_center_level",tc_level)
                                 structure.set("gate_is_open",int(row[8])==1)
                                 structure.set("keep_fortified",int(row[9])==1)
+                                if structure.has_method("update_gate_visual"):structure.call("update_gate_visual")
+                        # FINAL VERIFICATION (Area A): columns 10-13 replicate
+                        # state that CHANGES AFTER the initial spawn event:
+                        # wall->gate conversion, gate mode, bridge extension
+                        # and the wall attachment. Without them a converted
+                        # wall, re-moded gate, raised bridge or fitted weapon
+                        # stayed stale on the client forever.
+                        if row.size()>=14:
+                                var gate_mode_codes:=["automatic","open","closed"]
+                                var attachment_codes:=["","arrow_slit","ballista","walkway","boiling_oil"]
+                                var is_gate_now:=int(row[10])==1
+                                if is_gate_now and not bool(structure.get("is_gate")):
+                                        structure.set("is_gate",true)
+                                var gate_mode_value:=str(gate_mode_codes[clampi(int(row[11]),0,2)])
+                                if str(structure.get("gate_mode"))!=gate_mode_value:
+                                        structure.set("gate_mode",gate_mode_value)
+                                if structure.has_method("set_bridge_extended"):
+                                        structure.call("set_bridge_extended",int(row[12])==1)
+                                var attachment_kind:=str(attachment_codes[clampi(int(row[13]),0,4)])
+                                if attachment_kind!="" and str(structure.get("wall_attachment"))!=attachment_kind and structure.has_method("set_wall_attachment"):
+                                        structure.call("set_wall_attachment",attachment_kind)
                                 if structure.has_method("update_gate_visual"):structure.call("update_gate_visual")
                         if structure.has_method("update_health_bar"):structure.call("update_health_bar")
                         if structure.has_method("update_construction_display"):structure.call("update_construction_display")
@@ -9587,6 +9685,7 @@ func open_building_action_window()->void:
                         bridge_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
                         bridge_button.disabled=not b.is_complete
                         bridge_button.pressed.connect(func():
+                                if mp_client_command("bridge_toggle",{"building":int(b.get("net_id")) if is_instance_valid(b) else -1}):return
                                 b.set_bridge_extended(not b.bridge_extended)
                                 close_building_action_window()
                                 open_building_action_window()
@@ -9628,6 +9727,7 @@ func open_building_action_window()->void:
                         convert_gate.size_flags_horizontal=Control.SIZE_EXPAND_FILL
                         convert_gate.disabled=not b.is_complete
                         convert_gate.pressed.connect(func():
+                                if mp_client_command("convert_gate",{"building":int(b.get("net_id")) if is_instance_valid(b) else -1}):return
                                 if b.convert_to_gate():
                                         close_building_action_window()
                                         open_building_action_window()
