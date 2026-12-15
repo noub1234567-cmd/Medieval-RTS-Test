@@ -70,6 +70,10 @@ var game: Node = null
 var next_net_id: int = 1
 var sent_units: Dictionary = {}
 var sent_buildings: Dictionary = {}
+# FIX 8: replicated resource nodes are tracked like units/buildings so a
+# depleted (or freed) node reliably despawns on the client instead of
+# remaining visually available forever.
+var sent_resources: Dictionary = {}
 var state_clock := 0.0
 var economy_clock := 0.0
 var command_budget: Dictionary = {}
@@ -95,6 +99,7 @@ func host_game(port: int) -> bool:
         next_net_id = 1
         sent_units.clear()
         sent_buildings.clear()
+        sent_resources.clear()
         client_world_ready = false
         role = Role.ROLE_HOSTING
         if not multiplayer.peer_connected.is_connected(_on_peer_connected):
@@ -139,6 +144,7 @@ func leave_session(reason: String = "Session closed.") -> void:
         players.clear()
         sent_units.clear()
         sent_buildings.clear()
+        sent_resources.clear()
         command_budget.clear()
         client_world_ready = false
         game = null
@@ -407,12 +413,27 @@ func _assign_net_ids() -> void:
                         next_net_id += 1
 
 func _tracked_nodes() -> Array:
+        # Freed entities (a harvested-out resource node is queue_free()d on the
+        # host while its roster entry can linger) must never be touched here:
+        # every caller walks the result and reads properties. FIX 8 verification
+        # exposed this latent crash - the guards keep roster cleanup order from
+        # ever crashing the session tick.
         var result: Array = []
-        result.append_array(game.units)
-        result.append_array(game.buildings)
-        result.append_array(game.enemy_buildings)
-        result.append_array(game.landmarks)
-        result.append_array(game.resource_nodes)
+        for unit in game.units:
+                if is_instance_valid(unit):
+                        result.append(unit)
+        for structure in game.buildings:
+                if is_instance_valid(structure):
+                        result.append(structure)
+        for structure in game.enemy_buildings:
+                if is_instance_valid(structure):
+                        result.append(structure)
+        for landmark in game.landmarks:
+                if is_instance_valid(landmark):
+                        result.append(landmark)
+        for node in game.resource_nodes:
+                if is_instance_valid(node):
+                        result.append(node)
         return result
 
 func _build_id_map() -> Dictionary:
@@ -456,6 +477,28 @@ func _client_may_see_landmark(landmark: Node) -> bool:
                 return true
         return fog.call("is_explored_for_team", landmark.position, CLIENT_TEAM)
 
+# FIX 8: resource nodes follow the SAME explored rule as landmarks - a node
+# inside an unexplored cell never reaches the client's network buffers.
+func _client_may_see_resource(node: Node2D) -> bool:
+        var fog: Node = game.fog
+        if fog == null or not fog.enabled:
+                return true
+        return fog.call("is_explored_for_team", node.position, CLIENT_TEAM)
+
+# FIX 7: authoritative presentation flags packed into one int (bit 0
+# sheltered, bit 1 shelter pending, bit 2 shield wall, bit 3 hold position).
+func _unit_replica_flags(unit: Node2D) -> int:
+        var flags := 0
+        if bool(unit.get("sheltered")):
+                flags |= 1
+        if bool(unit.get("shelter_pending")):
+                flags |= 2
+        if bool(unit.get("shield_wall_active")):
+                flags |= 4
+        if bool(unit.get("hold_position")):
+                flags |= 8
+        return flags
+
 func _send_world_diffs() -> void:
         # Units: spawn new, despawn gone (dead or left the client's vision).
         var current_units: Dictionary = {}
@@ -482,6 +525,10 @@ func _send_world_diffs() -> void:
                                 "kind": kind,
                                 "pos": unit.position,
                                 "hp": int(unit.health),
+                                # FIX 7: authoritative presentation flags - without
+                                # them a sheltered unit stays visible on the client
+                                # and shield-wall units render contradictory states.
+                                "flags": _unit_replica_flags(unit),
                         }
                         if kind == "general":
                                 event["general"] = str(game.call("mp_general_id_for", unit))
@@ -516,6 +563,18 @@ func _send_world_diffs() -> void:
                                 "complete": bool(structure.is_complete),
                                 "level": int(structure.building_upgrade_level),
                                 "hp": int(structure.health),
+                                # FIX 7: full spawn descriptor so a client-built
+                                # replica starts with EVERY gameplay/visual property
+                                # that matters (TC level, gate state, fortification,
+                                # bridge, wall attachment, both progress bars).
+                                "tc_level": int(structure.get("town_center_level")),
+                                "is_gate": bool(structure.get("is_gate")),
+                                "gate_open": bool(structure.get("gate_is_open")),
+                                "fortified": bool(structure.get("keep_fortified")),
+                                "bridge_extended": bool(structure.get("bridge_extended")),
+                                "attachment": str(structure.get("wall_attachment")),
+                                "cprogress": float(structure.get("construction_progress")),
+                                "uprogress": float(structure.get("upgrade_progress")),
                         })
         sent_buildings = current_buildings
         # Landmarks (neutral capturables).
@@ -533,14 +592,26 @@ func _send_world_diffs() -> void:
                                 "kind": str(landmark.landmark_kind),
                                 "pos": landmark.position,
                         })
-        # Resource nodes (visual amounts; harvesting is host-authoritative).
+        # FIX 8: resource nodes now despawn like every other entity - a node
+        # depleted (harvested to zero) or freed on the host is removed from
+        # the client world through the same reliable despawn event, and new
+        # nodes only spawn when their cell has been explored by the client
+        # team (same privacy rule as landmarks).
+        var current_resources: Dictionary = {}
         for node in game.resource_nodes:
-                if not is_instance_valid(node):
+                if not is_instance_valid(node) or int(node.amount) <= 0:
                         continue
                 var id := int(node.get("net_id"))
                 if id < 0:
                         continue
-                if not node.has_meta("mp_sent"):
+                if node.has_meta("mp_sent") or _client_may_see_resource(node):
+                        current_resources[id] = node
+        for id in sent_resources.keys():
+                if not current_resources.has(id):
+                        _rpc_h2c_event.rpc({"t": "despawn", "id": id})
+        for id in current_resources.keys():
+                if not sent_resources.has(id):
+                        var node: Node2D = current_resources[id]
                         node.set_meta("mp_sent", true)
                         _rpc_h2c_event.rpc({
                                 "t": "spawn_r",
@@ -549,6 +620,7 @@ func _send_world_diffs() -> void:
                                 "pos": node.position,
                                 "amount": int(node.amount),
                         })
+        sent_resources = current_resources
 
 func _build_state_payload() -> Dictionary:
         var unit_rows: Array = []
@@ -556,22 +628,30 @@ func _build_state_payload() -> Dictionary:
                 var unit: Node2D = sent_units[id]
                 if not is_instance_valid(unit) or unit.health <= 0:
                         continue
-                unit_rows.append([id, unit.position.x, unit.position.y, int(unit.health)])
+                # FIX 7: position + health + presentation flags per snapshot.
+                unit_rows.append([id, unit.position.x, unit.position.y, int(unit.health), _unit_replica_flags(unit)])
         var building_rows: Array = []
         for id in sent_buildings.keys():
                 var structure: Node2D = sent_buildings[id]
                 if not is_instance_valid(structure) or structure.health <= 0:
                         continue
+                # FIX 7: full dynamic building row - health, completion, both
+                # progress bars, TC level, gate state and keep fortification.
                 building_rows.append([id, int(structure.health), 1 if structure.is_complete else 0,
-                                int(structure.building_upgrade_level), 1 if structure.is_upgrading else 0])
+                                int(structure.building_upgrade_level), 1 if structure.is_upgrading else 0,
+                                int(round(float(structure.get("construction_progress")))),
+                                int(round(float(structure.get("upgrade_progress")))),
+                                int(structure.get("town_center_level")),
+                                1 if bool(structure.get("gate_is_open")) else 0,
+                                1 if bool(structure.get("keep_fortified")) else 0])
         var landmark_rows: Array = []
         for landmark in game.landmarks:
                 if is_instance_valid(landmark) and landmark.has_meta("mp_sent"):
                         landmark_rows.append([int(landmark.get("net_id")), int(landmark.team),
                                         int(landmark.capture_progress), int(landmark.health)])
         var resource_rows: Array = []
-        for node in game.resource_nodes:
-                if is_instance_valid(node) and node.has_meta("mp_sent"):
+        for node in sent_resources.values():
+                if is_instance_valid(node):
                         resource_rows.append([int(node.get("net_id")), int(node.amount)])
         var payload := {"u": unit_rows, "b": building_rows, "l": landmark_rows, "r": resource_rows}
         return payload
@@ -595,6 +675,7 @@ func _send_initial_world(client_peer: int) -> void:
         _assign_net_ids()
         sent_units.clear()
         sent_buildings.clear()
+        sent_resources.clear()
         _send_world_diffs()
         # Initial economy rides the RELIABLE event channel so a dropped packet
         # cannot leave the client without its starting stock.
@@ -606,6 +687,18 @@ func send_help_feedback(client_peer: int, message: String) -> void:
         if role != Role.ROLE_IN_MATCH:
                 return
         _rpc_h2c_event.rpc_id(client_peer, {"t": "help", "msg": message})
+
+# FIX 9: tactical command echo. After the host ACCEPTS an area command it
+# sends the overlay parameters back to the client, which draws the same
+# overlay the host HUD shows - pure presentation, no client-side tactical
+# state, and only the issuing side receives its own overlay.
+func send_tactical_echo(event: Dictionary) -> void:
+        if role != Role.ROLE_IN_MATCH:
+                return
+        var echo := {"t": "tact"}
+        for key in event.keys():
+                echo[key] = event[key]
+        _rpc_h2c_event.rpc(echo)
 
 @rpc("authority", "reliable")
 func _rpc_h2c_event(event: Dictionary) -> void:
