@@ -12,7 +12,7 @@ concurrency:
 on:
   workflow_dispatch:
   push:
-    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation, enemy-ai-parity]
+    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation, enemy-ai-parity, pvp]
     paths:
       - ".github/workflows/modifier-manager-tests.yml"
       - "scripts/**"
@@ -102,6 +102,8 @@ jobs:
         run: godot --headless --path . --script tests/test_fighting_retreat.gd
       - name: Run test_fog
         run: godot --headless --path . --script tests/test_fog.gd
+      - name: Run test_fog_performance
+        run: godot --headless --path . --script tests/test_fog_performance.gd
       - name: Run test_formation_layouts
         run: godot --headless --path . --script tests/test_formation_layouts.gd
       - name: Run test_general_foundation
@@ -130,6 +132,22 @@ jobs:
         run: godot --headless --path . --script tests/test_modifier_manager.gd
       - name: Run test_monte_carlo_smoke
         run: godot --headless --path . --script tests/test_monte_carlo_smoke.gd
+      - name: Run test_net_client_authority
+        run: godot --headless --path . --script tests/test_net_client_authority.gd
+      - name: Run test_net_client_feedback
+        run: godot --headless --path . --script tests/test_net_client_feedback.gd
+      - name: Run test_net_commands
+        run: godot --headless --path . --script tests/test_net_commands.gd
+      - name: Run test_net_fog_privacy
+        run: godot --headless --path . --script tests/test_net_fog_privacy.gd
+      - name: Run test_net_pve_regression
+        run: godot --headless --path . --script tests/test_net_pve_regression.gd
+      - name: Run test_net_replication
+        run: godot --headless --path . --script tests/test_net_replication.gd
+      - name: Run test_net_replication_completeness
+        run: godot --headless --path . --script tests/test_net_replication_completeness.gd
+      - name: Run test_net_session
+        run: godot --headless --path . --script tests/test_net_session.gd
       - name: Run test_patrol_route
         run: godot --headless --path . --script tests/test_patrol_route.gd
       - name: Run test_performance_benchmark_1000
@@ -144,6 +162,8 @@ jobs:
         run: godot --headless --path . --script tests/test_power_bar_alerts.gd
       - name: Run test_protect_building
         run: godot --headless --path . --script tests/test_protect_building.gd
+      - name: Run test_pvp_equal_start
+        run: godot --headless --path . --script tests/test_pvp_equal_start.gd
       - name: Run test_scout
         run: godot --headless --path . --script tests/test_scout.gd
       - name: Run test_shielded_advance_formation
@@ -164,6 +184,10 @@ jobs:
         run: godot --headless --path . --script tests/test_tactic_manager.gd
       - name: Run test_tactic_requirement_validator
         run: godot --headless --path . --script tests/test_tactic_requirement_validator.gd
+      - name: Run test_tactical_team_separation
+        run: godot --headless --path . --script tests/test_tactical_team_separation.gd
+      - name: Run test_team_controller_parity
+        run: godot --headless --path . --script tests/test_team_controller_parity.gd
       - name: Run test_terrain_kinds
         run: godot --headless --path . --script tests/test_terrain_kinds.gd
       - name: Run test_tower_support
@@ -195,4 +219,8 @@ jobs:
 # suite (tap preservation, targeting-mode guards, HUD zones, touch/pan
 # split), the Defend Position zone-command suite and the Protect
 # Building guard suite (four-side ring, footprint-adaptive square,
-# building-destruction cancellation, camera anchoring).
+# building-destruction cancellation, camera anchoring), and the LAN
+# multiplayer suites (session handshake, validated commands, world
+# replication, fog privacy, PvE regression, team parity, fog
+# performance) plus the PvP repair suites (equal starts, tactical
+# separation, client authority, replication completeness, feedback).
