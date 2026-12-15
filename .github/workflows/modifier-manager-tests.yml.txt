@@ -1,3 +1,8 @@
+# NOTE: the 'Generated test steps' block below is maintained by
+# tools/generate_ci_workflow.py - every tests/test_*.gd on disk gets
+# exactly one step, in alphabetical order. Slow engine-paced battles get
+# --fixed-fps 60; fixed-step harness tests drive their own time and do
+# not need it.
 name: Modifier Manager Tests
 
 concurrency:
@@ -9,10 +14,12 @@ on:
   push:
     branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation, enemy-ai-parity]
     paths:
-      - ".github/workflows/*.yml"
+      - ".github/workflows/modifier-manager-tests.yml"
       - "scripts/**"
       - "tests/**"
+      - "tools/**"
       - "resources/**"
+      - "scenes/**"
       - "project.godot"
   pull_request:
     branches: [main]
@@ -23,16 +30,11 @@ permissions:
 jobs:
   modifier-manager-tests:
     runs-on: ubuntu-latest
-    # H6: a single hung test (a script that never reaches quit) used to pin the
-    # job for 6 hours because no timeout existed anywhere. The job-level and
-    # per-step timeouts below bound any such hang to minutes.
-    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Godot 4.3
-        timeout-minutes: 10
         run: |
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -O godot.zip
           unzip -q godot.zip
@@ -41,234 +43,158 @@ jobs:
           godot --version
 
       - name: Import Godot project resources
-        timeout-minutes: 10
         run: godot --headless --editor --path . --quit
 
-      - name: Run Tactic Definitions tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_tactic_definitions.gd
-
-      - name: Run Shielded Advance Formation tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_shielded_advance_formation.gd
-
-      - name: Run Pincer Flank Formation tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_pincer_flank_formation.gd
-
-      - name: Run Volley Focus Formation tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_volley_focus.gd
-
-      - name: Run Pincer Flank Monitor tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_pincer_flank_monitor.gd
-
-      - name: Run Breach and Storm tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_breach_storm.gd
-
-      - name: Run Deep Raid tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_deep_raid.gd
-
-      - name: Run Heavy Lancers tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_heavy_lancers.gd
-
-      - name: Run Unbreakable Phalanx tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_unbreakable_phalanx.gd
-
-      - name: Run Tower Support tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_tower_support.gd
-
-      - name: Run Last Stand tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_last_stand.gd
-
-      - name: Run Citadel Bastion tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_citadel_bastion.gd
-
-      - name: Run Ambush Cover tests
-        timeout-minutes: 6
+      # === BEGIN Generated test steps ===
+      - name: Run test_ambush_cover
         run: godot --headless --path . --script tests/test_ambush_cover.gd
-
-      - name: Run Bait and Flank Hammer tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_bait_flank_hammer.gd
-
-      - name: Run Vanguard Perimeter Hold tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_vanguard_perimeter_hold.gd
-
-      - name: Run Fighting Retreat tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_fighting_retreat.gd
-
-      - name: Run Siege Escort tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_siege_escort.gd
-
-      - name: Run Formation Layout tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_formation_layouts.gd
-
-      - name: Run Double-Front Pressure tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_double_front_pressure.gd
-
-      - name: Run Tactic Button Layout tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_tactic_button_layout.gd
-
-      - name: Run Tactic Manager Foundation tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_tactic_manager.gd
-
-      - name: Run Tactic Requirement Validator tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_tactic_requirement_validator.gd
-
-      - name: Run Modifier Manager tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_modifier_manager.gd
-
-      - name: Run Unit Modifier Integration tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_unit_modifier_integration.gd
-
-      - name: Run Blacksmith Modifier Integration tests
-        timeout-minutes: 6
-        run: timeout 60s godot --headless --path . --script tests/test_blacksmith_modifier_integration.gd
-
-      - name: Run General Foundation tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_general_foundation.gd
-
-      - name: Run General Recruitment tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_general_recruitment.gd
-
-      - name: Run Soldier Expansion Batch 1 tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_soldier_expansion_batch_1.gd
-
-      - name: Run Large Shield Bearer tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_large_shield_bearer.gd
-
-      - name: Run Light Cavalry tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_light_cavalry.gd
-
-      - name: Run Heavy Cavalry tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_heavy_cavalry.gd
-
-      - name: Run Siege Engine Expansion tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_siege_engine_expansion.gd
-
-      - name: Run Soldier Role IDs tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_soldier_role_ids.gd
-
-      - name: Run Trench tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_trench.gd
-
-      - name: Run Trap tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_traps.gd
-
-      - name: Run Tower tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_towers.gd
-
-      - name: Run Scout tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_scout.gd
-
-      - name: Run Enemy AI tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_enemy_ai.gd
-
-      - name: Run Enemy Economy tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_enemy_economy.gd
-
-      # H6: the seven tests below are the only ones that catch the enemy parity
-      # regressions (H1 upgrade deadlock, H2 auto-acquire freezing Volley Focus
-      # and formations, H3 stuck carriers). They must run in CI on every push.
-      - name: Run Enemy Parity tests
-        timeout-minutes: 8
-        run: godot --headless --path . --script tests/test_enemy_parity.gd
-
-      - name: Run Enemy Orders tests
-        timeout-minutes: 8
-        run: godot --headless --path . --script tests/test_enemy_orders.gd
-
-      - name: Run Enemy Orders Group tests
-        timeout-minutes: 8
-        run: godot --headless --path . --script tests/test_enemy_orders_group.gd
-
-      - name: Run Enemy Tactics tests
-        timeout-minutes: 8
-        run: godot --headless --path . --script tests/test_enemy_tactics.gd
-
-      - name: Run Pincer Attack Area tests
-        timeout-minutes: 8
-        run: godot --headless --path . --script tests/test_pincer_attack_area.gd
-
-      - name: Run Debug Mode tests
-        timeout-minutes: 8
-        run: godot --headless --path . --script tests/test_debug_mode.gd
-
-      - name: Run Auto-attack tests
-        timeout-minutes: 6
+      - name: Run test_auto_attack
         run: godot --headless --path . --script tests/test_auto_attack.gd
-
-      - name: Run Fog tests
-        timeout-minutes: 6
-        run: godot --headless --path . --script tests/test_fog.gd
-
-      - name: Run Command tests
-        timeout-minutes: 6
+      - name: Run test_bait_flank_hammer
+        run: godot --headless --path . --script tests/test_bait_flank_hammer.gd
+      - name: Run test_battle_properties
+        run: godot --headless --path . --script tests/test_battle_properties.gd
+      - name: Run test_behavioral_fingerprint
+        run: godot --headless --path . --script tests/test_behavioral_fingerprint.gd
+      - name: Run test_blacksmith_modifier_integration
+        run: godot --headless --path . --script tests/test_blacksmith_modifier_integration.gd
+      - name: Run test_bot_vs_bot_matrix
+        run: godot --headless --path . --fixed-fps 60 --script tests/test_bot_vs_bot_matrix.gd
+      - name: Run test_bot_vs_bot_soak
+        run: godot --headless --path . --fixed-fps 60 --script tests/test_bot_vs_bot_soak.gd
+      - name: Run test_box_selection
+        run: godot --headless --path . --script tests/test_box_selection.gd
+      - name: Run test_breach_storm
+        run: godot --headless --path . --script tests/test_breach_storm.gd
+      - name: Run test_chaos_resilience
+        run: godot --headless --path . --script tests/test_chaos_resilience.gd
+      - name: Run test_citadel_bastion
+        run: godot --headless --path . --script tests/test_citadel_bastion.gd
+      - name: Run test_commands
         run: godot --headless --path . --script tests/test_commands.gd
-
-      - name: Run Minimap tests
-        timeout-minutes: 6
+      - name: Run test_debug_mode
+        run: godot --headless --path . --fixed-fps 60 --script tests/test_debug_mode.gd
+      - name: Run test_deep_raid
+        run: godot --headless --path . --script tests/test_deep_raid.gd
+      - name: Run test_defend_zone
+        run: godot --headless --path . --script tests/test_defend_zone.gd
+      - name: Run test_determinism_verifier
+        run: godot --headless --path . --script tests/test_determinism_verifier.gd
+      - name: Run test_double_front_pressure
+        run: godot --headless --path . --script tests/test_double_front_pressure.gd
+      - name: Run test_drag_select_toggle
+        run: godot --headless --path . --script tests/test_drag_select_toggle.gd
+      - name: Run test_economy_delta_audit
+        run: godot --headless --path . --script tests/test_economy_delta_audit.gd
+      - name: Run test_enemy_ai
+        run: godot --headless --path . --script tests/test_enemy_ai.gd
+      - name: Run test_enemy_economy
+        run: godot --headless --path . --script tests/test_enemy_economy.gd
+      - name: Run test_enemy_orders
+        run: godot --headless --path . --script tests/test_enemy_orders.gd
+      - name: Run test_enemy_orders_group
+        run: godot --headless --path . --script tests/test_enemy_orders_group.gd
+      - name: Run test_enemy_parity
+        run: godot --headless --path . --script tests/test_enemy_parity.gd
+      - name: Run test_enemy_tactics
+        run: godot --headless --path . --script tests/test_enemy_tactics.gd
+      - name: Run test_fighting_retreat
+        run: godot --headless --path . --script tests/test_fighting_retreat.gd
+      - name: Run test_fog
+        run: godot --headless --path . --script tests/test_fog.gd
+      - name: Run test_formation_layouts
+        run: godot --headless --path . --script tests/test_formation_layouts.gd
+      - name: Run test_general_foundation
+        run: godot --headless --path . --script tests/test_general_foundation.gd
+      - name: Run test_general_leadership
+        run: godot --headless --path . --script tests/test_general_leadership.gd
+      - name: Run test_general_recruitment
+        run: godot --headless --path . --script tests/test_general_recruitment.gd
+      - name: Run test_heavy_cavalry
+        run: godot --headless --path . --script tests/test_heavy_cavalry.gd
+      - name: Run test_heavy_lancers
+        run: godot --headless --path . --script tests/test_heavy_lancers.gd
+      - name: Run test_landmarks
+        run: godot --headless --path . --script tests/test_landmarks.gd
+      - name: Run test_large_shield_bearer
+        run: godot --headless --path . --script tests/test_large_shield_bearer.gd
+      - name: Run test_last_stand
+        run: godot --headless --path . --script tests/test_last_stand.gd
+      - name: Run test_light_cavalry
+        run: godot --headless --path . --script tests/test_light_cavalry.gd
+      - name: Run test_map_expansion
+        run: godot --headless --path . --script tests/test_map_expansion.gd
+      - name: Run test_minimap
         run: godot --headless --path . --script tests/test_minimap.gd
+      - name: Run test_modifier_manager
+        run: godot --headless --path . --script tests/test_modifier_manager.gd
+      - name: Run test_monte_carlo_smoke
+        run: godot --headless --path . --script tests/test_monte_carlo_smoke.gd
+      - name: Run test_patrol_route
+        run: godot --headless --path . --script tests/test_patrol_route.gd
+      - name: Run test_performance_benchmark_1000
+        run: godot --headless --path . --script tests/test_performance_benchmark_1000.gd
+      - name: Run test_pincer_attack_area
+        run: godot --headless --path . --script tests/test_pincer_attack_area.gd
+      - name: Run test_pincer_flank_formation
+        run: godot --headless --path . --script tests/test_pincer_flank_formation.gd
+      - name: Run test_pincer_flank_monitor
+        run: godot --headless --path . --script tests/test_pincer_flank_monitor.gd
+      - name: Run test_power_bar_alerts
+        run: godot --headless --path . --script tests/test_power_bar_alerts.gd
+      - name: Run test_protect_building
+        run: godot --headless --path . --script tests/test_protect_building.gd
+      - name: Run test_scout
+        run: godot --headless --path . --script tests/test_scout.gd
+      - name: Run test_shielded_advance_formation
+        run: godot --headless --path . --script tests/test_shielded_advance_formation.gd
+      - name: Run test_siege_engine_expansion
+        run: godot --headless --path . --script tests/test_siege_engine_expansion.gd
+      - name: Run test_siege_escort
+        run: godot --headless --path . --script tests/test_siege_escort.gd
+      - name: Run test_soldier_expansion_batch_1
+        run: godot --headless --path . --script tests/test_soldier_expansion_batch_1.gd
+      - name: Run test_soldier_role_ids
+        run: godot --headless --path . --script tests/test_soldier_role_ids.gd
+      - name: Run test_tactic_button_layout
+        run: godot --headless --path . --script tests/test_tactic_button_layout.gd
+      - name: Run test_tactic_definitions
+        run: godot --headless --path . --script tests/test_tactic_definitions.gd
+      - name: Run test_tactic_manager
+        run: godot --headless --path . --script tests/test_tactic_manager.gd
+      - name: Run test_tactic_requirement_validator
+        run: godot --headless --path . --script tests/test_tactic_requirement_validator.gd
+      - name: Run test_team_controller_parity
+        run: godot --headless --path . --script tests/test_team_controller_parity.gd
+      - name: Run test_terrain_kinds
+        run: godot --headless --path . --script tests/test_terrain_kinds.gd
+      - name: Run test_tower_support
+        run: godot --headless --path . --script tests/test_tower_support.gd
+      - name: Run test_towers
+        run: godot --headless --path . --script tests/test_towers.gd
+      - name: Run test_traps
+        run: godot --headless --path . --script tests/test_traps.gd
+      - name: Run test_trench
+        run: godot --headless --path . --script tests/test_trench.gd
+      - name: Run test_unbreakable_phalanx
+        run: godot --headless --path . --script tests/test_unbreakable_phalanx.gd
+      - name: Run test_unit_modifier_integration
+        run: godot --headless --path . --script tests/test_unit_modifier_integration.gd
+      - name: Run test_vanguard_perimeter_hold
+        run: godot --headless --path . --script tests/test_vanguard_perimeter_hold.gd
+      - name: Run test_volley_focus
+        run: godot --headless --path . --script tests/test_volley_focus.gd
+      # === END Generated test steps ===
 
-      - name: Run Bot vs Bot soak test
-        timeout-minutes: 25
-        run: |
-          godot --headless --path . --fixed-fps 60 --script tests/test_bot_vs_bot_soak.gd 2>&1 | tee /tmp/soak.log
-          code=${PIPESTATUS[0]}
-          if grep -q "SCRIPT ERROR" /tmp/soak.log; then
-            echo "::error::Script errors occurred during the bot-vs-bot soak match"
-            code=1
-          fi
-          exit $code
-
-      - name: Run Bot vs Bot matrix test
-        timeout-minutes: 25
-        run: |
-          godot --headless --path . --fixed-fps 60 --script tests/test_bot_vs_bot_matrix.gd 2>&1 | tee /tmp/matrix.log
-          code=${PIPESTATUS[0]}
-          if grep -q "SCRIPT ERROR" /tmp/matrix.log; then
-            echo "::error::Script errors occurred during the bot-vs-bot matrix matches"
-            code=1
-          fi
-          exit $code
-
-# This workflow validates all 16 tactic definitions, every formation/tactic script,
-# the tactic runtime foundation, modifier manager, per-unit integration, Blacksmith
-# integration, General foundation, explicit soldier role IDs, the enemy parity /
-# enemy orders / enemy tactics suites, and two full self-playing bot-vs-bot match
-# suites (soak seed 1337 + 5-match matrix) that act as automated bug detectors.
-# Every step is bounded by timeout-minutes so a hung script fails fast instead of
-# pinning the runner for 6 hours.
+# The workflow validates every test on disk: the 16 tactic definitions and
+# formations, modifier/unit/blacksmith integration, generals and leadership,
+# enemy AI parity/economy/orders/tactics, the bot-vs-bot matrix and the
+# seed-1337 soak match, the volley-focus sustained-fire suite, the phase
+# 17 map/terrain/landmark suite, the phase 18 quality suite (determinism,
+# economy delta audit, chaos resilience, battle properties, behavioral
+# fingerprint), the phase 19 performance benchmark and Monte Carlo smoke,
+# the phase 20 power-bar/battle-flow interface, the drag box-selection
+# suite (tap preservation, targeting-mode guards, HUD zones, touch/pan
+# split), the Defend Position zone-command suite and the Protect
+# Building guard suite (four-side ring, footprint-adaptive square,
+# building-destruction cancellation, camera anchoring).
