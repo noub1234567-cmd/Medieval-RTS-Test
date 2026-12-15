@@ -32,7 +32,10 @@ lines.append("")
 lines.append("on:")
 lines.append("  workflow_dispatch:")
 lines.append("  push:")
-lines.append("    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation, enemy-ai-parity]")
+# pvp runs the SAME suite: the LAN multiplayer foundation and the ten PvP
+# repair areas are validated on every push to the pvp branch (scripts/,
+# tests/, tools/ and workflow edits all trigger it).
+lines.append("    branches: [main, soldier-expansion-batch-1, soldier-combat-bonuses, siege-ram-tower-expansion, general-recruitment-phase-1, tactics-system-foundation, enemy-ai-parity, pvp]")
 lines.append("    paths:")
 lines.append('      - ".github/workflows/modifier-manager-tests.yml"')
 lines.append('      - "scripts/**"')
@@ -87,7 +90,11 @@ lines.append("# the phase 20 power-bar/battle-flow interface, the drag box-selec
 lines.append("# suite (tap preservation, targeting-mode guards, HUD zones, touch/pan")
 lines.append("# split), the Defend Position zone-command suite and the Protect")
 lines.append("# Building guard suite (four-side ring, footprint-adaptive square,")
-lines.append("# building-destruction cancellation, camera anchoring).")
+lines.append("# building-destruction cancellation, camera anchoring), and the LAN")
+lines.append("# multiplayer suites (session handshake, validated commands, world")
+lines.append("# replication, fog privacy, PvE regression, team parity, fog")
+lines.append("# performance) plus the PvP repair suites (equal starts, tactical")
+lines.append("# separation, client authority, replication completeness, feedback).")
 
 open(WF, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 print("workflow regenerated with %d test steps" % len(tests))
