@@ -8,6 +8,7 @@ config/features=PackedStringArray("4.3", "GL Compatibility")
 [autoload]
 
 DebugMode="*res://scripts/debug_mode.gd"
+Net="*res://scripts/net/net_session.gd"
 
 [display]
 window/size/viewport_width=1280
