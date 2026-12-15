@@ -18,6 +18,8 @@ const UnitScene := preload("res://scenes/unit.tscn")
 # must restart with every match, or the second match created in one process
 # runs with shifted identities and silently diverges from the first.
 const UnitGdScript := preload("res://scripts/unit.gd")
+# Multiplayer foundation: static hook-path config (see scripts/net/).
+const NetGlobalsScript := preload("res://scripts/net/net_globals.gd")
 # E9 (phase 20): live battle-flow interface - the army-balance bar and the
 # wing-collapse / volley-status alert layer on top of AlertCenter.
 const PowerBarScript := preload("res://scripts/power_bar.gd")
@@ -495,6 +497,32 @@ var pending_building_team:int=0
 var team_worker_training_remaining:Dictionary={0:0.0,1:0.0}
 var team_worker_training_center:Dictionary={0:null,1:null}
 
+# ============================================================
+# Multiplayer foundation (host-authoritative LAN). All state below is inert
+# for the offline game: mp stays null, mp_client_world stays false, and the
+# classic PvE paths above are untouched. See scripts/net/net_session.gd for
+# the session layer and docs/multiplayer_foundation.md for the design.
+# ============================================================
+var mp:Node=null
+# The session node this game will attach to (kept even while the session has
+# no active role, so a Join click after boot re-attaches correctly).
+var mp_session_node:Node=null
+# True when THIS instance renders a host-replicated world (client side).
+var mp_client_world:=false
+# The local human's team while a session runs (host=0, client=1).
+var mp_session_team:int=0
+# Tests attach to a non-autoload session node under a custom tree path.
+var mp_session_path_override:=""
+# Remote-command execution context: while a validated client request runs on
+# the host, the shared gameplay flows see the client's team and validated
+# unit set instead of the host player's selection. Swapped synchronously.
+var mp_saved_local_team:int=0
+var mp_saved_selected:Array=[]
+var mp_saved_selected_building:Node2D=null
+# Client-side replica registry: net_id -> node.
+var mp_net_nodes:Dictionary={}
+var mp_client_economy_clock:=0.0
+
 func controller_of(team:int)->String:
         return str(team_controllers.get(team,TEAM_CONTROLLER_AI))
 
@@ -632,6 +660,7 @@ var building_cost := {"Farm": {"wood": 80, "gold": 30}, "House": {"wood": 100, "
 
 func _ready() -> void:
         UnitGdScript.spawn_counter=0
+        mp_setup_session()
         battle_flow=BattleFlowScript.new()
         register_general_definitions()
         setup_general_leadership()
@@ -640,23 +669,27 @@ func _ready() -> void:
         add_child(overlay)
         build_terrain()
         add_map_details()
-        create_resource_nodes()
-        spawn_landmarks()
-        create_player_storage()
+        # The client world's entities (resources, landmarks, storage, units,
+        # enemy base) arrive through replication instead of local creation.
+        if not mp_client_world:
+                create_resource_nodes()
+                spawn_landmarks()
+                create_player_storage()
         _update_tactic_own_teams()
-        for i in range(8):
-                var u: Node2D = UnitScene.instantiate()
-                add_child(u)
-                u.set_team(0)
-                u.position = grid_to_screen(Vector2i(12+i%4, 12+i/4))
-                units.append(u)
-        for i in range(4):
-                var e: Node2D = UnitScene.instantiate()
-                add_child(e)
-                e.set_team(1)
-                e.position = grid_to_screen(Vector2i(25+i%2, 25+i/2))
-                units.append(e)
-        create_enemy_base()
+        if not mp_client_world:
+                for i in range(8):
+                        var u: Node2D = UnitScene.instantiate()
+                        add_child(u)
+                        u.set_team(0)
+                        u.position = grid_to_screen(Vector2i(12+i%4, 12+i/4))
+                        units.append(u)
+                for i in range(4):
+                        var e: Node2D = UnitScene.instantiate()
+                        add_child(e)
+                        e.set_team(1)
+                        e.position = grid_to_screen(Vector2i(25+i%2, 25+i/2))
+                        units.append(e)
+                create_enemy_base()
         pincer_area_overlay=Node2D.new()
         pincer_area_overlay.name="PincerAttackAreaOverlay"
         pincer_area_overlay.set_script(PincerAttackAreaOverlayScript)
@@ -689,10 +722,19 @@ func _ready() -> void:
         fog.name="FogOfWar"
         add_child(fog)
         fog.setup(self,GRID,TILE_W,TILE_H)
+        if mp_client_world:
+                # Client fog: compute only its own team's pair from replicated
+                # entities; the hostile pair would be meaningless partial data.
+                fog.compute_team=1
+                fog.perspective_team=1
         create_hud()
         build_phase13_ui()
         update_view()
         update_status()
+        # Multiplayer client: tell the host this replica world is ready so the
+        # authoritative match can start and replicate its initial state.
+        if mp_client_world and mp!=null:
+                mp.call("notify_client_world_ready")
 
 
 func register_general_definitions()->void:
@@ -1552,6 +1594,7 @@ func finish_selection(end_pos:Vector2,add_mode:=false) -> void:
         abort_box_drag();update_status()
 
 func toggle_recall_workers()->void:
+        if mp_client_command("recall_workers",{}):return
         var tc:=selected_building
         if not is_instance_valid(tc) or tc.team!=local_player_team or tc.building_type!="Town Center" or tc.health<=0:
                 return
@@ -1792,6 +1835,7 @@ func begin_volley_focus_targeting()->void:
         help_label.text="Tap a new enemy or ground point to reposition the Volley Focus circle."
 
 func issue_volley_focus(center:Vector2)->void:
+        if mp_client_command("volley",{"pos":center}):return
         var participants:=get_volley_focus_targeting_units()
         if participants.size()<VOLLEY_FOCUS_MIN_UNITS:
                 volley_focus_target_mode=false
@@ -2119,6 +2163,7 @@ func defend_zone_inset_clamp(p:Vector2)->Vector2:
         return Vector2(clampf(p.x,rect.position.x+12.0,rect.end.x-12.0),clampf(p.y,rect.position.y+12.0,rect.end.y-12.0))
 
 func issue_defend_zone(center:Vector2)->void:
+        if mp_client_command("defend",{"pos":center}):return
         defend_zone_target_mode=false
         var participants:=selected_combat_units()
         if participants.is_empty():
@@ -2421,6 +2466,7 @@ func detach_unit_from_protect_zone(unit:Node2D)->void:
         if roster.has(unit):roster.erase(unit);active_protect_zone["roster"]=roster
 
 func issue_protect_building(structure:Node2D)->void:
+        if mp_client_command("protect",{"building":int(structure.get("net_id")) if is_instance_valid(structure) else -1}):return
         protect_target_mode=false
         var participants:=selected_combat_units()
         refresh_protect_building_button()
@@ -2596,6 +2642,7 @@ func patrol_config_tap(pos:Vector2)->void:
         issue_patrol_route(point_a,point_b)
 
 func issue_patrol_route(point_a:Vector2,point_b:Vector2)->void:
+        if mp_client_command("patrol",{"a":point_a,"b":point_b}):return
         patrol_target_mode=false
         var participants:=selected_combat_units()
         refresh_patrol_button()
@@ -2827,6 +2874,7 @@ func refresh_pincer_flank_button()->void:
 
 
 func toggle_pincer_flank()->void:
+        if mp_client_command("formation",{"kind":"pincer_flank"}):return
         if not active_pincer_flank.is_empty() or not pending_pincer_flank.is_empty():
                 cancel_pincer_flank()
                 help_label.text="Pincer Flank OFF: normal unit control restored."
@@ -3381,6 +3429,7 @@ func _update_tactic_own_teams()->void:
         double_front_pressure.own_team=local_player_team
 
 func activate_unbreakable_phalanx()->void:
+        if mp_client_command("formation",{"kind":"phalanx"}):return
         if not phalanx_units.is_empty():return
         var own:=local_player_team
         var members:Array=PhalanxScript.collect_members(selected,own)
@@ -3597,6 +3646,7 @@ func map_center()->Vector2:
         return grid_to_screen(Vector2i(GRID.x/2,GRID.y/2))
 
 func activate_fighting_retreat()->void:
+        if mp_client_command("formation",{"kind":"fighting_retreat"}):return
         var own:=local_player_team
         if tactic_manager.is_tactic_active("fighting_retreat",own):return
         var archers:Array=[]
@@ -3658,6 +3708,7 @@ func refresh_fighting_retreat_button()->void:
         fighting_retreat_button.visible=has_archer and has_shield
 
 func activate_siege_escort()->void:
+        if mp_client_command("formation",{"kind":"siege_escort"}):return
         var own:=local_player_team
         if tactic_manager.is_tactic_active("siege_escort",own):return
         var siege_units:Array=[]
@@ -3845,6 +3896,7 @@ func begin_shielded_advance_targeting()->void:
         help_label.text="Shielded Advance ON: tap the first destination. Later move orders will preserve the ranks."
 
 func disable_shielded_advance()->void:
+        if mp_client_command("formation",{"kind":"shielded_advance_off"}):return
         shielded_advance_enabled=false
         shielded_advance_target_mode=false
         for unit in active_shielded_formation.get("participants",[]):
@@ -3867,6 +3919,7 @@ func get_active_shielded_formation_for_selection()->Dictionary:
         return active_shielded_formation
 
 func issue_shielded_advance(target_pos:Vector2)->void:
+        if mp_client_command("formation",{"kind":"shielded_advance","pos":target_pos}):return
         shielded_advance_target_mode=false
         var target_cell:=world_to_grid(target_pos)
         if target_cell.x<0 or target_cell.y<0 or target_cell.x>=GRID.x or target_cell.y>=GRID.y:
@@ -4037,6 +4090,7 @@ func refresh_command_buttons()->void:
         hold_button.text="Release Hold" if all_holding else "Hold Position"
 
 func toggle_selected_hold()->void:
+        if mp_client_command("hold",{}):return
         var combat:=selected_combat_units()
         if combat.is_empty():return
         var enable:=false
@@ -4072,6 +4126,7 @@ func refresh_shield_wall_button()->void:
         shield_wall_button.text="Cancel Shield Wall" if all_active else "Activate Shield Wall"
 
 func toggle_selected_shield_wall()->void:
+        if mp_client_command("shield_wall",{}):return
         var shield_units:Array[Node2D]=[]
         for unit in selected:
                 if is_instance_valid(unit) and unit.team==local_player_team and unit.health>0 and unit.has_method("is_large_shield_bearer") and unit.is_large_shield_bearer():
@@ -4285,6 +4340,7 @@ func release_siege_tower_passengers(tower:Node2D)->void:
                 siege_tower_unload_mode=false
 
 func assign_worker_to_resource_production(worker:Node2D,resource_type:String)->void:
+        if mp_client_command("assign_worker",{"worker":int(worker.get("net_id")) if is_instance_valid(worker) else -1,"resource":resource_type}):return
         if not is_instance_valid(worker):return
         var building_type={"wood":"Lumber Mill","food":"Mill","gold":"Gold Mine","stone":"Quarry"}.get(resource_type,"")
         if building_type=="":
@@ -4305,6 +4361,7 @@ func assign_worker_to_resource_production(worker:Node2D,resource_type:String)->v
                 worker.production_target_building=nearest
 
 func attack_or_move(target_pos:Vector2) -> void:
+        if mp_client_command("order",mp_order_params(target_pos)):return
         if is_instance_valid(rally_setting_building):
                 finish_setting_rally_point(target_pos)
                 return
@@ -5339,6 +5396,7 @@ func find_production_building(building_type:String,require_complete:bool=true,te
 var worker_training_center:Node2D=null
 
 func start_worker_training(team:int=-1)->void:
+        if team<0 and mp_client_command("train_worker",{}):return
         var owner_team:=local_player_team if team<0 else team
         if float(team_worker_training_remaining.get(owner_team,0.0))>0.0:
                 return
@@ -5469,6 +5527,7 @@ func set_team_blacksmith_path(team:int,path:String)->void:
         else:enemy_blacksmith_path=path
 
 func activate_blacksmith_upgrade(key:String)->void:
+        if mp_client_command("blacksmith",{"key":key}):return
         var owner_team:=local_player_team
         var tiers:Dictionary=blacksmith_upgrades if owner_team==0 else enemy_blacksmith_upgrades
         var current_tier=int(tiers.get(key,0))
@@ -5589,6 +5648,7 @@ func open_blacksmith_window()->void:
 
 func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_group:String, label:String, team:int=-1)->void:
         if data==null:return
+        if team<0 and mp_client_command("recruit",{"unit":str(data.unit_id)}):return
         var owner_team:=local_player_team if team<0 else team
         var source_building:Node2D=find_production_building(required_building_type,true,owner_team)
         if source_building==null:
@@ -5621,6 +5681,7 @@ func recruit_data_unit(data:Resource, required_building_type:String, blacksmith_
 
 
 func recruit_general(general_id:String,hall:Node2D,team:int=-1)->void:
+        if team<0 and mp_client_command("general",{"general_id":general_id,"hall":int(hall.get("net_id")) if is_instance_valid(hall) else -1}):return
         var owner_team:=local_player_team if team<0 else team
         var pool=general_manager if owner_team==0 else enemy_general_manager
         if not is_instance_valid(hall) or hall.team!=owner_team or hall.building_type!="Generals Hall" or not hall.is_complete or hall.health<=0:
@@ -5770,6 +5831,7 @@ func recruit_crossbowman()->void:
         recruit_data_unit(CROSSBOWMAN_DATA,"Archery Range","archery","Crossbowman")
 
 func recruit_medic(center:Node2D)->void:
+        if mp_client_command("recruit",{"unit":"medic"}):return
         if not is_instance_valid(center) or center.team not in [0,1] or center.building_type!="Healing Center" or not center.is_complete or center.health<=0 or center.building_upgrade_level<2:
                 help_label.text="Healing Center Level 2 required"
                 return
@@ -5795,6 +5857,7 @@ func recruit_medic(center:Node2D)->void:
         help_label.text="Medic recruited!"
 
 func recruit_soldier() -> void:
+        if mp_client_command("recruit",{"unit":"light_infantry"}):return
         var data:Resource=LIGHT_INFANTRY_DATA
         var owner_team:=local_player_team
         var barracks:Node2D=find_production_building("Barracks",true,owner_team)
@@ -5823,6 +5886,7 @@ func recruit_soldier() -> void:
         help_label.text="Soldier recruited!"
 
 func recruit_archer() -> void:
+        if mp_client_command("recruit",{"unit":"archer"}):return
         var data:Resource=ARCHER_DATA
         var owner_team:=local_player_team
         var archery_range:Node2D=find_production_building("Archery Range",true,owner_team)
@@ -5851,6 +5915,7 @@ func recruit_archer() -> void:
         help_label.text="Archer recruited!"
 
 func recruit_cavalry() -> void:
+        if mp_client_command("recruit",{"unit":"cavalry"}):return
         var data:Resource=CAVALRY_DATA
         var owner_team:=local_player_team
         var stable:Node2D=find_production_building("Stable",true,owner_team)
@@ -5885,6 +5950,7 @@ func recruit_heavy_cavalry()->void:
         recruit_data_unit(HEAVY_CAVALRY_DATA,"Stable","stable","Heavy Cavalry")
 
 func recruit_heavy_infantry() -> void:
+        if mp_client_command("recruit",{"unit":"heavy_infantry"}):return
         var data:Resource=HEAVY_INFANTRY_DATA
         var owner_team:=local_player_team
         var barracks:Node2D=find_production_building("Barracks",true,owner_team)
@@ -6419,6 +6485,9 @@ func create_wall_preview_confirm_button()->void:
 
 func confirm_wall_preview()->void:
         if not wall_preview_mode or not wall_preview_has_start:return
+        if mp_client_command("wall",{"start":wall_preview_start_pos,"end":wall_preview_end_pos}):
+                cancel_wall_preview()
+                return
         var positions:=calculate_wall_preview_positions()
         var angle:=get_wall_preview_angle()
         var cost_per_segment:Dictionary=building_cost.get("Wall",{})
@@ -6802,6 +6871,9 @@ func create_team_building(building_type:String,pos:Vector2,team:int,complete:boo
 
 func place_building(pos:Vector2) -> void:
         if not placing_building: return
+        if mp_client_command("place",{"building":pending_building,"pos":pos}):
+                cancel_build_placement()
+                return
         pos=get_placement_position(pos)
         if not is_building_placement_valid(pos):
                 help_label.text="Invalid placement: red preview cannot be placed"
@@ -6831,6 +6903,7 @@ func find_upgrading_building_at(pos:Vector2)->Node2D:
         return null
 
 func assign_selected_workers_to_upgrade(structure:Node2D)->void:
+        if mp_client_command("assign_builders",{"site":int(structure.get("net_id")) if is_instance_valid(structure) else -1}):return
         if not is_instance_valid(structure) or not structure.is_upgrading:return
         var assigned:=0
         var rejected:=0
@@ -6856,6 +6929,7 @@ func find_unfinished_building_at(pos:Vector2)->Node2D:
         return null
 
 func cancel_selected_construction()->void:
+        if mp_client_command("cancel_construction",{"building":int(selected_building.get("net_id")) if is_instance_valid(selected_building) else -1}):return
         var site=selected_building
         if not is_instance_valid(site) or site.is_complete or not construction_sites.has(site):
                 help_label.text="Select an unfinished building first"
@@ -6905,6 +6979,7 @@ func cancel_selected_construction()->void:
         update_status()
 
 func demolish_selected_building()->void:
+        if mp_client_command("demolish",{"building":int(selected_building.get("net_id")) if is_instance_valid(selected_building) else -1}):return
         var structure=selected_building
         if not is_instance_valid(structure) or structure.team!=local_player_team or not structure.is_complete or structure.building_type=="Town Center" or not team_buildings(structure.team).has(structure):
                 help_label.text="Select a completed building to demolish"
@@ -7110,6 +7185,7 @@ func _begin_team_structure_upgrade(structure:Node2D,cost:Dictionary,tc_upgrade:b
         return true
 
 func upgrade_selected_town_center()->void:
+        if mp_client_command("upgrade_tc",{"building":int(selected_building.get("net_id")) if is_instance_valid(selected_building) else -1}):return
         var tc=selected_building
         if not is_instance_valid(tc) or tc.team!=local_player_team or tc.building_type!="Town Center" or tc.town_center_level>=2 or tc.is_upgrading:
                 help_label.text="Town Center is already upgrading or cannot be upgraded"
@@ -7134,6 +7210,7 @@ func find_town_center_level(team:int=-1)->int:
         return 1
 
 func upgrade_selected_building()->void:
+        if mp_client_command("upgrade_building",{"building":int(selected_building.get("net_id")) if is_instance_valid(selected_building) else -1}):return
         var b=selected_building
         if not is_instance_valid(b) or b.team!=local_player_team or not b.is_complete or b.building_type=="Town Center" or b.is_upgrading or b.building_upgrade_level>=2:
                 help_label.text="Select an eligible completed building"
@@ -7164,6 +7241,7 @@ func upgrade_selected_building()->void:
 
 
 func fortify_selected_keep(b:Node2D)->void:
+        if mp_client_command("fortify",{"building":int(b.get("net_id")) if is_instance_valid(b) else -1}):return
         if not is_instance_valid(b) or b.team!=local_player_team or b.building_type!="Keep" or not b.is_complete:
                 return
         if b.building_upgrade_level<2:
@@ -7326,6 +7404,7 @@ func toggle_fog()->void:
         help_label.text="Fog of war enabled — scouts and towers reveal the map" if fog.enabled else "Fog of war disabled"
 
 func toggle_player_auto_attack()->void:
+        if mp_client_command("auto_attack",{"enabled":not team_auto_attack_enabled(local_player_team)}):return
         var owner_team:=local_player_team
         if owner_team==0:
                 player_auto_attack=not player_auto_attack
@@ -7403,6 +7482,13 @@ func _process(delta:float) -> void:
         # Phase 13: match lifecycle freeze - the result screen (HUD, ALWAYS
         # processing) stays interactive while the simulation stops.
         if match_over:return
+        # Multiplayer client: presentation-only step. Every authoritative
+        # system (AI, economy, combat, construction, production) runs on the
+        # host and arrives through replication; the client never mutates
+        # gameplay state locally.
+        if mp_client_world:
+                mp_client_step(delta)
+                return
         sim_time+=delta
         audio.sim_time=sim_time
         refresh_frame_caches()
@@ -7549,6 +7635,604 @@ func _process(delta:float) -> void:
         if motion!=Vector2.ZERO:
                 camera_offset+=motion.normalized()*520.0*delta
                 update_view()
+        # Host authority: replicate the world to the client (10 Hz snapshots
+        # + reliable spawn/despawn/economy events) - no-op without a session.
+        if mp!=null:
+                mp.call("mp_server_tick",delta)
+
+# ============================================================
+# Multiplayer foundation integration (see the state block near the top and
+# scripts/net/net_session.gd). OFFLINE SAFETY: every function below either
+# early-returns when no session is attached or is only called from a session
+# path, so the classic PvE flow is byte-identical without a session.
+# ============================================================
+
+# --- session attachment ---
+func mp_setup_session()->void:
+        var session_path:String=mp_session_path_override
+        if session_path=="":session_path=NetGlobalsScript.client_session_path
+        var session:=get_node_or_null(session_path)
+        if session==null or not session.has_method("attach_game"):return
+        mp_session_node=session
+        if not session.session_role_changed.is_connected(_mp_on_session_role_changed):
+                session.session_role_changed.connect(_mp_on_session_role_changed)
+        if not session.session_terminated.is_connected(_mp_on_session_terminated):
+                session.session_terminated.connect(_mp_on_session_terminated)
+        mp_attach_session(session)
+
+func mp_attach_session(session:Node)->void:
+        if session.call("attach_game",self):
+                mp=session
+                mp_client_world=bool(session.call("is_client_role"))
+                mp_session_team=int(session.call("session_team_for_local"))
+                mp_configure_match()
+        else:
+                mp=null
+                mp_client_world=false
+
+func _mp_on_session_role_changed(_role:int)->void:
+        # Host: the registry gains its client mid-session; client: the local
+        # instance joins after boot. Either way, (re)try the attachment.
+        if mp_session_node!=null and is_instance_valid(mp_session_node):
+                mp_attach_session(mp_session_node)
+        # A client world that booted while the handshake was still running
+        # notifies the host as soon as the session reaches the config stage.
+        if mp_client_world and mp!=null and is_instance_valid(mp) and mp.call("awaiting_client_world"):
+                mp.call("notify_client_world_ready")
+
+func _mp_on_session_terminated(reason:String)->void:
+        # The peer left mid-session: freeze the local world and show why.
+        game_paused=true
+        get_tree().paused=true
+        mp_client_world=false
+        if is_instance_valid(help_label):help_label.text=reason
+
+func mp_configure_match()->void:
+        # A PvP session is two humans: the AI driver is detached from both
+        # teams through the EXISTING controller layer (PvE keeps its defaults;
+        # the AI stays fully available offline).
+        set_team_controller(0,TEAM_CONTROLLER_HUMAN)
+        set_team_controller(1,TEAM_CONTROLLER_HUMAN)
+        local_player_team=mp_session_team
+        _update_tactic_own_teams()
+        if mp_client_world and fog!=null:
+                fog.compute_team=1
+                fog.perspective_team=1
+        update_status()
+
+func open_lan_menu()->void:
+        var session:=get_node_or_null(NetGlobalsScript.client_session_path)
+        if session==null or not session.has_method("build_lan_menu"):return
+        session.call("build_lan_menu",hud)
+
+# --- match start (host / client) ---
+func mp_host_start_match()->void:
+        if is_instance_valid(start_menu_panel):start_menu_panel.queue_free();start_menu_panel=null
+        apply_match_seed(mp.call("match_seed_value"))
+        daynight_enabled=mp.call("match_daynight_value")
+        game_paused=false
+        get_tree().paused=false
+        if is_instance_valid(pause_toggle_button):pause_toggle_button.text=I18NScript.t("pause")
+        decision_log.append({"t":0.0,"type":"start","seed":match_seed,"difficulty":enemy_difficulty,"archetype":enemy_archetype,"daynight":daynight_enabled,"mode":"lan_host"})
+        play_audio("click")
+
+func mp_client_start_match()->void:
+        if is_instance_valid(start_menu_panel):start_menu_panel.queue_free();start_menu_panel=null
+        if mp!=null:mp.call("close_lan_menu")
+        # The client does NOT run apply_match_seed: world objects (resources,
+        # landmarks, buildings, units) are replicated by the host; spawning
+        # them locally would duplicate every replica.
+        match_seed=mp.call("match_seed_value")
+        daynight_enabled=mp.call("match_daynight_value")
+        refresh_blocked_cell_cache()
+        game_paused=false
+        get_tree().paused=false
+        decision_log.append({"t":0.0,"type":"start","seed":match_seed,"daynight":daynight_enabled,"mode":"lan_client"})
+
+# --- client replica loop ---
+func mp_client_step(delta:float)->void:
+        sim_time+=delta
+        mp_client_economy_clock-=delta
+        if mp_client_economy_clock<=0.0:
+                mp_client_economy_clock=0.5
+                update_status()
+        if placing_building and is_instance_valid(building_ghost):update_building_ghost()
+        var motion:=Vector2.ZERO
+        if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): motion.x+=1
+        if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): motion.x-=1
+        if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): motion.y+=1
+        if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): motion.y-=1
+        if motion!=Vector2.ZERO:
+                camera_offset+=motion.normalized()*520.0*delta
+                update_view()
+
+# --- client request layer ---
+# Entry gates call this FIRST: on a client it encodes the request (plus the
+# net ids of the locally selected units) and returns true so the caller
+# skips the authoritative path. Offline/host callers get false and proceed
+# exactly as before.
+func mp_client_command(op:String,params:Dictionary)->bool:
+        if mp==null or not mp_client_world:return false
+        var ids:Array=[]
+        for unit in selected:
+                if is_instance_valid(unit) and int(unit.get("net_id"))>=0:ids.append(int(unit.get("net_id")))
+        mp.call("client_send_command",op,params,ids)
+        return true
+
+func mp_order_params(target_pos:Vector2)->Dictionary:
+        var params:Dictionary={"pos":target_pos}
+        if is_instance_valid(rally_setting_building):params["rally_building"]=int(rally_setting_building.get("net_id"))
+        return params
+
+# --- host: remote command validation + execution ---
+func mp_execute_remote_command(sender_peer:int,cmd:Dictionary)->void:
+        if mp==null or not is_instance_valid(mp):return
+        # The acting team ALWAYS comes from the server-side registry; nothing
+        # in the payload can change it.
+        var team_variant:Variant=mp.call("registry_team_for_peer",sender_peer)
+        if team_variant==null:return
+        var team:=int(team_variant)
+        var op:=str(cmd.get("op",""))
+        var params_raw:Variant=cmd.get("params",{})
+        var params:Dictionary=params_raw if params_raw is Dictionary else {}
+        var ids_raw:Variant=cmd.get("units",[])
+        var ids:Array=ids_raw if ids_raw is Array else []
+        var pos_value:Variant=params.get("pos",Vector2.ZERO)
+        var pos:Vector2=pos_value if pos_value is Vector2 else Vector2.ZERO
+        var text_before:="" if not is_instance_valid(help_label) else help_label.text
+        var ok:=false
+        match op:
+                "order":
+                        ok=mp_begin_command_context(team,ids)
+                        if ok:
+                                var rally_id:=mp_int_param(params,"rally_building",-1)
+                                if rally_id>=0:
+                                        var rally_building:Node2D=mp_resolve_building_by_id(rally_id)
+                                        if rally_building!=null and rally_building.team==team:rally_setting_building=rally_building
+                                attack_or_move(pos)
+                                mp_end_command_context()
+                "stop":
+                        ok=mp_begin_command_context(team,ids)
+                        if ok:
+                                mp_command_stop_selected()
+                                mp_end_command_context()
+                "patrol":
+                        ok=mp_begin_command_context(team,ids)
+                        if ok:
+                                var a_value:Variant=params.get("a",Vector2.ZERO)
+                                var b_value:Variant=params.get("b",Vector2.ZERO)
+                                issue_patrol_route(a_value if a_value is Vector2 else Vector2.ZERO,b_value if b_value is Vector2 else Vector2.ZERO)
+                                mp_end_command_context()
+                "defend":
+                        ok=mp_begin_command_context(team,ids)
+                        if ok:
+                                issue_defend_zone(pos)
+                                mp_end_command_context()
+                "protect":
+                        var structure:=mp_resolve_building_by_id(mp_int_param(params,"building",-1))
+                        if structure!=null and structure.team==team:
+                                ok=mp_begin_command_context(team,ids,structure)
+                                if ok:
+                                        issue_protect_building(structure)
+                                        mp_end_command_context()
+                "volley":
+                        ok=mp_begin_command_context(team,ids)
+                        if ok:
+                                issue_volley_focus(pos)
+                                mp_end_command_context()
+                "hold":
+                        ok=mp_begin_command_context(team,ids)
+                        if ok:
+                                toggle_selected_hold()
+                                mp_end_command_context()
+                "shield_wall":
+                        ok=mp_begin_command_context(team,ids)
+                        if ok:
+                                toggle_selected_shield_wall()
+                                mp_end_command_context()
+                "formation":
+                        ok=mp_begin_command_context(team,ids)
+                        if ok:
+                                mp_run_formation_op(str(params.get("kind","")),pos)
+                                mp_end_command_context()
+                "place":
+                        ok=mp_run_place_op(team,params,pos)
+                "wall":
+                        ok=mp_run_wall_op(team,params)
+                "train_worker":
+                        ok=mp_begin_command_context(team,[])
+                        if ok:
+                                start_worker_training(team)
+                                mp_end_command_context()
+                "recruit":
+                        ok=mp_begin_command_context(team,[])
+                        if ok:
+                                mp_run_recruit_op(str(params.get("unit","")),team)
+                                mp_end_command_context()
+                "general":
+                        ok=mp_run_general_op(team,params)
+                "rally":
+                        var general:=mp_resolve_unit_by_id(mp_int_param(params,"unit",-1))
+                        if general!=null and general.team==team and general.is_general:
+                                ok=mp_begin_command_context(team,[])
+                                if ok:
+                                        activate_general_rally(general)
+                                        mp_end_command_context()
+                "upgrade_tc","upgrade_building","fortify","demolish","cancel_construction":
+                        var structure:=mp_resolve_building_by_id(mp_int_param(params,"building",-1))
+                        if structure!=null and structure.team==team:
+                                ok=mp_begin_command_context(team,[],structure)
+                                if ok:
+                                        match op:
+                                                "upgrade_tc":upgrade_selected_town_center()
+                                                "upgrade_building":upgrade_selected_building()
+                                                "fortify":fortify_selected_keep(structure)
+                                                "demolish":demolish_selected_building()
+                                                "cancel_construction":cancel_selected_construction()
+                                        mp_end_command_context()
+                "market":
+                        ok=true
+                        var result:Dictionary=market_exchange_for_team(team,str(params.get("sell","food")),str(params.get("buy","gold")),mp_int_param(params,"amount",0))
+                        mp.call("send_help_feedback",sender_peer,str(result.get("msg","")))
+                "blacksmith":
+                        ok=mp_begin_command_context(team,[])
+                        if ok:
+                                activate_blacksmith_upgrade(str(params.get("key","")))
+                                mp_end_command_context()
+                "motivation":
+                        ok=mp_begin_command_context(team,[])
+                        if ok:
+                                activate_motivation_effect(team)
+                                mp_end_command_context()
+                "auto_attack":
+                        ok=true
+                        team_auto_attack[team]=bool(params.get("enabled",true))
+                "recall_workers":
+                        ok=mp_begin_command_context(team,[])
+                        if ok:
+                                toggle_recall_workers()
+                                mp_end_command_context()
+                "garrison":
+                        var keep:=mp_resolve_building_by_id(mp_int_param(params,"keep",-1))
+                        if keep!=null and keep.team==team:
+                                ok=mp_begin_command_context(team,ids,keep)
+                                if ok:
+                                        garrison_selected_units(keep)
+                                        mp_end_command_context()
+                "release_keep":
+                        var keep:=mp_resolve_building_by_id(mp_int_param(params,"keep",-1))
+                        if keep!=null and keep.team==team:
+                                ok=true
+                                release_keep_units(keep)
+                "healing_recall":
+                        var center:=mp_resolve_building_by_id(mp_int_param(params,"center",-1))
+                        if center!=null and center.team==team:
+                                ok=true
+                                recall_injured_to_center(center)
+                "gate_mode":
+                        var gate:=mp_resolve_building_by_id(mp_int_param(params,"building",-1))
+                        if gate!=null and gate.team==team:
+                                ok=true
+                                set_gate_mode_from_panel(gate,str(params.get("mode","open")))
+                "assign_worker":
+                        var worker:=mp_resolve_unit_by_id(mp_int_param(params,"worker",-1))
+                        if worker!=null and worker.team==team:
+                                ok=true
+                                assign_worker_to_resource_production(worker,str(params.get("resource","food")))
+                "assign_builders":
+                        var site:=mp_resolve_building_by_id(mp_int_param(params,"site",-1))
+                        if site!=null:
+                                ok=true
+                                for id_variant in ids:
+                                        var builder:=mp_resolve_unit_by_id(int(id_variant))
+                                        if builder!=null and builder.team==team:builder.call("build_target",site)
+                _:
+                        ok=false
+        var text_after:="" if not is_instance_valid(help_label) else help_label.text
+        if not ok:
+                mp.call("send_help_feedback",sender_peer,"Command rejected: the request failed validation.")
+        elif text_after!="" and text_after!=text_before:
+                mp.call("send_help_feedback",sender_peer,text_after)
+
+# Swaps the shared gameplay context to the remote player's validated set for
+# the duration of ONE synchronous command, then restores the host player's.
+func mp_begin_command_context(team:int,unit_ids:Array,building:Node2D=null)->bool:
+        var validated:Array=mp.call("resolve_ownership",unit_ids,team)
+        if validated.is_empty() and not unit_ids.is_empty():return false
+        mp_saved_local_team=local_player_team
+        mp_saved_selected=selected.duplicate()
+        mp_saved_selected_building=selected_building
+        local_player_team=team
+        selected.clear()
+        for unit in validated:selected.append(unit)
+        if building!=null:selected_building=building
+        return true
+
+func mp_end_command_context()->void:
+        local_player_team=mp_saved_local_team
+        selected.clear()
+        for unit in mp_saved_selected:selected.append(unit)
+        selected_building=mp_saved_selected_building
+
+func mp_command_stop_selected()->void:
+        # Stop = drop orders, hold nothing, stay in place (host-side helper
+        # reusing unit primitives; no duplicated movement system).
+        for unit in selected:
+                if not is_instance_valid(unit):continue
+                unit.target=null
+                unit.harvest_target_node=null
+                unit.storage_target=null
+                unit.build_target_site=null
+                unit.upgrade_target_building=null
+                unit.hold_position=false
+                unit.route=PackedVector2Array()
+                unit.path_pending=false
+                unit.moving=false
+                unit.move_to(unit.position,false)
+
+func mp_run_formation_op(kind:String,pos:Vector2)->void:
+        match kind:
+                "phalanx":activate_unbreakable_phalanx()
+                "fighting_retreat":activate_fighting_retreat()
+                "siege_escort":activate_siege_escort()
+                "shielded_advance":issue_shielded_advance(pos)
+                "shielded_advance_off":disable_shielded_advance()
+                "pincer_flank":toggle_pincer_flank()
+
+func mp_run_place_op(team:int,params:Dictionary,pos:Vector2)->bool:
+        var building_type:=str(params.get("building",""))
+        if not building_cost.has(building_type):return false
+        if not is_position_inside_map(pos):return false
+        if not is_placement_spot_valid(building_type,pos):return false
+        var cost:Dictionary=building_cost[building_type]
+        var stock:Dictionary=team_resources(team)
+        for key in cost:
+                if int(stock.get(key,0))<int(cost[key]):return false
+        pending_building=building_type
+        pending_building_team=team
+        # place_building() gates on placing_building (the local UI flow sets
+        # it); the remote path asserts the same gate and clears it after, so
+        # the host HUD state stays consistent.
+        placing_building=true
+        place_building(pos)
+        var ok:=not placing_building
+        if placing_building:
+                placing_building=false
+                preview_initialized=false
+        return ok
+
+func mp_run_wall_op(team:int,params:Dictionary)->bool:
+        var start_value:Variant=params.get("start",Vector2.ZERO)
+        var end_value:Variant=params.get("end",Vector2.ZERO)
+        var start:Vector2=start_value if start_value is Vector2 else Vector2.ZERO
+        var end:Vector2=end_value if end_value is Vector2 else Vector2.ZERO
+        if not is_position_inside_map(start) or not is_position_inside_map(end):return false
+        wall_preview_mode=true
+        wall_preview_has_start=true
+        wall_preview_start_pos=start
+        wall_preview_end_pos=end
+        wall_preview_start_snapped=false
+        wall_preview_end_snapped=false
+        pending_building_team=team
+        confirm_wall_preview()
+        var ok:=wall_build_batch.size()>0
+        wall_preview_mode=false
+        wall_preview_has_start=false
+        return ok
+
+func mp_run_recruit_op(unit_id:String,team:int)->void:
+        match unit_id:
+                "light_infantry":recruit_soldier()
+                "archer":recruit_archer()
+                "cavalry":recruit_cavalry()
+                "light_cavalry":recruit_light_cavalry()
+                "heavy_cavalry":recruit_heavy_cavalry()
+                "heavy_infantry":recruit_heavy_infantry()
+                "catapult":recruit_catapult()
+                "battering_ram":recruit_battering_ram()
+                "siege_tower":recruit_siege_tower()
+                "scout":recruit_scout()
+                "spearman":recruit_spearman()
+                "large_shield_bearer":recruit_large_shield_bearer()
+                "crossbowman":recruit_crossbowman()
+                "medic":
+                        var center:Node2D=find_production_building("Healing Center",true,team)
+                        if center!=null:recruit_medic(center)
+                        else:help_label.text="Build and complete a Healing Center first"
+
+func mp_run_general_op(team:int,params:Dictionary)->bool:
+        var hall:=mp_resolve_building_by_id(mp_int_param(params,"hall",-1))
+        if hall==null or hall.team!=team or str(hall.building_type)!="Generals Hall":return false
+        recruit_general(str(params.get("general_id","")),hall,team)
+        return true
+
+# --- id resolution helpers (host, one lookup per id) ---
+func mp_resolve_unit_by_id(id:int)->Node2D:
+        if mp==null or id<0:return null
+        var node:Node=mp.call("resolve_node",id)
+        if node!=null and is_instance_valid(node) and node.has_method("net_apply_state"):return node
+        return null
+
+func mp_resolve_building_by_id(id:int)->Node2D:
+        if mp==null or id<0:return null
+        var node:Node=mp.call("resolve_node",id)
+        if node!=null and is_instance_valid(node) and "building_type" in node:return node
+        return null
+
+func mp_int_param(params:Dictionary,key:String,default:int)->int:
+        var value:Variant=params.get(key,default)
+        if value==null:return default
+        return int(value)
+
+# --- client: replication application ---
+func mp_apply_event(event:Dictionary)->void:
+        if not mp_client_world:return
+        match str(event.get("t","")):
+                "spawn_u":mp_spawn_unit_replica(event)
+                "spawn_b":mp_spawn_building_replica(event)
+                "spawn_l":mp_spawn_landmark_replica(event)
+                "spawn_r":mp_spawn_resource_replica(event)
+                "despawn":mp_despawn_replica(mp_int_param(event,"id",-1))
+                "eco":mp_apply_economy_event(event)
+                "help":
+                        if is_instance_valid(help_label):help_label.text=str(event.get("msg",""))
+                "end":end_match(mp_invert_result(str(event.get("host_result",""))))
+
+func mp_apply_state(payload:Dictionary)->void:
+        if not mp_client_world:return
+        if payload.has("eco"):
+                mp_apply_economy_event(payload)
+                return
+        for row_variant in payload.get("u",[]):
+                var row:Array=row_variant if row_variant is Array else []
+                if row.size()<4:continue
+                var unit:Node=mp_net_nodes.get(int(row[0]))
+                if unit!=null and is_instance_valid(unit) and unit.has_method("net_apply_state"):
+                        unit.call("net_apply_state",Vector2(float(row[1]),float(row[2])),int(row[3]))
+        for row_variant in payload.get("b",[]):
+                var row:Array=row_variant if row_variant is Array else []
+                if row.size()<5:continue
+                var structure:Node=mp_net_nodes.get(int(row[0]))
+                if structure!=null and is_instance_valid(structure):
+                        structure.set("health",int(row[1]))
+                        structure.set("is_complete",int(row[2])==1)
+                        structure.set("building_upgrade_level",int(row[3]))
+                        structure.set("is_upgrading",int(row[4])==1)
+                        if structure.has_method("update_health_bar"):structure.call("update_health_bar")
+                        if structure.has_method("update_construction_display"):structure.call("update_construction_display")
+                        if structure.has_method("update_upgrade_display"):structure.call("update_upgrade_display")
+        for row_variant in payload.get("l",[]):
+                var row:Array=row_variant if row_variant is Array else []
+                if row.size()<4:continue
+                var landmark:Node=mp_net_nodes.get(int(row[0]))
+                if landmark!=null and is_instance_valid(landmark):
+                        landmark.set("team",int(row[1]))
+                        landmark.set("capture_progress",float(row[2]))
+                        landmark.set("health",int(row[3]))
+                        if landmark.has_method("refresh_color"):landmark.call("refresh_color")
+        for row_variant in payload.get("r",[]):
+                var row:Array=row_variant if row_variant is Array else []
+                if row.size()<2:continue
+                var node:Node=mp_net_nodes.get(int(row[0]))
+                if node!=null and is_instance_valid(node) and node.has_method("net_apply_amount"):
+                        node.call("net_apply_amount",int(row[1]))
+
+func mp_apply_economy_event(event:Dictionary)->void:
+        var eco_raw:Variant=event.get("eco",{})
+        var eco:Dictionary=eco_raw if eco_raw is Dictionary else {}
+        enemy_resources={"wood":int(eco.get("wood",0)),"food":int(eco.get("food",0)),"gold":int(eco.get("gold",0)),"stone":int(eco.get("stone",0))}
+        enemy_population=mp_int_param(event,"pop",enemy_population)
+        enemy_population_cap=mp_int_param(event,"cap",enemy_population_cap)
+        enemy_storage_capacity=mp_int_param(event,"store",enemy_storage_capacity)
+        update_status()
+
+func mp_spawn_unit_replica(event:Dictionary)->void:
+        var id:=mp_int_param(event,"id",-1)
+        if id<0 or mp_net_nodes.has(id):return
+        var replica:Node2D=UnitScene.instantiate()
+        var team:=mp_int_param(event,"team",0)
+        replica.set_team(team)
+        var kind:=str(event.get("kind","worker"))
+        if kind=="general":
+                var data:Resource=team_general_manager(team).call("get_general",str(event.get("general","")))
+                if data!=null:replica.call("apply_general_data",data)
+        elif kind!="worker":
+                var soldier:Resource=mp_soldier_data_for(kind)
+                if soldier!=null:replica.call("apply_soldier_data",soldier)
+        add_child(replica)
+        replica.call("net_apply_spawn",event)
+        replica.set("net_id",id)
+        units.append(replica)
+        mp_net_nodes[id]=replica
+
+func mp_spawn_building_replica(event:Dictionary)->void:
+        var id:=mp_int_param(event,"id",-1)
+        if id<0 or mp_net_nodes.has(id):return
+        var pos_value:Variant=event.get("pos",Vector2.ZERO)
+        var pos:Vector2=pos_value if pos_value is Vector2 else Vector2.ZERO
+        var team:=mp_int_param(event,"team",0)
+        var structure:Node2D=create_team_building(str(event.get("type","")),pos,team,bool(event.get("complete",true)))
+        structure.set("net_id",id)
+        structure.health=mp_int_param(event,"hp",structure.max_health)
+        structure.building_upgrade_level=mp_int_param(event,"level",1)
+        team_buildings(team).append(structure)
+        if structure.has_method("update_health_bar"):structure.call("update_health_bar")
+        mp_net_nodes[id]=structure
+
+func mp_spawn_landmark_replica(event:Dictionary)->void:
+        var id:=mp_int_param(event,"id",-1)
+        if id<0 or mp_net_nodes.has(id):return
+        var node:Node2D=Node2D.new()
+        node.set_script(LandmarkScript)
+        add_child(node)
+        node.call("setup",str(event.get("kind","Shrine")),-1)
+        var pos_value:Variant=event.get("pos",Vector2.ZERO)
+        node.position=pos_value if pos_value is Vector2 else Vector2.ZERO
+        node.z_index=2
+        node.set("net_id",id)
+        landmarks.append(node)
+        mp_net_nodes[id]=node
+
+func mp_spawn_resource_replica(event:Dictionary)->void:
+        var id:=mp_int_param(event,"id",-1)
+        if id<0 or mp_net_nodes.has(id):return
+        var node:Node2D=Node2D.new()
+        node.set_script(ResourceNodeScript)
+        node.resource_type=str(event.get("type","wood"))
+        node.amount=mp_int_param(event,"amount",0)
+        var pos_value:Variant=event.get("pos",Vector2.ZERO)
+        node.position=pos_value if pos_value is Vector2 else Vector2.ZERO
+        add_child(node)
+        resource_nodes.append(node)
+        node.set("net_id",id)
+        mp_net_nodes[id]=node
+
+func mp_despawn_replica(id:int)->void:
+        if id<0 or not mp_net_nodes.has(id):return
+        var node:Node=mp_net_nodes.get(id)
+        if node!=null and is_instance_valid(node):
+                units.erase(node)
+                buildings.erase(node)
+                enemy_buildings.erase(node)
+                landmarks.erase(node)
+                resource_nodes.erase(node)
+                selected.erase(node)
+                node.queue_free()
+        mp_net_nodes.erase(id)
+
+func mp_invert_result(result:String)->String:
+        if result=="victory":return "defeat"
+        if result=="defeat":return "victory"
+        return result
+
+func mp_soldier_data_for(unit_id:String)->Resource:
+        match unit_id:
+                "light_infantry":return LIGHT_INFANTRY_DATA
+                "archer":return ARCHER_DATA
+                "cavalry":return CAVALRY_DATA
+                "light_cavalry":return LIGHT_CAVALRY_DATA
+                "heavy_cavalry":return HEAVY_CAVALRY_DATA
+                "heavy_infantry":return HEAVY_INFANTRY_DATA
+                "catapult":return CATAPULT_DATA
+                "battering_ram":return BATTERING_RAM_DATA
+                "siege_tower":return SIEGE_TOWER_DATA
+                "scout":return SCOUT_DATA
+                "spearman":return SPEARMAN_DATA
+                "crossbowman":return CROSSBOWMAN_DATA
+                "large_shield_bearer":return LARGE_SHIELD_BEARER_DATA
+                "medic":return MEDIC_DATA
+        return null
+
+# Replication descriptors for a unit (host side): kind drives the client's
+# replica construction (worker / unit_id / general + its definition id).
+func mp_unit_kind_for(unit:Node2D)->String:
+        if unit.is_general and unit.general_data!=null:return "general"
+        if unit.soldier_data==null:return "worker"
+        return str(unit.soldier_data.unit_id)
+
+func mp_general_id_for(unit:Node2D)->String:
+        if unit.is_general and unit.general_data!=null:return str(unit.general_data.general_id)
+        return ""
 
 func create_enemy_base() -> void:
         # Visible enemy settlement on the opposite side of the map, built with the same rules as the player's.
@@ -8121,6 +8805,7 @@ func get_worker_production_amount(building:Node2D)->int:
         return int(round(amount))
 
 func activate_motivation_effect(team:int=-1)->void:
+        if team<0 and mp_client_command("motivation",{}):return
         var owner_team:=local_player_team if team<0 else team
         var center:=get_motivation_center(owner_team)
         if center==null or center!=selected_building:
@@ -8201,6 +8886,7 @@ func open_healing_center_window()->void:
         var close_button:=Button.new();close_button.text="Close";close_button.pressed.connect(close_building_action_window);v.add_child(close_button)
 
 func recall_injured_to_center(center:Node2D)->void:
+        if mp_client_command("healing_recall",{"center":int(center.get("net_id")) if is_instance_valid(center) else -1}):return
         if not is_instance_valid(center) or not center.is_complete:return
         var recalled:=0
         for unit in units:
@@ -8228,6 +8914,7 @@ func pay_healing_cost(unit:Node2D,center:Node2D)->bool:
         return true
 
 func garrison_selected_units(keep:Node2D)->void:
+        if mp_client_command("garrison",{"keep":int(keep.get("net_id")) if is_instance_valid(keep) else -1}):return
         if not is_instance_valid(keep) or keep.building_type!="Keep" or keep.team!=local_player_team or not keep.is_complete:return
         var occupied:=0
         for unit in units:
@@ -8268,6 +8955,7 @@ func garrison_selected_units(keep:Node2D)->void:
         update_status()
 
 func release_keep_units(keep:Node2D)->void:
+        if mp_client_command("release_keep",{"keep":int(keep.get("net_id")) if is_instance_valid(keep) else -1}):return
         if not is_instance_valid(keep) or keep.building_type!="Keep":return
         var released:=0
         for unit in units:
@@ -8526,6 +9214,7 @@ func close_building_action_window()->void:
         building_action_panel=null
 
 func set_gate_mode_from_panel(gate:Node2D,mode:String)->void:
+        if mp_client_command("gate_mode",{"building":int(gate.get("net_id")) if is_instance_valid(gate) else -1,"mode":mode}):return
         if not is_instance_valid(gate) or not gate.is_gate:
                 return
         gate.set_gate_mode(mode)
@@ -8784,35 +9473,36 @@ func update_market_preview(_value:float)->void:
         market_amount_spin.max_value=max(10,int(stock.get(sell_type,0)))
 
 func execute_market_exchange()->void:
-        var owner_team:=local_player_team
-        var stock:Dictionary=team_resources(owner_team)
+        if mp_client_command("market",{"sell":market_resource_name(market_sell_option.selected),"buy":market_resource_name(market_buy_option.selected),"amount":int(market_amount_spin.value)}):return
         var sell_type=market_resource_name(market_sell_option.selected)
         var buy_type=market_resource_name(market_buy_option.selected)
         var amount=int(market_amount_spin.value)
+        var result:Dictionary=market_exchange_for_team(local_player_team,sell_type,buy_type,amount)
+        if is_instance_valid(market_preview_label):market_preview_label.text=str(result.get("msg","Exchange failed."))
+        update_market_preview(0)
+
+# Shared market core (identical rules/messages as before): also the host-side
+# executor for a client's market request.
+func market_exchange_for_team(owner_team:int,sell_type:String,buy_type:String,amount:int)->Dictionary:
+        var stock:Dictionary=team_resources(owner_team)
         if sell_type==buy_type:
-                market_preview_label.text="Choose two different resources."
-                return
+                return {"ok":false,"msg":"Choose two different resources."}
         if amount<MARKET_MIN_AMOUNT:
-                market_preview_label.text="Minimum sale is 10 units."
-                return
+                return {"ok":false,"msg":"Minimum sale is 10 units."}
         if amount>int(stock.get(sell_type,0)):
-                market_preview_label.text="Not enough %s." % sell_type.capitalize()
-                return
+                return {"ok":false,"msg":"Not enough %s." % sell_type.capitalize()}
         var received=market_received_amount(sell_type,buy_type,amount)
         if received<1:
-                market_preview_label.text="Exchange amount is too small."
-                return
+                return {"ok":false,"msg":"Exchange amount is too small."}
         var total:=0
         for res_key in ["food","wood","gold","stone"]:
                 total+=int(stock.get(res_key,0))
         if total-amount+received>team_storage_capacity(owner_team):
-                market_preview_label.text="Storage limit would be exceeded."
-                return
+                return {"ok":false,"msg":"Storage limit would be exceeded."}
         stock[sell_type]=int(stock[sell_type])-amount;economy_ledger_spend(owner_team,sell_type,amount)
         stock[buy_type]=int(stock.get(buy_type,0))+received;economy_ledger_gain(owner_team,buy_type,received)
         update_status()
-        update_market_preview(0)
-        market_preview_label.text="Exchange successful: %d %s for %d %s." % [amount,sell_type.capitalize(),received,buy_type.capitalize()]
+        return {"ok":true,"msg":"Exchange successful: %d %s for %d %s." % [amount,sell_type.capitalize(),received,buy_type.capitalize()]}
 
 
 
@@ -8908,6 +9598,7 @@ func process_rally_cooldowns(delta:float)->void:
         for key in expired:rally_cooldowns.erase(key)
 
 func activate_general_rally(general:Node2D)->void:
+        if mp_client_command("rally",{"unit":int(general.get("net_id")) if is_instance_valid(general) else -1}):return
         if not is_instance_valid(general) or not general.is_general or general.health<=0 or match_over:return
         var key:int=general.get_instance_id()
         if float(rally_cooldowns.get(key,0.0))>0.0:
@@ -8959,6 +9650,10 @@ func end_match(result:String)->void:
         save_system.record_last_match(self)
         play_audio("victory" if result=="victory" else "defeat")
         build_result_screen()
+        # Multiplayer: the host decides the verdict and broadcasts it; the
+        # client inverts the perspective (host victory = client defeat).
+        if mp!=null and not mp_client_world:
+                mp.call("broadcast_match_end",match_result)
         if is_instance_valid(help_label):
                 help_label.text="Battle over: "+match_result
 
@@ -9052,8 +9747,11 @@ func build_phase13_ui()->void:
                 decision_log.append({"t":0.0,"type":"archetype","value":enemy_archetype})
         build_phase13_hud()
         # The start menu is interactive-only and must never gate the test
-        # suite: headless boots straight into play.
+        # suite: headless boots straight into play. A multiplayer client skips
+        # it too: the session handshake controls its match start.
         if DisplayServer.get_name()=="headless":
+                return
+        if mp_client_world:
                 return
         build_start_menu()
         if is_instance_valid(help_label):
@@ -9116,6 +9814,11 @@ func build_start_menu()->void:
         start_btn.custom_minimum_size=Vector2(0,48)
         start_btn.pressed.connect(start_match_from_menu)
         box.add_child(start_btn)
+        var mp_button:=Button.new()
+        mp_button.text="Multiplayer (LAN)"
+        mp_button.custom_minimum_size=Vector2(0,42)
+        mp_button.pressed.connect(open_lan_menu)
+        box.add_child(mp_button)
         # Freeze the world behind the menu until the player starts.
         game_paused=true
         get_tree().paused=true

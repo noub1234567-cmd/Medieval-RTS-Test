@@ -3,6 +3,18 @@ extends Node2D
 var resource_type:String="wood"
 var amount:int=5000
 var depleted:bool=false
+# Multiplayer: authoritative id assigned by the host session (-1 offline).
+var net_id:int=-1
+
+# Client replica: the host owns harvesting; this node only refreshes the
+# visual amount from replicated state.
+func net_apply_amount(new_amount:int)->void:
+	amount=new_amount
+	if amount<=0:
+		depleted=true
+	else:
+		for child in get_children():
+			if child is Label: child.text={"wood":"Logs","food":"Berries","gold":"Gold","stone":"Stone"}.get(resource_type,resource_type)+" "+str(amount)
 
 func _ready()->void:
 	var shape:=Polygon2D.new()

@@ -14,6 +14,17 @@ static var spawn_counter:int=0
 
 var team:int=0
 var spawn_index:int=0
+# Multiplayer: authoritative id assigned by the host session (-1 offline).
+# Clients receive it with the spawn event and never reassign it.
+var net_id:int=-1
+# Client replica state: latest authoritative position to interpolate toward.
+var net_target_pos:=Vector2.ZERO
+var net_has_target:=false
+var net_game:Node=null
+# Cached once at spawn: true ONLY when the owning game runs as a multiplayer
+# client (host-replicated world). Offline games keep false with no per-frame
+# lookup cost.
+var net_client_world:=false
 var soldier_data:Resource=null
 var general_data:Resource=null
 var is_general:=false
@@ -138,6 +149,12 @@ const HARVEST_RANGE:=38.0
 var stuck_replans:=0
 
 func _ready()->void:
+        # Multiplayer: cache the owning game (the direct parent). When that
+        # game runs as a multiplayer CLIENT the process gate below replaces
+        # the whole simulation with snapshot interpolation. The flag is final
+        # before any unit spawns (the session attaches during game._ready).
+        net_game=get_parent()
+        net_client_world=net_game!=null and bool(net_game.get("mp_client_world"))
         spawn_index=spawn_counter
         spawn_counter+=1
         destination=position
@@ -1316,7 +1333,50 @@ func update_terrain_effect(delta:float)->void:
         else:
                 terrain_damage_accumulator=0.0
 
+# ---- Multiplayer client replica (host-authoritative) ----
+# The host simulates; the client node only renders. Movement arrives through
+# 10 Hz state snapshots and is interpolated so remote units stay smooth.
+func net_client_step(delta:float)->void:
+        if net_has_target:
+                var step:float=clampf(delta*12.0,0.0,1.0)
+                var next_pos:=position.lerp(net_target_pos,step)
+                moving=next_pos.distance_to(position)>0.5
+                if moving:
+                        facing_direction=(net_target_pos-position).normalized()
+                        has_facing_order=true
+                position=next_pos
+                if position.distance_to(net_target_pos)<1.5:
+                        net_has_target=false
+                        moving=false
+        update_terrain_effect(delta)
+        if soldier_data!=null and soldier_data.unit_id=="archer":
+                update_archer_walk_animation(delta)
+
+# One-time application of the authoritative spawn record (called by the game
+# right after it builds the replica node, before it enters the tree).
+func net_apply_spawn(data:Dictionary)->void:
+        position=data.get("pos",Vector2.ZERO)
+        destination=position
+        net_target_pos=position
+        net_has_target=false
+        health=int(data.get("hp",max_health))
+        update_health_bar()
+
+# Per-snapshot authoritative state (position interpolation target + health).
+func net_apply_state(snapshot_pos:Vector2,hp:int)->void:
+        if hp!=health:
+                health=hp
+                update_health_bar()
+        net_target_pos=snapshot_pos
+        net_has_target=true
+
 func _process(delta:float)->void:
+        # Multiplayer client replica: the HOST simulates movement, combat and
+        # gathering; this instance only interpolates toward the latest
+        # authoritative snapshot so remote movement looks smooth at 10 Hz.
+        if net_client_world:
+                net_client_step(delta)
+                return
         update_terrain_effect(delta)
         if stunned_timer>0.0:
                 stunned_timer=maxf(0.0,stunned_timer-delta)

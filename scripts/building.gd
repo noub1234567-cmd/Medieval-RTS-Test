@@ -3,6 +3,12 @@ extends Node2D
 const ProjectileScript := preload("res://scripts/projectile.gd")
 
 var team:int=0
+# Multiplayer: authoritative id assigned by the host session (-1 offline).
+var net_id:int=-1
+# Cached once at spawn: true ONLY when the owning game runs as a multiplayer
+# client (host-replicated world). Offline games keep false with no per-frame
+# lookup cost.
+var net_client_world:=false
 var max_health:int=300
 var health:int=300
 var building_type:String=""
@@ -126,6 +132,10 @@ func get_effective_cooldown(base_cooldown:float)->float:
         return base_cooldown/1.3 if alarm_timer>0.0 else base_cooldown
 
 func _ready()->void:
+        # Multiplayer: cache the client-world flag once (final before any
+        # building spawns - the session attaches during game._ready).
+        var parent_game:Node=get_parent()
+        net_client_world=parent_game!=null and bool(parent_game.get("mp_client_world"))
         if TOWER_STATS.has(building_type):
                 attack_range=float(TOWER_STATS[building_type]["range"])
                 attack_damage=int(TOWER_STATS[building_type]["damage"])
@@ -524,6 +534,14 @@ func process_watchtower_detection(delta:float,parent:Node)->void:
                         watchtower_alert_timer=15.0
 
 func _process(delta:float)->void:
+        # Multiplayer client replica: construction progress, production and
+        # tower firing are host-authoritative; the client building only
+        # refreshes its visuals from replicated values.
+        if net_client_world:
+                update_health_bar()
+                update_construction_display()
+                update_upgrade_display()
+                return
         process_gate(delta)
         alarm_timer=maxf(0.0,alarm_timer-delta)
         oil_cooldown=maxf(0.0,oil_cooldown-delta)

@@ -45,6 +45,11 @@ var enabled:=true
 # The team whose knowledge drives rendering and the public queries. Default 0
 # keeps the classic PvE view byte-identical.
 var perspective_team:int=0
+# Multiplayer: when >= 0, update_fog() computes ONLY this team's pair (the
+# client has no legitimate data about the hostile team, so computing the
+# hostile pair from partially replicated units would be both wrong and
+# useless). -1 keeps the classic both-teams pass.
+var compute_team:int=-1
 var grid:Vector2i=Vector2i(40,40)
 # Independent per-team fog pairs (PvP prep). Index writes mutate the members
 # in place; reveal() selects the pair once per team and writes through that
@@ -109,6 +114,24 @@ func is_explored_at(pos:Vector2)->bool:
         if not enabled:return true
         var cell:=world_cell(pos)
         return in_grid(cell) and explored[cell_index(cell)]==1
+
+# Team-specific queries (multiplayer authority + privacy filter): read the
+# requested team's pair directly instead of the perspective-facing views.
+func is_visible_for_team(pos:Vector2,team:int)->bool:
+        if not enabled:return true
+        var cell:=world_cell(pos)
+        if not in_grid(cell):return false
+        var index:=cell_index(cell)
+        var team_state:=state0 if team==0 else state1
+        return team_state[index]==VISIBLE
+
+func is_explored_for_team(pos:Vector2,team:int)->bool:
+        if not enabled:return true
+        var cell:=world_cell(pos)
+        if not in_grid(cell):return false
+        var index:=cell_index(cell)
+        var team_explored:=explored0 if team==0 else explored1
+        return team_explored[index]==1
 
 func set_enabled(value:bool)->void:
         enabled=value
@@ -180,7 +203,11 @@ func update_fog()->void:
         # the comparison below to notice any change (frozen-mesh regression).
         var previous:=state.duplicate()
         # Both teams' visibility is computed from their OWN units and buildings.
+        # The client (compute_team >= 0) skips the hostile pass entirely: its
+        # hostile unit set is partial (privacy-filtered replication), so any
+        # hostile pair it could compute here would be meaningless anyway.
         for team in [0,1]:
+                if compute_team>=0 and team!=compute_team:continue
                 if team==0:
                         for i in state0.size():state0[i]=EXPLORED if explored0[i]==1 else HIDDEN
                 else:

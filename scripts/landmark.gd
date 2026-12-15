@@ -18,6 +18,8 @@ const TRICKLE_GOLD := 1
 
 var landmark_kind := "Shrine"
 var team := -1
+# Multiplayer: authoritative id assigned by the host session (-1 offline).
+var net_id := -1
 var capture_team := -1
 var capture_progress := 0.0
 var trickle_clock := 0.0
