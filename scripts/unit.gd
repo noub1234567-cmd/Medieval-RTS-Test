@@ -1399,6 +1399,9 @@ func net_apply_flags(flags:int)->void:
         shield_wall_active=(flags&4)!=0
         hold_position=(flags&8)!=0
         visible=not sheltered
+        if not sheltered and not shelter_pending:
+                shelter_tc=null
+                shelter_saved_state={}
         if shield_wall_active and has_method("update_shield_visual"):
                 update_shield_visual()
 

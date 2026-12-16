@@ -32,7 +32,10 @@ signal session_terminated(reason: String)
 
 const NetGlobalsScript := preload("res://scripts/net/net_globals.gd")
 
-const PROTOCOL_VERSION := 1
+const PROTOCOL_VERSION := 2
+const UnitScript := preload("res://scripts/unit.gd")
+const BuildingScript := preload("res://scripts/building.gd")
+const MAX_COMMAND_UNITS := 1024
 const DEFAULT_PORT := 7777
 const MIN_PORT := 1024
 const MAX_PORT := 65535
@@ -77,6 +80,8 @@ var sent_resources: Dictionary = {}
 var state_clock := 0.0
 var economy_clock := 0.0
 var command_budget: Dictionary = {}
+var command_sequence := 0
+var last_command_by_peer: Dictionary = {}
 var client_world_ready := false
 var last_disconnect_reason := ""
 
@@ -97,6 +102,7 @@ func host_game(port: int) -> bool:
         is_host_side = true
         players = {1: {"team": HOST_TEAM}}
         next_net_id = 1
+        last_command_by_peer.clear()
         sent_units.clear()
         sent_buildings.clear()
         sent_resources.clear()
@@ -127,6 +133,7 @@ func join_game(ip: String, port: int) -> bool:
         multiplayer.multiplayer_peer = peer
         is_host_side = false
         role = Role.ROLE_JOINING
+        command_sequence = 0
         if not multiplayer.connected_to_server.is_connected(_on_connected_to_server):
                 multiplayer.connected_to_server.connect(_on_connected_to_server)
         if not multiplayer.connection_failed.is_connected(_on_connection_failed):
@@ -146,6 +153,7 @@ func leave_session(reason: String = "Session closed.") -> void:
         sent_buildings.clear()
         sent_resources.clear()
         command_budget.clear()
+        last_command_by_peer.clear()
         client_world_ready = false
         game = null
         if multiplayer.multiplayer_peer != null:
@@ -329,17 +337,39 @@ func registry_team_for_peer(peer_id: int):
 # Strict ownership validation: EVERY id must resolve to a live node owned by
 # the sender's registry team; a single failure rejects the whole request.
 func resolve_ownership(unit_ids: Array, team: int) -> Array:
+        if unit_ids.size() > MAX_COMMAND_UNITS:return []
         var map := _build_id_map()
         var result: Array = []
+        var seen: Dictionary = {}
         for id_variant in unit_ids:
-                var id := int(id_variant)
-                var node: Node = map.get(id)
-                if node == null or not is_instance_valid(node):
-                        return []
-                if int(node.get("team")) != team:
-                        return []
+                if typeof(id_variant) != TYPE_INT or id_variant < 0 or seen.has(id_variant):return []
+                seen[id_variant] = true
+                var node: Node = map.get(id_variant)
+                if not node is UnitScript or node.is_queued_for_deletion() or node.health <= 0:return []
+                if not game.units.has(node) or node.team != team:return []
                 result.append(node)
         return result
+
+func resolve_unit(id: int, team: int = -1) -> Node2D:
+        var node := resolve_node(id)
+        if not node is UnitScript or not game.units.has(node):return null
+        if node.is_queued_for_deletion() or node.health <= 0:return null
+        if team >= 0 and node.team != team:return null
+        return node
+
+func resolve_building(id: int, team: int = -1) -> Node2D:
+        var node := resolve_node(id)
+        if not node is BuildingScript:return null
+        if not game.buildings.has(node) and not game.enemy_buildings.has(node):return null
+        if node.is_queued_for_deletion() or node.health <= 0:return null
+        if team >= 0 and node.team != team:return null
+        return node
+
+func resolve_resource(id: int) -> Node2D:
+        var node := resolve_node(id)
+        if node == null or not game.resource_nodes.has(node):return null
+        if node.is_queued_for_deletion() or node.amount <= 0:return null
+        return node
 
 func notify_client_world_ready() -> void:
         if role != Role.ROLE_CLIENT_CONFIG:
@@ -359,25 +389,39 @@ func request_match_config(seed_value: int, daynight: bool) -> void:
 # request was queued onto the network (the caller must then NOT run the
 # action locally).
 func client_send_command(op: String, params: Dictionary, unit_ids: Array) -> bool:
-        if role != Role.ROLE_IN_MATCH:
+        if role != Role.ROLE_IN_MATCH or is_host_side or multiplayer.multiplayer_peer == null:
                 return false
-        var cmd := {"op": op, "params": params, "units": unit_ids}
-        _rpc_c2h_command.rpc_id(1, cmd)
-        return true
+        command_sequence += 1
+        var cmd := {"op": op, "params": params, "units": unit_ids, "seq": command_sequence}
+        return rpc_id(1, "_rpc_c2h_command", cmd) == OK
 
 @rpc("any_peer", "reliable")
 func _rpc_c2h_command(cmd: Dictionary) -> void:
         var sender := multiplayer.get_remote_sender_id()
-        if role != Role.ROLE_IN_MATCH:
+        if not is_host_side or role != Role.ROLE_IN_MATCH:
                 return
         if not players.has(sender):
                 # Unknown peer: not in the registry -> no team -> no authority.
                 return
-        if not _consume_command_budget(sender):
+        var within_budget := _consume_command_budget(sender)
+        var seq: Variant = cmd.get("seq")
+        if typeof(seq) != TYPE_INT or seq <= 0 or seq <= int(last_command_by_peer.get(sender, 0)):
+                send_help_feedback(sender, "Command rejected: invalid or duplicate sequence.")
+                _send_command_result(sender, cmd, false)
+                return
+        last_command_by_peer[sender] = seq
+        if not within_budget:
+                send_help_feedback(sender, "Command rejected: command rate limit exceeded.")
+                _send_command_result(sender, cmd, false)
                 return
         if game == null or not is_instance_valid(game):
+                _send_command_result(sender, cmd, false)
                 return
-        game.call("mp_execute_remote_command", sender, cmd)
+        var ok: bool = game.call("mp_execute_remote_command", sender, cmd)
+        _send_command_result(sender, cmd, ok)
+
+func _send_command_result(sender: int, cmd: Dictionary, ok: bool) -> void:
+        _rpc_h2c_event.rpc_id(sender, {"t": "command_result", "seq": cmd.get("seq", -1), "op": cmd.get("op", ""), "ok": ok})
 
 func _consume_command_budget(sender: int) -> bool:
         var now := Time.get_ticks_msec() / 1000
@@ -440,14 +484,19 @@ func _build_id_map() -> Dictionary:
         var map: Dictionary = {}
         for node in _tracked_nodes():
                 if is_instance_valid(node) and int(node.get("net_id")) >= 0:
-                        map[int(node.get("net_id"))] = node
+                        var id := int(node.get("net_id"))
+                        if map.has(id):map[id] = null
+                        else:map[id] = node
         return map
 
 func resolve_node(id: int) -> Node:
+        if id < 0 or game == null or not is_instance_valid(game):return null
+        var found: Node = null
         for node in _tracked_nodes():
                 if is_instance_valid(node) and int(node.get("net_id")) == id:
-                        return node
-        return null
+                        if found != null:return null # Ambiguous IDs are never authoritative identities.
+                        found = node
+        return found
 
 # Fog-of-war privacy: hostile (team 0) units are replicated only while their
 # cell is currently visible to the client team; team 1 units always go.
@@ -512,7 +561,9 @@ func _send_world_diffs() -> void:
                         current_units[id] = unit
         for id in sent_units.keys():
                 if not current_units.has(id):
-                        _rpc_h2c_event.rpc({"t": "despawn", "id": id})
+                        var previous: Variant = sent_units[id]
+                        var dead: bool = not is_instance_valid(previous) or previous.health <= 0
+                        _rpc_h2c_event.rpc({"t": "despawn", "id": id, "dead": dead})
         var fog: Node = game.fog
         for id in current_units.keys():
                 if not sent_units.has(id):
@@ -529,6 +580,7 @@ func _send_world_diffs() -> void:
                                 # them a sheltered unit stays visible on the client
                                 # and shield-wall units render contradictory states.
                                 "flags": _unit_replica_flags(unit),
+                                "shelter": int(unit.shelter_tc.net_id) if is_instance_valid(unit.shelter_tc) else -1,
                         }
                         if kind == "general":
                                 event["general"] = str(game.call("mp_general_id_for", unit))
@@ -580,6 +632,9 @@ func _send_world_diffs() -> void:
                                 "attachment": str(structure.get("wall_attachment")),
                                 "cprogress": float(structure.get("construction_progress")),
                                 "uprogress": float(structure.get("upgrade_progress")),
+                                "has_rally": bool(structure.has_rally),
+                                "rally_point": structure.rally_point,
+                                "recalled": bool(structure.get_meta("workers_recalled", false)),
                         })
         sent_buildings = current_buildings
         # Landmarks (neutral capturables).
@@ -649,7 +704,8 @@ func _build_state_payload() -> Dictionary:
                 if not is_instance_valid(unit) or unit.health <= 0:
                         continue
                 # FIX 7: position + health + presentation flags per snapshot.
-                unit_rows.append([id, unit.position.x, unit.position.y, int(unit.health), _unit_replica_flags(unit)])
+                unit_rows.append([id, unit.position.x, unit.position.y, int(unit.health), _unit_replica_flags(unit),
+                                int(unit.shelter_tc.net_id) if is_instance_valid(unit.shelter_tc) else -1])
         var building_rows: Array = []
         for id in sent_buildings.keys():
                 var structure: Node2D = sent_buildings[id]
@@ -667,7 +723,9 @@ func _build_state_payload() -> Dictionary:
                                 1 if bool(structure.get("is_gate")) else 0,
                                 _gate_mode_code(str(structure.get("gate_mode"))),
                                 1 if bool(structure.get("bridge_extended")) else 0,
-                                _wall_attachment_code(str(structure.get("wall_attachment")))])
+                                _wall_attachment_code(str(structure.get("wall_attachment"))),
+                                bool(structure.has_rally), structure.rally_point,
+                                bool(structure.get_meta("workers_recalled", false))])
         var landmark_rows: Array = []
         for landmark in game.landmarks:
                 if is_instance_valid(landmark) and landmark.has_meta("mp_sent"):
@@ -693,6 +751,11 @@ func _build_economy_payload() -> Dictionary:
                 "pop": int(game.call("team_population", CLIENT_TEAM)),
                 "cap": int(game.call("team_population_cap", CLIENT_TEAM)),
                 "store": int(game.call("team_storage_capacity", CLIENT_TEAM)),
+                "blacksmith_path": game.call("team_blacksmith_path", CLIENT_TEAM),
+                "blacksmith_tiers": game.enemy_blacksmith_upgrades.duplicate(),
+                "generals": game.call("team_general_manager", CLIENT_TEAM).snapshot_states(),
+                "motivation_time": game.call("motivation_time_remaining_for", CLIENT_TEAM),
+                "motivation_multiplier": game.call("motivation_multiplier_for", CLIENT_TEAM),
         }
 
 func _send_initial_world(client_peer: int) -> void:
@@ -709,6 +772,9 @@ func _send_initial_world(client_peer: int) -> void:
 # the host HUD; the message is echoed to the acting client.
 func send_help_feedback(client_peer: int, message: String) -> void:
         if role != Role.ROLE_IN_MATCH:
+                return
+        if is_host_side and client_peer == multiplayer.get_unique_id():
+                if is_instance_valid(game.help_label):game.help_label.text = message
                 return
         _rpc_h2c_event.rpc_id(client_peer, {"t": "help", "msg": message})
 

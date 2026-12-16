@@ -95,3 +95,14 @@ func get_registered_general_ids() -> Array[String]:
 func reset_states() -> void:
         for general_id in _states:
                 _states[general_id] = STATE_AVAILABLE
+
+func snapshot_states() -> Dictionary:
+        return _states.duplicate()
+
+# Replica lifecycle is monotonic within a match. Delayed economy packets must
+# never resurrect a dead general or make a recruited one available again.
+func apply_replica_states(states: Dictionary) -> void:
+        var rank := {STATE_AVAILABLE: 0, STATE_RECRUITED: 1, STATE_DEAD: 2}
+        for id in states:
+                if not _states.has(id) or not rank.has(states[id]):continue
+                if int(rank[states[id]]) >= int(rank[_states[id]]):_states[id] = states[id]
